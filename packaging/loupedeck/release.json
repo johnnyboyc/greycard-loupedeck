@@ -1,0 +1,20 @@
+{
+  "version": "0.14.1",
+  "upstream_commit": "4fe2c50b310b6c896c76380f814ad97fb576f827",
+  "setup_sha256": "d1036a8f6109df83aebc54468eabd8140c6295c8ae3d7344a3b9b2808bd2a4a0",
+  "zip_sha256": "eaa268e8db8db7fd7fab2fe455e21f78fc0be1adc10e4d90effc02fb8375606f",
+  "compatible_gui_sha256": {
+    "0.13.1": [
+      "a5fa0fc1ba27a061323c0908baa5d23350c6eba02c596fbc6af0601d43a62c8f",
+      "484ef7f7ce6a3b2eb11f2fe777180ac3b7378e339938e1b152b9c6a9311f6f61"
+    ],
+    "0.14.0": [
+      "c42b602474c85de664397afb6f723884a865362e38cf73e71fa255f4e7ceac44",
+      "988fc9511dee782db72ec871a5676e0702b5bb030c6b1e893e414115ecfe4865"
+    ],
+    "0.14.1": [
+      "8b44cbcce4b11fac58169f5c4093982537299ae320a2c58095d8164381bbba86",
+      "49980feff61ab41ff2c3814209624dfe25a271bef649ad51493badf4a9bb02c6"
+    ]
+  }
+}

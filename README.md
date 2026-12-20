@@ -1,4 +1,23 @@
-# greycard
+# greycard with Loupedeck+
+
+This unofficial Windows x64 fork adds direct dial control to greycard
+0.14.1. It uses the standard Loupedeck software and a native Loupedeck+
+profile. The image processing engine is unchanged.
+
+**Installation** — Close greycard, run
+`greycard-Loupedeck-Plus-0.14.1-x64-Setup.exe` and select **Install**.
+Open greycard from its usual shortcut. On a first installation, confirm
+the profile import if Loupedeck asks. The installer keeps existing profiles.
+
+[Setup, controls and build instructions](packaging/loupedeck/README.md) ·
+[Fork releases](https://github.com/johnnyboyc/greycard-loupedeck/releases) ·
+[Original greycard](https://github.com/jessolmstead/greycard)
+
+The setup and custom editor are unsigned. Official greycard updates
+can replace the editor and disable the extra dial commands. Use a
+matching Loupedeck+ setup for each new version.
+
+## About the original project
 
 A professional raw photo editor with accurate color, for Linux, macOS
 and Windows. Fast, and open source.
@@ -12,7 +31,7 @@ editor I use for my own work. It's still early, and there's a lot more
 on the [roadmap](docs/roadmap.md). I'm not going to stop until it's a
 complete, battle-tested editor.
 
-**[Download](https://github.com/jessolmstead/greycard/releases/latest)** ·
+**[Original greycard downloads](https://github.com/jessolmstead/greycard/releases/latest)** ·
 [User guide](docs/user-guide.md) ·
 [greycard.org](https://greycard.org)
 

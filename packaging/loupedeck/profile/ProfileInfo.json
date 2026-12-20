@@ -1,0 +1,3470 @@
+{
+    "$type": "Loupedeck.Service.ApplicationProfile, LoupedeckService",
+    "name": "F942BB14C30243918AB99FAEAADC1138",
+    "profileFlags": "None",
+    "displayName": "greycard Loupedeck+",
+    "description": "Loupedeck+ direct adjustments for greycard on Windows. Exposure reverse uses Shift+F16 to avoid the Directory Opus global hotkey.",
+    "deviceType": "Loupedeck15",
+    "applicationName": "greycard-ui",
+    "nativePluginName": null,
+    "hasNativePlugin": false,
+    "additionalNativePluginNames": [
+        "DefaultWin"
+    ],
+    "lastModifiedTimeUtc": "2026-12-03T07:46:06.180292+00:00",
+    "profileSettings": {
+        "$type": "Loupedeck.DictionaryNoCase`1[[System.String, System.Private.CoreLib]], PluginApi"
+    },
+    "actionImages90": null,
+    "actionImages60": null,
+    "wheelImages": null,
+    "actionColors": null,
+    "layout": {
+        "$type": "Loupedeck.Service.Devices.Loupedeck1Devices.ProfileLayout10, LoupedeckService",
+        "deviceType": "Loupedeck15",
+        "profileFlags": "None",
+        "layoutModes": [
+            {
+                "$type": "Loupedeck.Service.Devices.Loupedeck1Devices.ProfileLayoutMode10, LoupedeckService",
+                "deviceType": "Loupedeck15",
+                "modeName": "main",
+                "parentModeName": null,
+                "actions": null,
+                "dynamicButtonPages": null,
+                "dynamicEncoderPages": null,
+                "workspaces": [
+                    {
+                        "$type": "Loupedeck.Service.Devices.Loupedeck1Devices.ProfileLayoutWorkspace10, LoupedeckService",
+                        "name": "16FD75B44F0549529A3CAA32F52D4ABC",
+                        "displayName": null,
+                        "description": null,
+                        "pressActions": [
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            "$@Generic___@ProfileAction___A8E84D2D0F1D4CB5970708F493E090C1",
+                            "$@Generic___@ProfileAction___203AC2A07D9C402FB680F16E6AF9B21A",
+                            "$@Generic___@ProfileAction___34EF61D4790844058346DF362B9085D4",
+                            "$@Generic___@ProfileAction___BEB78174B4014E7A9E23C02EDCF8A05F",
+                            "$@Generic___@ProfileAction___007782185E5E41859DA781318389490C",
+                            "$@Generic___@ProfileAction___0D603838F12243C6A972ADAFBECABD49",
+                            "$@Generic___@ProfileAction___F5854D1C85A84DD7BDBCDBFCF828C61E",
+                            "$@Generic___@ProfileAction___1C76DBA9569647C5A9D5E8BB5AC2B9D3",
+                            "$@Generic___@ProfileAction___FA6E8A2D38F7412E81588162D507BA50",
+                            "$@Generic___@ProfileAction___C713FD1667454420AA573D01A1B12BF9",
+                            null,
+                            "$@Generic___@ProfileAction___22CB74039BC344078FFDD10D868B368A",
+                            "$@Generic___@ProfileAction___3B5AFE292B6546DCA05AF86C1461FE8A",
+                            "$@Generic___@ProfileAction___865BDC02D8204CD59AAB846E853EC9E3",
+                            null,
+                            "$@Generic___@ProfileAction___FE7D8A2795FC4CD4BC4EB128A4867F10",
+                            "$@Generic___@ProfileAction___41E2EC7441014ABB969C40CE17AABDE2",
+                            "$@Generic___@ProfileAction___0E2534427C5C44669A4535ECB8E6E219",
+                            "$@Generic___@ProfileAction___6E444ABAC89B41D0B91BAE6D013192C7",
+                            "$@Generic___@ProfileAction___4F001B78E7FC495FBD13CBD1BD8B6F44",
+                            "$@Generic___@ProfileAction___2E08F0C5359A4C9D8C377B1E09F6193A",
+                            "$@Generic___@ProfileAction___0199EBC71ECE4F318B01B827911AE196",
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            "$@Generic___@ProfileAction___47506437F65A49049DE2E6F6DFCD1A1D",
+                            "$@Generic___@ProfileAction___C79477BABFD543C2BE7EE7D1B7DA74DA",
+                            "$@Generic___@ProfileAction___7886956300924B70A331ED0F59D2CE29",
+                            "$@Generic___@ProfileAction___A5C0B371B0A942E387D2C512F5CF38EC",
+                            "$@Generic___@ProfileAction___2ADB5C4622F8422D943FF7E8E2AB66DD",
+                            "$@Generic___@ProfileAction___BD946423A3CE458691D5AA3C2BE748A9",
+                            "$@Generic___@ProfileAction___55820ABA53654297873768770CF611D8",
+                            "$@Generic___@ProfileAction___03A19E8F0C064325B4D8C643391589A2",
+                            "$@Generic___@ProfileAction___5925345415EF48589800B1DF2629AC8B",
+                            null,
+                            "$@Generic___@ProfileAction___210A74F4446F4E7486EA1620E53FC501",
+                            "$@Generic___@ProfileAction___294E9E10AB3F4C6F9DCE09E733048F69",
+                            "$@Generic___@ProfileAction___7FC855CA633948B8B32424C35A5B35D7",
+                            "$@Generic___@ProfileAction___1202FA93C96A430A976F40979183B80C",
+                            "$@Generic___@ProfileAction___A0CE5BE657E84963B514E03685F1BC3B",
+                            "$@Generic___@ProfileAction___97B5BB0A50AE48DF981720AA4ECE2088",
+                            "$@Generic___@ProfileAction___92154727E464473D8526B7F92F2ABD35",
+                            "$@Generic___@ProfileAction___73B09A6A0494424AB6022467E7B02884",
+                            "$@Generic___@ProfileAction___2AF315EFC7974E9A91F14A7F5C53112A",
+                            "$@Generic___@ProfileAction___299C18D22B9F42478A2FADAE4B98FFBA",
+                            "$@Generic___@ProfileAction___F77580FE35F44F358AE7278FDE9EAA6D",
+                            "$@Generic___@ProfileAction___47B1E797E16D4B228F035889F1F58034",
+                            "$@Generic___@ProfileAction___F9BCBEF7B27540478DEC5BE5EDC0BCC8",
+                            null,
+                            null,
+                            null,
+                            "$@Generic___@ProfileAction___198BC09120F14B1DBA9AB1E92A6D3FAE",
+                            "$@Generic___@ProfileAction___2F50007342ED4B3EB180D548ACB086C5",
+                            null,
+                            "$@Generic___@ProfileAction___1AFCF9C6335C4A2688CF2BACAAADBA28",
+                            "$@Generic___@ProfileAction___5A31F4224FF143219B7C9B75E70C7B11",
+                            "$@Generic___@ProfileAction___9DB46834EE45442DB2E1D652AB6E976E",
+                            null,
+                            null,
+                            null,
+                            null,
+                            "$@Generic___@ProfileAction___7EF46656FF7F4A21A6410A8E48EAA762",
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            "$@Generic___@ProfileAction___B3705026625D43CEA3A4C5B63C352FE8",
+                            "$@Generic___@ProfileAction___680D6FE1E3C24EDE8F0006E2825A3D92",
+                            "$@Generic___@ProfileAction___AF308B1657D243C99B4B40DB07769EAC",
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null
+                        ],
+                        "rotateActions": [
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            "$@Generic___@MacroAdjustment___9708AF99D7A54702911CA7956432C5D3",
+                            "$@Generic___@MacroAdjustment___BC6BAE26E73B47069048618D2790DB99",
+                            "$@Generic___@MacroAdjustment___1A2C884498ED45E7A917ECAA91672A72",
+                            "$@Generic___@MacroAdjustment___20D1176AE9F44FD39835546B38AD2D03",
+                            "$@Generic___@MacroAdjustment___F71DED0CF9CC45A88919431C1CD83A80",
+                            "$@Generic___@MacroAdjustment___7E35FC9B9ACD46E9A01311739D28A576",
+                            "$@Generic___@MacroAdjustment___E54B138A017645DDBB430AB39F7AC050",
+                            "$@Generic___@MacroAdjustment___9F39487E8F504E0AA225933A01302C31",
+                            "$@Generic___@MacroAdjustment___54FD25BB7BA24DD2A7763CF7C72B1363",
+                            "$@Generic___@MacroAdjustment___293CB9E75A094123A38A16CBCA9A4ABE",
+                            null,
+                            "$@Generic___@MacroAdjustment___2C23B34500514283AA1D48F4C3EDD354",
+                            "$@Generic___@MacroAdjustment___F6726AA35ADC4B699B44E01490B9287F",
+                            "$@Generic___@MacroAdjustment___5DE6C375993A4742BD706198884D4317",
+                            null,
+                            "$@Generic___@MacroAdjustment___1865813CF1F44CD6BCC08B2F103920D4",
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null
+                        ]
+                    },
+                    {
+                        "$type": "Loupedeck.Service.Devices.Loupedeck1Devices.ProfileLayoutWorkspace10, LoupedeckService",
+                        "name": "67B5532261124E528A83DD7A43A46274",
+                        "displayName": null,
+                        "description": null,
+                        "pressActions": [
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            "$@Generic___@ProfileAction___545D973A6BBF44C4A22A257088386FBA",
+                            "$@Generic___@ProfileAction___203AC2A07D9C402FB680F16E6AF9B21A",
+                            "$@Generic___@ProfileAction___34EF61D4790844058346DF362B9085D4",
+                            "$@Generic___@ProfileAction___BEB78174B4014E7A9E23C02EDCF8A05F",
+                            "$@Generic___@ProfileAction___007782185E5E41859DA781318389490C",
+                            "$@Generic___@ProfileAction___0D603838F12243C6A972ADAFBECABD49",
+                            "$@Generic___@ProfileAction___F5854D1C85A84DD7BDBCDBFCF828C61E",
+                            "$@Generic___@ProfileAction___1C76DBA9569647C5A9D5E8BB5AC2B9D3",
+                            "$@Generic___@ProfileAction___36C2A1735153498C8C103B0E9BAE0D8D",
+                            "$@Generic___@ProfileAction___C713FD1667454420AA573D01A1B12BF9",
+                            null,
+                            "$@Generic___@ProfileAction___22CB74039BC344078FFDD10D868B368A",
+                            "$@Generic___@ProfileAction___3B5AFE292B6546DCA05AF86C1461FE8A",
+                            "$@Generic___@ProfileAction___865BDC02D8204CD59AAB846E853EC9E3",
+                            null,
+                            "$@Generic___@ProfileAction___FE7D8A2795FC4CD4BC4EB128A4867F10",
+                            "$@Generic___@ProfileAction___03F4888A7B47405BB833DCE10AADF730",
+                            "$@Generic___@ProfileAction___8C2C3C16B3C44C73BFC59B3644CE4C78",
+                            "$@Generic___@ProfileAction___CB54ED55CF634BD1A1A384E667865105",
+                            "$@Generic___@ProfileAction___A44F005C07C9464AADA9BFB3B607CC46",
+                            "$@Generic___@ProfileAction___BD14455E28344CED9D418B541E507278",
+                            "$@Generic___@ProfileAction___2A2CCD3B2C354FF0A9B4D4AA68A48EDB",
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            "$@Generic___@ProfileAction___47506437F65A49049DE2E6F6DFCD1A1D",
+                            "$@Generic___@ProfileAction___C79477BABFD543C2BE7EE7D1B7DA74DA",
+                            "$@Generic___@ProfileAction___7886956300924B70A331ED0F59D2CE29",
+                            "$@Generic___@ProfileAction___A5C0B371B0A942E387D2C512F5CF38EC",
+                            "$@Generic___@ProfileAction___2ADB5C4622F8422D943FF7E8E2AB66DD",
+                            "$@Generic___@ProfileAction___BD946423A3CE458691D5AA3C2BE748A9",
+                            "$@Generic___@ProfileAction___55820ABA53654297873768770CF611D8",
+                            "$@Generic___@ProfileAction___03A19E8F0C064325B4D8C643391589A2",
+                            "$@Generic___@ProfileAction___5925345415EF48589800B1DF2629AC8B",
+                            null,
+                            "$@Generic___@ProfileAction___210A74F4446F4E7486EA1620E53FC501",
+                            "$@Generic___@ProfileAction___294E9E10AB3F4C6F9DCE09E733048F69",
+                            "$@Generic___@ProfileAction___7FC855CA633948B8B32424C35A5B35D7",
+                            "$@Generic___@ProfileAction___1202FA93C96A430A976F40979183B80C",
+                            "$@Generic___@ProfileAction___9CA7B49C30F745979633961BE6F8E467",
+                            "$@Generic___@ProfileAction___1F39D97B85FD40A89BADF81036871E1B",
+                            "$@Generic___@ProfileAction___D53CBF720C404B5AB9F4CACFF852AA61",
+                            "$@Generic___@ProfileAction___E0EEDB6CD9D54BAF804C190DBF03D36E",
+                            "$@Generic___@ProfileAction___8B18BC399557450ABE0F34C3C6EE67E2",
+                            "$@Generic___@ProfileAction___19096CD6CEA54D2981B303C221A2F481",
+                            "$@Generic___@ProfileAction___A8C4EB26A4FC43918924794F01ADC823",
+                            "$@Generic___@ProfileAction___9395A075CCA3476ABB1123F5BD1C427B",
+                            "$@Generic___@ProfileAction___442F147E4F794C698CA2E74C05760B9E",
+                            null,
+                            null,
+                            null,
+                            "$@Generic___@ProfileAction___198BC09120F14B1DBA9AB1E92A6D3FAE",
+                            "$@Generic___@ProfileAction___2F50007342ED4B3EB180D548ACB086C5",
+                            null,
+                            "$@Generic___@ProfileAction___1AFCF9C6335C4A2688CF2BACAAADBA28",
+                            "$@Generic___@ProfileAction___5A31F4224FF143219B7C9B75E70C7B11",
+                            "$@Generic___@ProfileAction___9DB46834EE45442DB2E1D652AB6E976E",
+                            null,
+                            null,
+                            null,
+                            null,
+                            "$@Generic___@ProfileAction___7EF46656FF7F4A21A6410A8E48EAA762",
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            "$@Generic___@ProfileAction___F204EC5B5E5D4B81884D4E1BD4F792B5",
+                            "$@Generic___@ProfileAction___BFF01F89AA204BD8A1063C9D5B780BF9",
+                            "$@Generic___@ProfileAction___19E80572FE174BD7B3B8DD025C79DDD7",
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null
+                        ],
+                        "rotateActions": [
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            "$@Generic___@MacroAdjustment___049AB4EF35F44DC58B15190768C1E189",
+                            "$@Generic___@MacroAdjustment___BC6BAE26E73B47069048618D2790DB99",
+                            "$@Generic___@MacroAdjustment___1A2C884498ED45E7A917ECAA91672A72",
+                            "$@Generic___@MacroAdjustment___20D1176AE9F44FD39835546B38AD2D03",
+                            "$@Generic___@MacroAdjustment___F71DED0CF9CC45A88919431C1CD83A80",
+                            "$@Generic___@MacroAdjustment___7E35FC9B9ACD46E9A01311739D28A576",
+                            "$@Generic___@MacroAdjustment___E54B138A017645DDBB430AB39F7AC050",
+                            "$@Generic___@MacroAdjustment___9F39487E8F504E0AA225933A01302C31",
+                            "$@Generic___@MacroAdjustment___F9ED1C080078416FA2C5578B5CAAC711",
+                            "$@Generic___@MacroAdjustment___293CB9E75A094123A38A16CBCA9A4ABE",
+                            null,
+                            "$@Generic___@MacroAdjustment___2C23B34500514283AA1D48F4C3EDD354",
+                            "$@Generic___@MacroAdjustment___F6726AA35ADC4B699B44E01490B9287F",
+                            "$@Generic___@MacroAdjustment___5DE6C375993A4742BD706198884D4317",
+                            null,
+                            "$@Generic___@MacroAdjustment___6B4A5660F6D640819B52C109AD9438A2",
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null
+                        ]
+                    },
+                    {
+                        "$type": "Loupedeck.Service.Devices.Loupedeck1Devices.ProfileLayoutWorkspace10, LoupedeckService",
+                        "name": "0174CEEB8D0447F98D75508153CA4531",
+                        "displayName": null,
+                        "description": null,
+                        "pressActions": [
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            "$@Generic___@ProfileAction___A8E84D2D0F1D4CB5970708F493E090C1",
+                            "$@Generic___@ProfileAction___203AC2A07D9C402FB680F16E6AF9B21A",
+                            "$@Generic___@ProfileAction___34EF61D4790844058346DF362B9085D4",
+                            "$@Generic___@ProfileAction___BEB78174B4014E7A9E23C02EDCF8A05F",
+                            "$@Generic___@ProfileAction___007782185E5E41859DA781318389490C",
+                            "$@Generic___@ProfileAction___0D603838F12243C6A972ADAFBECABD49",
+                            "$@Generic___@ProfileAction___F5854D1C85A84DD7BDBCDBFCF828C61E",
+                            "$@Generic___@ProfileAction___1C76DBA9569647C5A9D5E8BB5AC2B9D3",
+                            "$@Generic___@ProfileAction___FA6E8A2D38F7412E81588162D507BA50",
+                            "$@Generic___@ProfileAction___C713FD1667454420AA573D01A1B12BF9",
+                            null,
+                            "$@Generic___@ProfileAction___22CB74039BC344078FFDD10D868B368A",
+                            "$@Generic___@ProfileAction___3B5AFE292B6546DCA05AF86C1461FE8A",
+                            "$@Generic___@ProfileAction___865BDC02D8204CD59AAB846E853EC9E3",
+                            null,
+                            "$@Generic___@ProfileAction___FE7D8A2795FC4CD4BC4EB128A4867F10",
+                            "$@Generic___@ProfileAction___41E2EC7441014ABB969C40CE17AABDE2",
+                            "$@Generic___@ProfileAction___0E2534427C5C44669A4535ECB8E6E219",
+                            "$@Generic___@ProfileAction___6E444ABAC89B41D0B91BAE6D013192C7",
+                            "$@Generic___@ProfileAction___4F001B78E7FC495FBD13CBD1BD8B6F44",
+                            "$@Generic___@ProfileAction___2E08F0C5359A4C9D8C377B1E09F6193A",
+                            "$@Generic___@ProfileAction___0199EBC71ECE4F318B01B827911AE196",
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            "$@Generic___@ProfileAction___47506437F65A49049DE2E6F6DFCD1A1D",
+                            "$@Generic___@ProfileAction___C79477BABFD543C2BE7EE7D1B7DA74DA",
+                            "$@Generic___@ProfileAction___7886956300924B70A331ED0F59D2CE29",
+                            "$@Generic___@ProfileAction___A5C0B371B0A942E387D2C512F5CF38EC",
+                            "$@Generic___@ProfileAction___2ADB5C4622F8422D943FF7E8E2AB66DD",
+                            "$@Generic___@ProfileAction___BD946423A3CE458691D5AA3C2BE748A9",
+                            "$@Generic___@ProfileAction___55820ABA53654297873768770CF611D8",
+                            "$@Generic___@ProfileAction___03A19E8F0C064325B4D8C643391589A2",
+                            "$@Generic___@ProfileAction___5925345415EF48589800B1DF2629AC8B",
+                            null,
+                            "$@Generic___@ProfileAction___210A74F4446F4E7486EA1620E53FC501",
+                            "$@Generic___@ProfileAction___294E9E10AB3F4C6F9DCE09E733048F69",
+                            "$@Generic___@ProfileAction___7FC855CA633948B8B32424C35A5B35D7",
+                            "$@Generic___@ProfileAction___1202FA93C96A430A976F40979183B80C",
+                            "$@Generic___@ProfileAction___A0CE5BE657E84963B514E03685F1BC3B",
+                            "$@Generic___@ProfileAction___97B5BB0A50AE48DF981720AA4ECE2088",
+                            "$@Generic___@ProfileAction___92154727E464473D8526B7F92F2ABD35",
+                            "$@Generic___@ProfileAction___73B09A6A0494424AB6022467E7B02884",
+                            "$@Generic___@ProfileAction___2AF315EFC7974E9A91F14A7F5C53112A",
+                            "$@Generic___@ProfileAction___299C18D22B9F42478A2FADAE4B98FFBA",
+                            "$@Generic___@ProfileAction___F77580FE35F44F358AE7278FDE9EAA6D",
+                            "$@Generic___@ProfileAction___47B1E797E16D4B228F035889F1F58034",
+                            "$@Generic___@ProfileAction___F9BCBEF7B27540478DEC5BE5EDC0BCC8",
+                            null,
+                            null,
+                            null,
+                            "$@Generic___@ProfileAction___198BC09120F14B1DBA9AB1E92A6D3FAE",
+                            "$@Generic___@ProfileAction___2F50007342ED4B3EB180D548ACB086C5",
+                            null,
+                            "$@Generic___@ProfileAction___1AFCF9C6335C4A2688CF2BACAAADBA28",
+                            "$@Generic___@ProfileAction___5A31F4224FF143219B7C9B75E70C7B11",
+                            "$@Generic___@ProfileAction___9DB46834EE45442DB2E1D652AB6E976E",
+                            null,
+                            null,
+                            null,
+                            null,
+                            "$@Generic___@ProfileAction___7EF46656FF7F4A21A6410A8E48EAA762",
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            "$@Generic___@ProfileAction___B3705026625D43CEA3A4C5B63C352FE8",
+                            "$@Generic___@ProfileAction___680D6FE1E3C24EDE8F0006E2825A3D92",
+                            "$@Generic___@ProfileAction___AF308B1657D243C99B4B40DB07769EAC",
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null
+                        ],
+                        "rotateActions": [
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            "$@Generic___@MacroAdjustment___9708AF99D7A54702911CA7956432C5D3",
+                            "$@Generic___@MacroAdjustment___BC6BAE26E73B47069048618D2790DB99",
+                            "$@Generic___@MacroAdjustment___1A2C884498ED45E7A917ECAA91672A72",
+                            "$@Generic___@MacroAdjustment___20D1176AE9F44FD39835546B38AD2D03",
+                            "$@Generic___@MacroAdjustment___F71DED0CF9CC45A88919431C1CD83A80",
+                            "$@Generic___@MacroAdjustment___7E35FC9B9ACD46E9A01311739D28A576",
+                            "$@Generic___@MacroAdjustment___E54B138A017645DDBB430AB39F7AC050",
+                            "$@Generic___@MacroAdjustment___9F39487E8F504E0AA225933A01302C31",
+                            "$@Generic___@MacroAdjustment___54FD25BB7BA24DD2A7763CF7C72B1363",
+                            "$@Generic___@MacroAdjustment___293CB9E75A094123A38A16CBCA9A4ABE",
+                            null,
+                            "$@Generic___@MacroAdjustment___2C23B34500514283AA1D48F4C3EDD354",
+                            "$@Generic___@MacroAdjustment___F6726AA35ADC4B699B44E01490B9287F",
+                            "$@Generic___@MacroAdjustment___5DE6C375993A4742BD706198884D4317",
+                            null,
+                            "$@Generic___@MacroAdjustment___1865813CF1F44CD6BCC08B2F103920D4",
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null
+                        ]
+                    },
+                    {
+                        "$type": "Loupedeck.Service.Devices.Loupedeck1Devices.ProfileLayoutWorkspace10, LoupedeckService",
+                        "name": "93570F665CBF4C6FBA882BF8326DA39E",
+                        "displayName": null,
+                        "description": null,
+                        "pressActions": [
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            "$@Generic___@ProfileAction___545D973A6BBF44C4A22A257088386FBA",
+                            "$@Generic___@ProfileAction___203AC2A07D9C402FB680F16E6AF9B21A",
+                            "$@Generic___@ProfileAction___34EF61D4790844058346DF362B9085D4",
+                            "$@Generic___@ProfileAction___BEB78174B4014E7A9E23C02EDCF8A05F",
+                            "$@Generic___@ProfileAction___007782185E5E41859DA781318389490C",
+                            "$@Generic___@ProfileAction___0D603838F12243C6A972ADAFBECABD49",
+                            "$@Generic___@ProfileAction___F5854D1C85A84DD7BDBCDBFCF828C61E",
+                            "$@Generic___@ProfileAction___1C76DBA9569647C5A9D5E8BB5AC2B9D3",
+                            "$@Generic___@ProfileAction___36C2A1735153498C8C103B0E9BAE0D8D",
+                            "$@Generic___@ProfileAction___C713FD1667454420AA573D01A1B12BF9",
+                            null,
+                            "$@Generic___@ProfileAction___22CB74039BC344078FFDD10D868B368A",
+                            "$@Generic___@ProfileAction___3B5AFE292B6546DCA05AF86C1461FE8A",
+                            "$@Generic___@ProfileAction___865BDC02D8204CD59AAB846E853EC9E3",
+                            null,
+                            "$@Generic___@ProfileAction___FE7D8A2795FC4CD4BC4EB128A4867F10",
+                            "$@Generic___@ProfileAction___03F4888A7B47405BB833DCE10AADF730",
+                            "$@Generic___@ProfileAction___8C2C3C16B3C44C73BFC59B3644CE4C78",
+                            "$@Generic___@ProfileAction___CB54ED55CF634BD1A1A384E667865105",
+                            "$@Generic___@ProfileAction___A44F005C07C9464AADA9BFB3B607CC46",
+                            "$@Generic___@ProfileAction___BD14455E28344CED9D418B541E507278",
+                            "$@Generic___@ProfileAction___2A2CCD3B2C354FF0A9B4D4AA68A48EDB",
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            "$@Generic___@ProfileAction___47506437F65A49049DE2E6F6DFCD1A1D",
+                            "$@Generic___@ProfileAction___C79477BABFD543C2BE7EE7D1B7DA74DA",
+                            "$@Generic___@ProfileAction___7886956300924B70A331ED0F59D2CE29",
+                            "$@Generic___@ProfileAction___A5C0B371B0A942E387D2C512F5CF38EC",
+                            "$@Generic___@ProfileAction___2ADB5C4622F8422D943FF7E8E2AB66DD",
+                            "$@Generic___@ProfileAction___BD946423A3CE458691D5AA3C2BE748A9",
+                            "$@Generic___@ProfileAction___55820ABA53654297873768770CF611D8",
+                            "$@Generic___@ProfileAction___03A19E8F0C064325B4D8C643391589A2",
+                            "$@Generic___@ProfileAction___5925345415EF48589800B1DF2629AC8B",
+                            null,
+                            "$@Generic___@ProfileAction___210A74F4446F4E7486EA1620E53FC501",
+                            "$@Generic___@ProfileAction___294E9E10AB3F4C6F9DCE09E733048F69",
+                            "$@Generic___@ProfileAction___7FC855CA633948B8B32424C35A5B35D7",
+                            "$@Generic___@ProfileAction___1202FA93C96A430A976F40979183B80C",
+                            "$@Generic___@ProfileAction___9CA7B49C30F745979633961BE6F8E467",
+                            "$@Generic___@ProfileAction___1F39D97B85FD40A89BADF81036871E1B",
+                            "$@Generic___@ProfileAction___D53CBF720C404B5AB9F4CACFF852AA61",
+                            "$@Generic___@ProfileAction___E0EEDB6CD9D54BAF804C190DBF03D36E",
+                            "$@Generic___@ProfileAction___8B18BC399557450ABE0F34C3C6EE67E2",
+                            "$@Generic___@ProfileAction___19096CD6CEA54D2981B303C221A2F481",
+                            "$@Generic___@ProfileAction___A8C4EB26A4FC43918924794F01ADC823",
+                            "$@Generic___@ProfileAction___9395A075CCA3476ABB1123F5BD1C427B",
+                            "$@Generic___@ProfileAction___442F147E4F794C698CA2E74C05760B9E",
+                            null,
+                            null,
+                            null,
+                            "$@Generic___@ProfileAction___198BC09120F14B1DBA9AB1E92A6D3FAE",
+                            "$@Generic___@ProfileAction___2F50007342ED4B3EB180D548ACB086C5",
+                            null,
+                            "$@Generic___@ProfileAction___1AFCF9C6335C4A2688CF2BACAAADBA28",
+                            "$@Generic___@ProfileAction___5A31F4224FF143219B7C9B75E70C7B11",
+                            "$@Generic___@ProfileAction___9DB46834EE45442DB2E1D652AB6E976E",
+                            null,
+                            null,
+                            null,
+                            null,
+                            "$@Generic___@ProfileAction___7EF46656FF7F4A21A6410A8E48EAA762",
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            "$@Generic___@ProfileAction___F204EC5B5E5D4B81884D4E1BD4F792B5",
+                            "$@Generic___@ProfileAction___BFF01F89AA204BD8A1063C9D5B780BF9",
+                            "$@Generic___@ProfileAction___19E80572FE174BD7B3B8DD025C79DDD7",
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null
+                        ],
+                        "rotateActions": [
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            "$@Generic___@MacroAdjustment___049AB4EF35F44DC58B15190768C1E189",
+                            "$@Generic___@MacroAdjustment___BC6BAE26E73B47069048618D2790DB99",
+                            "$@Generic___@MacroAdjustment___1A2C884498ED45E7A917ECAA91672A72",
+                            "$@Generic___@MacroAdjustment___20D1176AE9F44FD39835546B38AD2D03",
+                            "$@Generic___@MacroAdjustment___F71DED0CF9CC45A88919431C1CD83A80",
+                            "$@Generic___@MacroAdjustment___7E35FC9B9ACD46E9A01311739D28A576",
+                            "$@Generic___@MacroAdjustment___E54B138A017645DDBB430AB39F7AC050",
+                            "$@Generic___@MacroAdjustment___9F39487E8F504E0AA225933A01302C31",
+                            "$@Generic___@MacroAdjustment___F9ED1C080078416FA2C5578B5CAAC711",
+                            "$@Generic___@MacroAdjustment___293CB9E75A094123A38A16CBCA9A4ABE",
+                            null,
+                            "$@Generic___@MacroAdjustment___2C23B34500514283AA1D48F4C3EDD354",
+                            "$@Generic___@MacroAdjustment___F6726AA35ADC4B699B44E01490B9287F",
+                            "$@Generic___@MacroAdjustment___5DE6C375993A4742BD706198884D4317",
+                            null,
+                            "$@Generic___@MacroAdjustment___6B4A5660F6D640819B52C109AD9438A2",
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null
+                        ]
+                    }
+                ]
+            }
+        ]
+    },
+    "macroCommands": [],
+    "macroAdjustments": [
+        {
+            "$type": "Loupedeck.Service.ApplicationProfileMacroAdjustment, LoupedeckService",
+            "isCommand": false,
+            "name": "9708AF99D7A54702911CA7956432C5D3",
+            "displayName": "Exposure",
+            "description": "",
+            "groupName": "greycard",
+            "superGroupName": "@macro",
+            "supportedOs": "All",
+            "supportedModes": [],
+            "showAsSingleAction": false,
+            "actionEditorCommands": [
+                {
+                    "$type": "Loupedeck.Service.MacroActionEditorCommand, LoupedeckService",
+                    "name": "B638190BDBA8447692DD77C42DB0EFEF",
+                    "templateName": "$@Generic___@KeyboardKey",
+                    "actionParameters": {
+                        "$type": "System.Collections.Generic.Dictionary`2[[System.String, System.Private.CoreLib],[System.String, System.Private.CoreLib]], System.Private.CoreLib",
+                        "keyboardKey": "Shift+F16___134809609___Shift+F16___win-127#¤%&+?4#¤%&+?134809609#¤%&+?0"
+                    }
+                },
+                {
+                    "$type": "Loupedeck.Service.MacroActionEditorCommand, LoupedeckService",
+                    "name": "EB6446038B70443AB98D35C3819C227A",
+                    "templateName": "$@Generic___@KeyboardKey",
+                    "actionParameters": {
+                        "$type": "System.Collections.Generic.Dictionary`2[[System.String, System.Private.CoreLib],[System.String, System.Private.CoreLib]], System.Private.CoreLib",
+                        "keyboardKey": "ControlOrCommand+F1___134809609___Ctrl+F1___win-112#¤%&+?2#¤%&+?134809609#¤%&+?0"
+                    }
+                }
+            ],
+            "actionsBefore": [
+                ""
+            ],
+            "actionsLeft": [
+                "B638190BDBA8447692DD77C42DB0EFEF"
+            ],
+            "actionsRight": [
+                "EB6446038B70443AB98D35C3819C227A"
+            ],
+            "actionsReset": [],
+            "clickRateLimit": 9
+        },
+        {
+            "$type": "Loupedeck.Service.ApplicationProfileMacroAdjustment, LoupedeckService",
+            "isCommand": false,
+            "name": "5DE6C375993A4742BD706198884D4317",
+            "displayName": "Contrast",
+            "description": "",
+            "groupName": "greycard",
+            "superGroupName": "@macro",
+            "supportedOs": "All",
+            "supportedModes": [
+                "main"
+            ],
+            "showAsSingleAction": false,
+            "actionEditorCommands": [
+                {
+                    "$type": "Loupedeck.Service.MacroActionEditorCommand, LoupedeckService",
+                    "name": "86C271DD99CC419CA1256748596EE307",
+                    "templateName": "$@Generic___@KeyboardKey",
+                    "actionParameters": {
+                        "$type": "System.Collections.Generic.Dictionary`2[[System.String, System.Private.CoreLib],[System.String, System.Private.CoreLib]], System.Private.CoreLib",
+                        "keyboardKey": "ControlOrCommand+Shift+F2___134809609___Ctrl+Shift+F2___win-113#¤%&+?6#¤%&+?134809609#¤%&+?0"
+                    }
+                },
+                {
+                    "$type": "Loupedeck.Service.MacroActionEditorCommand, LoupedeckService",
+                    "name": "D26ACEDEB5A749D68A0D4BE18B549B9A",
+                    "templateName": "$@Generic___@KeyboardKey",
+                    "actionParameters": {
+                        "$type": "System.Collections.Generic.Dictionary`2[[System.String, System.Private.CoreLib],[System.String, System.Private.CoreLib]], System.Private.CoreLib",
+                        "keyboardKey": "ControlOrCommand+F2___134809609___Ctrl+F2___win-113#¤%&+?2#¤%&+?134809609#¤%&+?0"
+                    }
+                }
+            ],
+            "actionsBefore": [],
+            "actionsLeft": [
+                "86C271DD99CC419CA1256748596EE307"
+            ],
+            "actionsRight": [
+                "D26ACEDEB5A749D68A0D4BE18B549B9A"
+            ],
+            "actionsReset": [],
+            "clickRateLimit": 9
+        },
+        {
+            "$type": "Loupedeck.Service.ApplicationProfileMacroAdjustment, LoupedeckService",
+            "isCommand": false,
+            "name": "9F39487E8F504E0AA225933A01302C31",
+            "displayName": "Highlights",
+            "description": "",
+            "groupName": "greycard",
+            "superGroupName": "@macro",
+            "supportedOs": "All",
+            "supportedModes": [
+                "main"
+            ],
+            "showAsSingleAction": false,
+            "actionEditorCommands": [
+                {
+                    "$type": "Loupedeck.Service.MacroActionEditorCommand, LoupedeckService",
+                    "name": "236F4F3CE75F4A9AB64C91F94ED32D7C",
+                    "templateName": "$@Generic___@KeyboardKey",
+                    "actionParameters": {
+                        "$type": "System.Collections.Generic.Dictionary`2[[System.String, System.Private.CoreLib],[System.String, System.Private.CoreLib]], System.Private.CoreLib",
+                        "keyboardKey": "ControlOrCommand+Shift+F3___134809609___Ctrl+Shift+F3___win-114#¤%&+?6#¤%&+?134809609#¤%&+?0"
+                    }
+                },
+                {
+                    "$type": "Loupedeck.Service.MacroActionEditorCommand, LoupedeckService",
+                    "name": "1E5DDA43426D4A11A7D8A1C6DB07CEB4",
+                    "templateName": "$@Generic___@KeyboardKey",
+                    "actionParameters": {
+                        "$type": "System.Collections.Generic.Dictionary`2[[System.String, System.Private.CoreLib],[System.String, System.Private.CoreLib]], System.Private.CoreLib",
+                        "keyboardKey": "ControlOrCommand+F3___134809609___Ctrl+F3___win-114#¤%&+?2#¤%&+?134809609#¤%&+?0"
+                    }
+                }
+            ],
+            "actionsBefore": [],
+            "actionsLeft": [
+                "236F4F3CE75F4A9AB64C91F94ED32D7C"
+            ],
+            "actionsRight": [
+                "1E5DDA43426D4A11A7D8A1C6DB07CEB4"
+            ],
+            "actionsReset": [],
+            "clickRateLimit": 9
+        },
+        {
+            "$type": "Loupedeck.Service.ApplicationProfileMacroAdjustment, LoupedeckService",
+            "isCommand": false,
+            "name": "2C23B34500514283AA1D48F4C3EDD354",
+            "displayName": "Shadows",
+            "description": "",
+            "groupName": "greycard",
+            "superGroupName": "@macro",
+            "supportedOs": "All",
+            "supportedModes": [
+                "main"
+            ],
+            "showAsSingleAction": false,
+            "actionEditorCommands": [
+                {
+                    "$type": "Loupedeck.Service.MacroActionEditorCommand, LoupedeckService",
+                    "name": "E32EE82BA8F24901BE486BD4752AF735",
+                    "templateName": "$@Generic___@KeyboardKey",
+                    "actionParameters": {
+                        "$type": "System.Collections.Generic.Dictionary`2[[System.String, System.Private.CoreLib],[System.String, System.Private.CoreLib]], System.Private.CoreLib",
+                        "keyboardKey": "ControlOrCommand+Shift+F4___134809609___Ctrl+Shift+F4___win-115#¤%&+?6#¤%&+?134809609#¤%&+?0"
+                    }
+                },
+                {
+                    "$type": "Loupedeck.Service.MacroActionEditorCommand, LoupedeckService",
+                    "name": "3AA7B8BB0FF344DB9F3E165EC37E57A2",
+                    "templateName": "$@Generic___@KeyboardKey",
+                    "actionParameters": {
+                        "$type": "System.Collections.Generic.Dictionary`2[[System.String, System.Private.CoreLib],[System.String, System.Private.CoreLib]], System.Private.CoreLib",
+                        "keyboardKey": "ControlOrCommand+F4___134809609___Ctrl+F4___win-115#¤%&+?2#¤%&+?134809609#¤%&+?0"
+                    }
+                }
+            ],
+            "actionsBefore": [],
+            "actionsLeft": [
+                "E32EE82BA8F24901BE486BD4752AF735"
+            ],
+            "actionsRight": [
+                "3AA7B8BB0FF344DB9F3E165EC37E57A2"
+            ],
+            "actionsReset": [],
+            "clickRateLimit": 9
+        },
+        {
+            "$type": "Loupedeck.Service.ApplicationProfileMacroAdjustment, LoupedeckService",
+            "isCommand": false,
+            "name": "1A2C884498ED45E7A917ECAA91672A72",
+            "displayName": "Whites",
+            "description": "",
+            "groupName": "greycard",
+            "superGroupName": "@macro",
+            "supportedOs": "All",
+            "supportedModes": [
+                "main"
+            ],
+            "showAsSingleAction": false,
+            "actionEditorCommands": [
+                {
+                    "$type": "Loupedeck.Service.MacroActionEditorCommand, LoupedeckService",
+                    "name": "111704BD49E94C378E69E353DB5E92E5",
+                    "templateName": "$@Generic___@KeyboardKey",
+                    "actionParameters": {
+                        "$type": "System.Collections.Generic.Dictionary`2[[System.String, System.Private.CoreLib],[System.String, System.Private.CoreLib]], System.Private.CoreLib",
+                        "keyboardKey": "ControlOrCommand+Shift+F5___134809609___Ctrl+Shift+F5___win-116#¤%&+?6#¤%&+?134809609#¤%&+?0"
+                    }
+                },
+                {
+                    "$type": "Loupedeck.Service.MacroActionEditorCommand, LoupedeckService",
+                    "name": "44D2AFE5F3F34B3ABD80A879904D013F",
+                    "templateName": "$@Generic___@KeyboardKey",
+                    "actionParameters": {
+                        "$type": "System.Collections.Generic.Dictionary`2[[System.String, System.Private.CoreLib],[System.String, System.Private.CoreLib]], System.Private.CoreLib",
+                        "keyboardKey": "ControlOrCommand+F5___134809609___Ctrl+F5___win-116#¤%&+?2#¤%&+?134809609#¤%&+?0"
+                    }
+                }
+            ],
+            "actionsBefore": [],
+            "actionsLeft": [
+                "111704BD49E94C378E69E353DB5E92E5"
+            ],
+            "actionsRight": [
+                "44D2AFE5F3F34B3ABD80A879904D013F"
+            ],
+            "actionsReset": [],
+            "clickRateLimit": 9
+        },
+        {
+            "$type": "Loupedeck.Service.ApplicationProfileMacroAdjustment, LoupedeckService",
+            "isCommand": false,
+            "name": "BC6BAE26E73B47069048618D2790DB99",
+            "displayName": "Blacks",
+            "description": "",
+            "groupName": "greycard",
+            "superGroupName": "@macro",
+            "supportedOs": "All",
+            "supportedModes": [
+                "main"
+            ],
+            "showAsSingleAction": false,
+            "actionEditorCommands": [
+                {
+                    "$type": "Loupedeck.Service.MacroActionEditorCommand, LoupedeckService",
+                    "name": "82516E792DCB4DD186011908D0EC2647",
+                    "templateName": "$@Generic___@KeyboardKey",
+                    "actionParameters": {
+                        "$type": "System.Collections.Generic.Dictionary`2[[System.String, System.Private.CoreLib],[System.String, System.Private.CoreLib]], System.Private.CoreLib",
+                        "keyboardKey": "ControlOrCommand+Shift+F6___134809609___Ctrl+Shift+F6___win-117#¤%&+?6#¤%&+?134809609#¤%&+?0"
+                    }
+                },
+                {
+                    "$type": "Loupedeck.Service.MacroActionEditorCommand, LoupedeckService",
+                    "name": "1F3FB62238BA4BA7A5ABEB5D3A5285B7",
+                    "templateName": "$@Generic___@KeyboardKey",
+                    "actionParameters": {
+                        "$type": "System.Collections.Generic.Dictionary`2[[System.String, System.Private.CoreLib],[System.String, System.Private.CoreLib]], System.Private.CoreLib",
+                        "keyboardKey": "ControlOrCommand+F6___134809609___Ctrl+F6___win-117#¤%&+?2#¤%&+?134809609#¤%&+?0"
+                    }
+                }
+            ],
+            "actionsBefore": [],
+            "actionsLeft": [
+                "82516E792DCB4DD186011908D0EC2647"
+            ],
+            "actionsRight": [
+                "1F3FB62238BA4BA7A5ABEB5D3A5285B7"
+            ],
+            "actionsReset": [],
+            "clickRateLimit": 9
+        },
+        {
+            "$type": "Loupedeck.Service.ApplicationProfileMacroAdjustment, LoupedeckService",
+            "isCommand": false,
+            "name": "F6726AA35ADC4B699B44E01490B9287F",
+            "displayName": "Clarity",
+            "description": "",
+            "groupName": "greycard",
+            "superGroupName": "@macro",
+            "supportedOs": "All",
+            "supportedModes": [
+                "main"
+            ],
+            "showAsSingleAction": false,
+            "actionEditorCommands": [
+                {
+                    "$type": "Loupedeck.Service.MacroActionEditorCommand, LoupedeckService",
+                    "name": "3971A5E449794565877BDD2FE8F60949",
+                    "templateName": "$@Generic___@KeyboardKey",
+                    "actionParameters": {
+                        "$type": "System.Collections.Generic.Dictionary`2[[System.String, System.Private.CoreLib],[System.String, System.Private.CoreLib]], System.Private.CoreLib",
+                        "keyboardKey": "ControlOrCommand+Shift+F7___134809609___Ctrl+Shift+F7___win-118#¤%&+?6#¤%&+?134809609#¤%&+?0"
+                    }
+                },
+                {
+                    "$type": "Loupedeck.Service.MacroActionEditorCommand, LoupedeckService",
+                    "name": "9BE68EFBB9A34B10B2604B56CA5A9DEB",
+                    "templateName": "$@Generic___@KeyboardKey",
+                    "actionParameters": {
+                        "$type": "System.Collections.Generic.Dictionary`2[[System.String, System.Private.CoreLib],[System.String, System.Private.CoreLib]], System.Private.CoreLib",
+                        "keyboardKey": "ControlOrCommand+F7___134809609___Ctrl+F7___win-118#¤%&+?2#¤%&+?134809609#¤%&+?0"
+                    }
+                }
+            ],
+            "actionsBefore": [],
+            "actionsLeft": [
+                "3971A5E449794565877BDD2FE8F60949"
+            ],
+            "actionsRight": [
+                "9BE68EFBB9A34B10B2604B56CA5A9DEB"
+            ],
+            "actionsReset": [],
+            "clickRateLimit": 9
+        },
+        {
+            "$type": "Loupedeck.Service.ApplicationProfileMacroAdjustment, LoupedeckService",
+            "isCommand": false,
+            "name": "F71DED0CF9CC45A88919431C1CD83A80",
+            "displayName": "Vibrance",
+            "description": "",
+            "groupName": "greycard",
+            "superGroupName": "@macro",
+            "supportedOs": "All",
+            "supportedModes": [
+                "main"
+            ],
+            "showAsSingleAction": false,
+            "actionEditorCommands": [
+                {
+                    "$type": "Loupedeck.Service.MacroActionEditorCommand, LoupedeckService",
+                    "name": "A9D24B405C6F4BEFAB5E418363608E88",
+                    "templateName": "$@Generic___@KeyboardKey",
+                    "actionParameters": {
+                        "$type": "System.Collections.Generic.Dictionary`2[[System.String, System.Private.CoreLib],[System.String, System.Private.CoreLib]], System.Private.CoreLib",
+                        "keyboardKey": "ControlOrCommand+Shift+F8___134809609___Ctrl+Shift+F8___win-119#¤%&+?6#¤%&+?134809609#¤%&+?0"
+                    }
+                },
+                {
+                    "$type": "Loupedeck.Service.MacroActionEditorCommand, LoupedeckService",
+                    "name": "529FAFDE3E1143C697CB5F1EDE980115",
+                    "templateName": "$@Generic___@KeyboardKey",
+                    "actionParameters": {
+                        "$type": "System.Collections.Generic.Dictionary`2[[System.String, System.Private.CoreLib],[System.String, System.Private.CoreLib]], System.Private.CoreLib",
+                        "keyboardKey": "ControlOrCommand+F8___134809609___Ctrl+F8___win-119#¤%&+?2#¤%&+?134809609#¤%&+?0"
+                    }
+                }
+            ],
+            "actionsBefore": [],
+            "actionsLeft": [
+                "A9D24B405C6F4BEFAB5E418363608E88"
+            ],
+            "actionsRight": [
+                "529FAFDE3E1143C697CB5F1EDE980115"
+            ],
+            "actionsReset": [],
+            "clickRateLimit": 9
+        },
+        {
+            "$type": "Loupedeck.Service.ApplicationProfileMacroAdjustment, LoupedeckService",
+            "isCommand": false,
+            "name": "20D1176AE9F44FD39835546B38AD2D03",
+            "displayName": "Saturation",
+            "description": "",
+            "groupName": "greycard",
+            "superGroupName": "@macro",
+            "supportedOs": "All",
+            "supportedModes": [
+                "main"
+            ],
+            "showAsSingleAction": false,
+            "actionEditorCommands": [
+                {
+                    "$type": "Loupedeck.Service.MacroActionEditorCommand, LoupedeckService",
+                    "name": "DEE235DB944D4CE0A1CFF6E426519F82",
+                    "templateName": "$@Generic___@KeyboardKey",
+                    "actionParameters": {
+                        "$type": "System.Collections.Generic.Dictionary`2[[System.String, System.Private.CoreLib],[System.String, System.Private.CoreLib]], System.Private.CoreLib",
+                        "keyboardKey": "ControlOrCommand+Shift+F9___134809609___Ctrl+Shift+F9___win-120#¤%&+?6#¤%&+?134809609#¤%&+?0"
+                    }
+                },
+                {
+                    "$type": "Loupedeck.Service.MacroActionEditorCommand, LoupedeckService",
+                    "name": "ECAA9D24090D4D048B1BA50A7A562EA9",
+                    "templateName": "$@Generic___@KeyboardKey",
+                    "actionParameters": {
+                        "$type": "System.Collections.Generic.Dictionary`2[[System.String, System.Private.CoreLib],[System.String, System.Private.CoreLib]], System.Private.CoreLib",
+                        "keyboardKey": "ControlOrCommand+F9___134809609___Ctrl+F9___win-120#¤%&+?2#¤%&+?134809609#¤%&+?0"
+                    }
+                }
+            ],
+            "actionsBefore": [],
+            "actionsLeft": [
+                "DEE235DB944D4CE0A1CFF6E426519F82"
+            ],
+            "actionsRight": [
+                "ECAA9D24090D4D048B1BA50A7A562EA9"
+            ],
+            "actionsReset": [],
+            "clickRateLimit": 9
+        },
+        {
+            "$type": "Loupedeck.Service.ApplicationProfileMacroAdjustment, LoupedeckService",
+            "isCommand": false,
+            "name": "7E35FC9B9ACD46E9A01311739D28A576",
+            "displayName": "Temperature",
+            "description": "",
+            "groupName": "greycard",
+            "superGroupName": "@macro",
+            "supportedOs": "All",
+            "supportedModes": [
+                "main"
+            ],
+            "showAsSingleAction": false,
+            "actionEditorCommands": [
+                {
+                    "$type": "Loupedeck.Service.MacroActionEditorCommand, LoupedeckService",
+                    "name": "152D4AB401ED480F8361D51D55498C00",
+                    "templateName": "$@Generic___@KeyboardKey",
+                    "actionParameters": {
+                        "$type": "System.Collections.Generic.Dictionary`2[[System.String, System.Private.CoreLib],[System.String, System.Private.CoreLib]], System.Private.CoreLib",
+                        "keyboardKey": "ControlOrCommand+Shift+F10___134809609___Ctrl+Shift+F10___win-121#¤%&+?6#¤%&+?134809609#¤%&+?0"
+                    }
+                },
+                {
+                    "$type": "Loupedeck.Service.MacroActionEditorCommand, LoupedeckService",
+                    "name": "09D133D752C7418D96F0AB08F9D4D29F",
+                    "templateName": "$@Generic___@KeyboardKey",
+                    "actionParameters": {
+                        "$type": "System.Collections.Generic.Dictionary`2[[System.String, System.Private.CoreLib],[System.String, System.Private.CoreLib]], System.Private.CoreLib",
+                        "keyboardKey": "ControlOrCommand+F10___134809609___Ctrl+F10___win-121#¤%&+?2#¤%&+?134809609#¤%&+?0"
+                    }
+                }
+            ],
+            "actionsBefore": [],
+            "actionsLeft": [
+                "152D4AB401ED480F8361D51D55498C00"
+            ],
+            "actionsRight": [
+                "09D133D752C7418D96F0AB08F9D4D29F"
+            ],
+            "actionsReset": [],
+            "clickRateLimit": 9
+        },
+        {
+            "$type": "Loupedeck.Service.ApplicationProfileMacroAdjustment, LoupedeckService",
+            "isCommand": false,
+            "name": "E54B138A017645DDBB430AB39F7AC050",
+            "displayName": "Tint",
+            "description": "",
+            "groupName": "greycard",
+            "superGroupName": "@macro",
+            "supportedOs": "All",
+            "supportedModes": [
+                "main"
+            ],
+            "showAsSingleAction": false,
+            "actionEditorCommands": [
+                {
+                    "$type": "Loupedeck.Service.MacroActionEditorCommand, LoupedeckService",
+                    "name": "2B98B0F56D1140F1985ED50130096804",
+                    "templateName": "$@Generic___@KeyboardKey",
+                    "actionParameters": {
+                        "$type": "System.Collections.Generic.Dictionary`2[[System.String, System.Private.CoreLib],[System.String, System.Private.CoreLib]], System.Private.CoreLib",
+                        "keyboardKey": "ControlOrCommand+Shift+F11___134809609___Ctrl+Shift+F11___win-122#¤%&+?6#¤%&+?134809609#¤%&+?0"
+                    }
+                },
+                {
+                    "$type": "Loupedeck.Service.MacroActionEditorCommand, LoupedeckService",
+                    "name": "89C274EB479F402EB4FC0CDBA286AB36",
+                    "templateName": "$@Generic___@KeyboardKey",
+                    "actionParameters": {
+                        "$type": "System.Collections.Generic.Dictionary`2[[System.String, System.Private.CoreLib],[System.String, System.Private.CoreLib]], System.Private.CoreLib",
+                        "keyboardKey": "ControlOrCommand+F11___134809609___Ctrl+F11___win-122#¤%&+?2#¤%&+?134809609#¤%&+?0"
+                    }
+                }
+            ],
+            "actionsBefore": [],
+            "actionsLeft": [
+                "2B98B0F56D1140F1985ED50130096804"
+            ],
+            "actionsRight": [
+                "89C274EB479F402EB4FC0CDBA286AB36"
+            ],
+            "actionsReset": [],
+            "clickRateLimit": 9
+        },
+        {
+            "$type": "Loupedeck.Service.ApplicationProfileMacroAdjustment, LoupedeckService",
+            "isCommand": false,
+            "name": "54FD25BB7BA24DD2A7763CF7C72B1363",
+            "displayName": "Dehaze",
+            "description": "",
+            "groupName": "greycard",
+            "superGroupName": "@macro",
+            "supportedOs": "All",
+            "supportedModes": [
+                "main"
+            ],
+            "showAsSingleAction": false,
+            "actionEditorCommands": [
+                {
+                    "$type": "Loupedeck.Service.MacroActionEditorCommand, LoupedeckService",
+                    "name": "E231C79E96C748B7965424B00F9321C0",
+                    "templateName": "$@Generic___@KeyboardKey",
+                    "actionParameters": {
+                        "$type": "System.Collections.Generic.Dictionary`2[[System.String, System.Private.CoreLib],[System.String, System.Private.CoreLib]], System.Private.CoreLib",
+                        "keyboardKey": "ControlOrCommand+Shift+F12___134809609___Ctrl+Shift+F12___win-123#¤%&+?6#¤%&+?134809609#¤%&+?0"
+                    }
+                },
+                {
+                    "$type": "Loupedeck.Service.MacroActionEditorCommand, LoupedeckService",
+                    "name": "FD96D22971C14139B41BF2CBC1CCED14",
+                    "templateName": "$@Generic___@KeyboardKey",
+                    "actionParameters": {
+                        "$type": "System.Collections.Generic.Dictionary`2[[System.String, System.Private.CoreLib],[System.String, System.Private.CoreLib]], System.Private.CoreLib",
+                        "keyboardKey": "ControlOrCommand+F12___134809609___Ctrl+F12___win-123#¤%&+?2#¤%&+?134809609#¤%&+?0"
+                    }
+                }
+            ],
+            "actionsBefore": [],
+            "actionsLeft": [
+                "E231C79E96C748B7965424B00F9321C0"
+            ],
+            "actionsRight": [
+                "FD96D22971C14139B41BF2CBC1CCED14"
+            ],
+            "actionsReset": [],
+            "clickRateLimit": 9
+        },
+        {
+            "$type": "Loupedeck.Service.ApplicationProfileMacroAdjustment, LoupedeckService",
+            "isCommand": false,
+            "name": "293CB9E75A094123A38A16CBCA9A4ABE",
+            "displayName": "Texture",
+            "description": "",
+            "groupName": "greycard",
+            "superGroupName": "@macro",
+            "supportedOs": "All",
+            "supportedModes": [
+                "main"
+            ],
+            "showAsSingleAction": false,
+            "actionEditorCommands": [
+                {
+                    "$type": "Loupedeck.Service.MacroActionEditorCommand, LoupedeckService",
+                    "name": "BC379F8D7F7B42A49C8CFC57F5DAD7E7",
+                    "templateName": "$@Generic___@KeyboardKey",
+                    "actionParameters": {
+                        "$type": "System.Collections.Generic.Dictionary`2[[System.String, System.Private.CoreLib],[System.String, System.Private.CoreLib]], System.Private.CoreLib",
+                        "keyboardKey": "ControlOrCommand+Shift+F13___134809609___Ctrl+Shift+F13___win-124#¤%&+?6#¤%&+?134809609#¤%&+?0"
+                    }
+                },
+                {
+                    "$type": "Loupedeck.Service.MacroActionEditorCommand, LoupedeckService",
+                    "name": "4068AE2E38EE43B8B625ADE2FAA65F53",
+                    "templateName": "$@Generic___@KeyboardKey",
+                    "actionParameters": {
+                        "$type": "System.Collections.Generic.Dictionary`2[[System.String, System.Private.CoreLib],[System.String, System.Private.CoreLib]], System.Private.CoreLib",
+                        "keyboardKey": "ControlOrCommand+F13___134809609___Ctrl+F13___win-124#¤%&+?2#¤%&+?134809609#¤%&+?0"
+                    }
+                }
+            ],
+            "actionsBefore": [],
+            "actionsLeft": [
+                "BC379F8D7F7B42A49C8CFC57F5DAD7E7"
+            ],
+            "actionsRight": [
+                "4068AE2E38EE43B8B625ADE2FAA65F53"
+            ],
+            "actionsReset": [],
+            "clickRateLimit": 9
+        },
+        {
+            "$type": "Loupedeck.Service.ApplicationProfileMacroAdjustment, LoupedeckService",
+            "isCommand": false,
+            "name": "049AB4EF35F44DC58B15190768C1E189",
+            "displayName": "Midtones",
+            "description": "",
+            "groupName": "greycard",
+            "superGroupName": "@macro",
+            "supportedOs": "All",
+            "supportedModes": [
+                "main"
+            ],
+            "showAsSingleAction": false,
+            "actionEditorCommands": [
+                {
+                    "$type": "Loupedeck.Service.MacroActionEditorCommand, LoupedeckService",
+                    "name": "C91E623287544166B1E78D9B2F5F3A01",
+                    "templateName": "$@Generic___@KeyboardKey",
+                    "actionParameters": {
+                        "$type": "System.Collections.Generic.Dictionary`2[[System.String, System.Private.CoreLib],[System.String, System.Private.CoreLib]], System.Private.CoreLib",
+                        "keyboardKey": "ControlOrCommand+Shift+F14___134809609___Ctrl+Shift+F14___win-125#¤%&+?6#¤%&+?134809609#¤%&+?0"
+                    }
+                },
+                {
+                    "$type": "Loupedeck.Service.MacroActionEditorCommand, LoupedeckService",
+                    "name": "91416884AAB84BF1AC761988CF50C4A3",
+                    "templateName": "$@Generic___@KeyboardKey",
+                    "actionParameters": {
+                        "$type": "System.Collections.Generic.Dictionary`2[[System.String, System.Private.CoreLib],[System.String, System.Private.CoreLib]], System.Private.CoreLib",
+                        "keyboardKey": "ControlOrCommand+F14___134809609___Ctrl+F14___win-125#¤%&+?2#¤%&+?134809609#¤%&+?0"
+                    }
+                }
+            ],
+            "actionsBefore": [],
+            "actionsLeft": [
+                "C91E623287544166B1E78D9B2F5F3A01"
+            ],
+            "actionsRight": [
+                "91416884AAB84BF1AC761988CF50C4A3"
+            ],
+            "actionsReset": [],
+            "clickRateLimit": 9
+        },
+        {
+            "$type": "Loupedeck.Service.ApplicationProfileMacroAdjustment, LoupedeckService",
+            "isCommand": false,
+            "name": "F9ED1C080078416FA2C5578B5CAAC711",
+            "displayName": "Vignette",
+            "description": "",
+            "groupName": "greycard",
+            "superGroupName": "@macro",
+            "supportedOs": "All",
+            "supportedModes": [
+                "main"
+            ],
+            "showAsSingleAction": false,
+            "actionEditorCommands": [
+                {
+                    "$type": "Loupedeck.Service.MacroActionEditorCommand, LoupedeckService",
+                    "name": "C3B427D4B5B94332A321DCDBACF3AA6A",
+                    "templateName": "$@Generic___@KeyboardKey",
+                    "actionParameters": {
+                        "$type": "System.Collections.Generic.Dictionary`2[[System.String, System.Private.CoreLib],[System.String, System.Private.CoreLib]], System.Private.CoreLib",
+                        "keyboardKey": "ControlOrCommand+Shift+F15___134809609___Ctrl+Shift+F15___win-126#¤%&+?6#¤%&+?134809609#¤%&+?0"
+                    }
+                },
+                {
+                    "$type": "Loupedeck.Service.MacroActionEditorCommand, LoupedeckService",
+                    "name": "21F41876358C4A09AE59FF762EBBD8E1",
+                    "templateName": "$@Generic___@KeyboardKey",
+                    "actionParameters": {
+                        "$type": "System.Collections.Generic.Dictionary`2[[System.String, System.Private.CoreLib],[System.String, System.Private.CoreLib]], System.Private.CoreLib",
+                        "keyboardKey": "ControlOrCommand+F15___134809609___Ctrl+F15___win-126#¤%&+?2#¤%&+?134809609#¤%&+?0"
+                    }
+                }
+            ],
+            "actionsBefore": [],
+            "actionsLeft": [
+                "C3B427D4B5B94332A321DCDBACF3AA6A"
+            ],
+            "actionsRight": [
+                "21F41876358C4A09AE59FF762EBBD8E1"
+            ],
+            "actionsReset": [],
+            "clickRateLimit": 9
+        },
+        {
+            "$type": "Loupedeck.Service.ApplicationProfileMacroAdjustment, LoupedeckService",
+            "isCommand": false,
+            "name": "1865813CF1F44CD6BCC08B2F103920D4",
+            "displayName": "Browse photographs",
+            "description": "",
+            "groupName": "greycard",
+            "superGroupName": "@macro",
+            "supportedOs": "All",
+            "supportedModes": [
+                "main"
+            ],
+            "showAsSingleAction": false,
+            "actionEditorCommands": [
+                {
+                    "$type": "Loupedeck.Service.MacroActionEditorCommand, LoupedeckService",
+                    "name": "424607F6FED943CF8DCC4BBAA76EE5CA",
+                    "templateName": "$@Generic___@KeyboardKey",
+                    "actionParameters": {
+                        "$type": "System.Collections.Generic.Dictionary`2[[System.String, System.Private.CoreLib],[System.String, System.Private.CoreLib]], System.Private.CoreLib",
+                        "keyboardKey": "ArrowLeft___134809609___Left___win-37#¤%&+?0#¤%&+?134809609#¤%&+?0"
+                    }
+                },
+                {
+                    "$type": "Loupedeck.Service.MacroActionEditorCommand, LoupedeckService",
+                    "name": "B8FE251608BE4A518BBE163545F6C285",
+                    "templateName": "$@Generic___@KeyboardKey",
+                    "actionParameters": {
+                        "$type": "System.Collections.Generic.Dictionary`2[[System.String, System.Private.CoreLib],[System.String, System.Private.CoreLib]], System.Private.CoreLib",
+                        "keyboardKey": "ArrowRight___134809609___Right___win-39#¤%&+?0#¤%&+?134809609#¤%&+?0"
+                    }
+                }
+            ],
+            "actionsBefore": [],
+            "actionsLeft": [
+                "424607F6FED943CF8DCC4BBAA76EE5CA"
+            ],
+            "actionsRight": [
+                "B8FE251608BE4A518BBE163545F6C285"
+            ],
+            "actionsReset": [],
+            "clickRateLimit": 9
+        },
+        {
+            "$type": "Loupedeck.Service.ApplicationProfileMacroAdjustment, LoupedeckService",
+            "isCommand": false,
+            "name": "6B4A5660F6D640819B52C109AD9438A2",
+            "displayName": "Brush size",
+            "description": "",
+            "groupName": "greycard",
+            "superGroupName": "@macro",
+            "supportedOs": "All",
+            "supportedModes": [
+                "main"
+            ],
+            "showAsSingleAction": false,
+            "actionEditorCommands": [
+                {
+                    "$type": "Loupedeck.Service.MacroActionEditorCommand, LoupedeckService",
+                    "name": "EEA36782631E4E8AAF5A9F870171802C",
+                    "templateName": "$@Generic___@KeyboardKey",
+                    "actionParameters": {
+                        "$type": "System.Collections.Generic.Dictionary`2[[System.String, System.Private.CoreLib],[System.String, System.Private.CoreLib]], System.Private.CoreLib",
+                        "keyboardKey": "BracketLeft___134809609___[___win-219#¤%&+?0#¤%&+?134809609#¤%&+?0"
+                    }
+                },
+                {
+                    "$type": "Loupedeck.Service.MacroActionEditorCommand, LoupedeckService",
+                    "name": "7FB5ADB976BF458C910B5425BD45FC06",
+                    "templateName": "$@Generic___@KeyboardKey",
+                    "actionParameters": {
+                        "$type": "System.Collections.Generic.Dictionary`2[[System.String, System.Private.CoreLib],[System.String, System.Private.CoreLib]], System.Private.CoreLib",
+                        "keyboardKey": "BracketRight___134809609___]___win-221#¤%&+?0#¤%&+?134809609#¤%&+?0"
+                    }
+                }
+            ],
+            "actionsBefore": [],
+            "actionsLeft": [
+                "EEA36782631E4E8AAF5A9F870171802C"
+            ],
+            "actionsRight": [
+                "7FB5ADB976BF458C910B5425BD45FC06"
+            ],
+            "actionsReset": [],
+            "clickRateLimit": 9
+        }
+    ],
+    "profileCommands": [],
+    "profileAdjustments": [],
+    "conversionHistory": null,
+    "packageName": "2742858E69A74A168E03F51A72C5F3E2",
+    "packageVersion": "1.0.0.0",
+    "profileActions": [
+        {
+            "$type": "Loupedeck.Service.ApplicationProfileCommand, LoupedeckService",
+            "isCommand": true,
+            "name": "$@Generic___@ProfileAction___A8E84D2D0F1D4CB5970708F493E090C1",
+            "templateActionName": "$@Generic___@KeyboardKey",
+            "actionParameters": {
+                "$type": "Loupedeck.ActionEditorActionParameters, PluginApi",
+                "parameters": {
+                    "$type": "Loupedeck.StringDictionaryNoCase, PluginApi",
+                    "keyboardKey": "ControlOrCommand+F16___134809609___Ctrl+F16___win-127#¤%&+?2#¤%&+?134809609#¤%&+?0"
+                },
+                "count": 1
+            },
+            "displayName": "Reset Exposure",
+            "description": "",
+            "groupName": "greycard",
+            "superGroupName": "@macro",
+            "isProfileAction": true,
+            "isMultiState": false,
+            "isResetCommand": false,
+            "adjustmentName": null,
+            "states": null
+        },
+        {
+            "$type": "Loupedeck.Service.ApplicationProfileCommand, LoupedeckService",
+            "isCommand": true,
+            "name": "$@Generic___@ProfileAction___865BDC02D8204CD59AAB846E853EC9E3",
+            "templateActionName": "$@Generic___@KeyboardKey",
+            "actionParameters": {
+                "$type": "Loupedeck.ActionEditorActionParameters, PluginApi",
+                "parameters": {
+                    "$type": "Loupedeck.StringDictionaryNoCase, PluginApi",
+                    "keyboardKey": "ControlOrCommand+F17___134809609___Ctrl+F17___win-128#¤%&+?2#¤%&+?134809609#¤%&+?0"
+                },
+                "count": 1
+            },
+            "displayName": "Reset Contrast",
+            "description": "",
+            "groupName": "greycard",
+            "superGroupName": "@macro",
+            "isProfileAction": true,
+            "isMultiState": false,
+            "isResetCommand": false,
+            "adjustmentName": null,
+            "states": null
+        },
+        {
+            "$type": "Loupedeck.Service.ApplicationProfileCommand, LoupedeckService",
+            "isCommand": true,
+            "name": "$@Generic___@ProfileAction___1C76DBA9569647C5A9D5E8BB5AC2B9D3",
+            "templateActionName": "$@Generic___@KeyboardKey",
+            "actionParameters": {
+                "$type": "Loupedeck.ActionEditorActionParameters, PluginApi",
+                "parameters": {
+                    "$type": "Loupedeck.StringDictionaryNoCase, PluginApi",
+                    "keyboardKey": "ControlOrCommand+F18___134809609___Ctrl+F18___win-129#¤%&+?2#¤%&+?134809609#¤%&+?0"
+                },
+                "count": 1
+            },
+            "displayName": "Reset Highlights",
+            "description": "",
+            "groupName": "greycard",
+            "superGroupName": "@macro",
+            "isProfileAction": true,
+            "isMultiState": false,
+            "isResetCommand": false,
+            "adjustmentName": null,
+            "states": null
+        },
+        {
+            "$type": "Loupedeck.Service.ApplicationProfileCommand, LoupedeckService",
+            "isCommand": true,
+            "name": "$@Generic___@ProfileAction___22CB74039BC344078FFDD10D868B368A",
+            "templateActionName": "$@Generic___@KeyboardKey",
+            "actionParameters": {
+                "$type": "Loupedeck.ActionEditorActionParameters, PluginApi",
+                "parameters": {
+                    "$type": "Loupedeck.StringDictionaryNoCase, PluginApi",
+                    "keyboardKey": "ControlOrCommand+F19___134809609___Ctrl+F19___win-130#¤%&+?2#¤%&+?134809609#¤%&+?0"
+                },
+                "count": 1
+            },
+            "displayName": "Reset Shadows",
+            "description": "",
+            "groupName": "greycard",
+            "superGroupName": "@macro",
+            "isProfileAction": true,
+            "isMultiState": false,
+            "isResetCommand": false,
+            "adjustmentName": null,
+            "states": null
+        },
+        {
+            "$type": "Loupedeck.Service.ApplicationProfileCommand, LoupedeckService",
+            "isCommand": true,
+            "name": "$@Generic___@ProfileAction___34EF61D4790844058346DF362B9085D4",
+            "templateActionName": "$@Generic___@KeyboardKey",
+            "actionParameters": {
+                "$type": "Loupedeck.ActionEditorActionParameters, PluginApi",
+                "parameters": {
+                    "$type": "Loupedeck.StringDictionaryNoCase, PluginApi",
+                    "keyboardKey": "ControlOrCommand+F20___134809609___Ctrl+F20___win-131#¤%&+?2#¤%&+?134809609#¤%&+?0"
+                },
+                "count": 1
+            },
+            "displayName": "Reset Whites",
+            "description": "",
+            "groupName": "greycard",
+            "superGroupName": "@macro",
+            "isProfileAction": true,
+            "isMultiState": false,
+            "isResetCommand": false,
+            "adjustmentName": null,
+            "states": null
+        },
+        {
+            "$type": "Loupedeck.Service.ApplicationProfileCommand, LoupedeckService",
+            "isCommand": true,
+            "name": "$@Generic___@ProfileAction___203AC2A07D9C402FB680F16E6AF9B21A",
+            "templateActionName": "$@Generic___@KeyboardKey",
+            "actionParameters": {
+                "$type": "Loupedeck.ActionEditorActionParameters, PluginApi",
+                "parameters": {
+                    "$type": "Loupedeck.StringDictionaryNoCase, PluginApi",
+                    "keyboardKey": "ControlOrCommand+F21___134809609___Ctrl+F21___win-132#¤%&+?2#¤%&+?134809609#¤%&+?0"
+                },
+                "count": 1
+            },
+            "displayName": "Reset Blacks",
+            "description": "",
+            "groupName": "greycard",
+            "superGroupName": "@macro",
+            "isProfileAction": true,
+            "isMultiState": false,
+            "isResetCommand": false,
+            "adjustmentName": null,
+            "states": null
+        },
+        {
+            "$type": "Loupedeck.Service.ApplicationProfileCommand, LoupedeckService",
+            "isCommand": true,
+            "name": "$@Generic___@ProfileAction___3B5AFE292B6546DCA05AF86C1461FE8A",
+            "templateActionName": "$@Generic___@KeyboardKey",
+            "actionParameters": {
+                "$type": "Loupedeck.ActionEditorActionParameters, PluginApi",
+                "parameters": {
+                    "$type": "Loupedeck.StringDictionaryNoCase, PluginApi",
+                    "keyboardKey": "ControlOrCommand+F22___134809609___Ctrl+F22___win-133#¤%&+?2#¤%&+?134809609#¤%&+?0"
+                },
+                "count": 1
+            },
+            "displayName": "Reset Clarity",
+            "description": "",
+            "groupName": "greycard",
+            "superGroupName": "@macro",
+            "isProfileAction": true,
+            "isMultiState": false,
+            "isResetCommand": false,
+            "adjustmentName": null,
+            "states": null
+        },
+        {
+            "$type": "Loupedeck.Service.ApplicationProfileCommand, LoupedeckService",
+            "isCommand": true,
+            "name": "$@Generic___@ProfileAction___007782185E5E41859DA781318389490C",
+            "templateActionName": "$@Generic___@KeyboardKey",
+            "actionParameters": {
+                "$type": "Loupedeck.ActionEditorActionParameters, PluginApi",
+                "parameters": {
+                    "$type": "Loupedeck.StringDictionaryNoCase, PluginApi",
+                    "keyboardKey": "ControlOrCommand+F23___134809609___Ctrl+F23___win-134#¤%&+?2#¤%&+?134809609#¤%&+?0"
+                },
+                "count": 1
+            },
+            "displayName": "Reset Vibrance",
+            "description": "",
+            "groupName": "greycard",
+            "superGroupName": "@macro",
+            "isProfileAction": true,
+            "isMultiState": false,
+            "isResetCommand": false,
+            "adjustmentName": null,
+            "states": null
+        },
+        {
+            "$type": "Loupedeck.Service.ApplicationProfileCommand, LoupedeckService",
+            "isCommand": true,
+            "name": "$@Generic___@ProfileAction___BEB78174B4014E7A9E23C02EDCF8A05F",
+            "templateActionName": "$@Generic___@KeyboardKey",
+            "actionParameters": {
+                "$type": "Loupedeck.ActionEditorActionParameters, PluginApi",
+                "parameters": {
+                    "$type": "Loupedeck.StringDictionaryNoCase, PluginApi",
+                    "keyboardKey": "ControlOrCommand+F24___134809609___Ctrl+F24___win-135#¤%&+?2#¤%&+?134809609#¤%&+?0"
+                },
+                "count": 1
+            },
+            "displayName": "Reset Saturation",
+            "description": "",
+            "groupName": "greycard",
+            "superGroupName": "@macro",
+            "isProfileAction": true,
+            "isMultiState": false,
+            "isResetCommand": false,
+            "adjustmentName": null,
+            "states": null
+        },
+        {
+            "$type": "Loupedeck.Service.ApplicationProfileCommand, LoupedeckService",
+            "isCommand": true,
+            "name": "$@Generic___@ProfileAction___0D603838F12243C6A972ADAFBECABD49",
+            "templateActionName": "$@Generic___@KeyboardKey",
+            "actionParameters": {
+                "$type": "Loupedeck.ActionEditorActionParameters, PluginApi",
+                "parameters": {
+                    "$type": "Loupedeck.StringDictionaryNoCase, PluginApi",
+                    "keyboardKey": "ControlOrCommand+Shift+F16___134809609___Ctrl+Shift+F16___win-127#¤%&+?6#¤%&+?134809609#¤%&+?0"
+                },
+                "count": 1
+            },
+            "displayName": "Reset Temperature",
+            "description": "",
+            "groupName": "greycard",
+            "superGroupName": "@macro",
+            "isProfileAction": true,
+            "isMultiState": false,
+            "isResetCommand": false,
+            "adjustmentName": null,
+            "states": null
+        },
+        {
+            "$type": "Loupedeck.Service.ApplicationProfileCommand, LoupedeckService",
+            "isCommand": true,
+            "name": "$@Generic___@ProfileAction___F5854D1C85A84DD7BDBCDBFCF828C61E",
+            "templateActionName": "$@Generic___@KeyboardKey",
+            "actionParameters": {
+                "$type": "Loupedeck.ActionEditorActionParameters, PluginApi",
+                "parameters": {
+                    "$type": "Loupedeck.StringDictionaryNoCase, PluginApi",
+                    "keyboardKey": "ControlOrCommand+Shift+F17___134809609___Ctrl+Shift+F17___win-128#¤%&+?6#¤%&+?134809609#¤%&+?0"
+                },
+                "count": 1
+            },
+            "displayName": "Reset Tint",
+            "description": "",
+            "groupName": "greycard",
+            "superGroupName": "@macro",
+            "isProfileAction": true,
+            "isMultiState": false,
+            "isResetCommand": false,
+            "adjustmentName": null,
+            "states": null
+        },
+        {
+            "$type": "Loupedeck.Service.ApplicationProfileCommand, LoupedeckService",
+            "isCommand": true,
+            "name": "$@Generic___@ProfileAction___FA6E8A2D38F7412E81588162D507BA50",
+            "templateActionName": "$@Generic___@KeyboardKey",
+            "actionParameters": {
+                "$type": "Loupedeck.ActionEditorActionParameters, PluginApi",
+                "parameters": {
+                    "$type": "Loupedeck.StringDictionaryNoCase, PluginApi",
+                    "keyboardKey": "ControlOrCommand+Shift+F18___134809609___Ctrl+Shift+F18___win-129#¤%&+?6#¤%&+?134809609#¤%&+?0"
+                },
+                "count": 1
+            },
+            "displayName": "Reset Dehaze",
+            "description": "",
+            "groupName": "greycard",
+            "superGroupName": "@macro",
+            "isProfileAction": true,
+            "isMultiState": false,
+            "isResetCommand": false,
+            "adjustmentName": null,
+            "states": null
+        },
+        {
+            "$type": "Loupedeck.Service.ApplicationProfileCommand, LoupedeckService",
+            "isCommand": true,
+            "name": "$@Generic___@ProfileAction___C713FD1667454420AA573D01A1B12BF9",
+            "templateActionName": "$@Generic___@KeyboardKey",
+            "actionParameters": {
+                "$type": "Loupedeck.ActionEditorActionParameters, PluginApi",
+                "parameters": {
+                    "$type": "Loupedeck.StringDictionaryNoCase, PluginApi",
+                    "keyboardKey": "ControlOrCommand+Shift+F19___134809609___Ctrl+Shift+F19___win-130#¤%&+?6#¤%&+?134809609#¤%&+?0"
+                },
+                "count": 1
+            },
+            "displayName": "Reset Texture",
+            "description": "",
+            "groupName": "greycard",
+            "superGroupName": "@macro",
+            "isProfileAction": true,
+            "isMultiState": false,
+            "isResetCommand": false,
+            "adjustmentName": null,
+            "states": null
+        },
+        {
+            "$type": "Loupedeck.Service.ApplicationProfileCommand, LoupedeckService",
+            "isCommand": true,
+            "name": "$@Generic___@ProfileAction___545D973A6BBF44C4A22A257088386FBA",
+            "templateActionName": "$@Generic___@KeyboardKey",
+            "actionParameters": {
+                "$type": "Loupedeck.ActionEditorActionParameters, PluginApi",
+                "parameters": {
+                    "$type": "Loupedeck.StringDictionaryNoCase, PluginApi",
+                    "keyboardKey": "ControlOrCommand+Shift+F20___134809609___Ctrl+Shift+F20___win-131#¤%&+?6#¤%&+?134809609#¤%&+?0"
+                },
+                "count": 1
+            },
+            "displayName": "Reset Midtones",
+            "description": "",
+            "groupName": "greycard",
+            "superGroupName": "@macro",
+            "isProfileAction": true,
+            "isMultiState": false,
+            "isResetCommand": false,
+            "adjustmentName": null,
+            "states": null
+        },
+        {
+            "$type": "Loupedeck.Service.ApplicationProfileCommand, LoupedeckService",
+            "isCommand": true,
+            "name": "$@Generic___@ProfileAction___36C2A1735153498C8C103B0E9BAE0D8D",
+            "templateActionName": "$@Generic___@KeyboardKey",
+            "actionParameters": {
+                "$type": "Loupedeck.ActionEditorActionParameters, PluginApi",
+                "parameters": {
+                    "$type": "Loupedeck.StringDictionaryNoCase, PluginApi",
+                    "keyboardKey": "ControlOrCommand+Shift+F21___134809609___Ctrl+Shift+F21___win-132#¤%&+?6#¤%&+?134809609#¤%&+?0"
+                },
+                "count": 1
+            },
+            "displayName": "Reset Vignette",
+            "description": "",
+            "groupName": "greycard",
+            "superGroupName": "@macro",
+            "isProfileAction": true,
+            "isMultiState": false,
+            "isResetCommand": false,
+            "adjustmentName": null,
+            "states": null
+        },
+        {
+            "$type": "Loupedeck.Service.ApplicationProfileCommand, LoupedeckService",
+            "isCommand": true,
+            "name": "$@Generic___@ProfileAction___41E2EC7441014ABB969C40CE17AABDE2",
+            "templateActionName": "$@Generic___@KeyboardKey",
+            "actionParameters": {
+                "$type": "Loupedeck.ActionEditorActionParameters, PluginApi",
+                "parameters": {
+                    "$type": "Loupedeck.StringDictionaryNoCase, PluginApi",
+                    "keyboardKey": "KeyP___134809609___P___win-80#¤%&+?0#¤%&+?134809609#¤%&+?0"
+                },
+                "count": 1
+            },
+            "displayName": "Pick",
+            "description": "",
+            "groupName": "greycard",
+            "superGroupName": "@macro",
+            "isProfileAction": true,
+            "isMultiState": false,
+            "isResetCommand": false,
+            "adjustmentName": null,
+            "states": null
+        },
+        {
+            "$type": "Loupedeck.Service.ApplicationProfileCommand, LoupedeckService",
+            "isCommand": true,
+            "name": "$@Generic___@ProfileAction___0E2534427C5C44669A4535ECB8E6E219",
+            "templateActionName": "$@Generic___@KeyboardKey",
+            "actionParameters": {
+                "$type": "Loupedeck.ActionEditorActionParameters, PluginApi",
+                "parameters": {
+                    "$type": "Loupedeck.StringDictionaryNoCase, PluginApi",
+                    "keyboardKey": "KeyX___134809609___X___win-88#¤%&+?0#¤%&+?134809609#¤%&+?0"
+                },
+                "count": 1
+            },
+            "displayName": "Reject",
+            "description": "",
+            "groupName": "greycard",
+            "superGroupName": "@macro",
+            "isProfileAction": true,
+            "isMultiState": false,
+            "isResetCommand": false,
+            "adjustmentName": null,
+            "states": null
+        },
+        {
+            "$type": "Loupedeck.Service.ApplicationProfileCommand, LoupedeckService",
+            "isCommand": true,
+            "name": "$@Generic___@ProfileAction___6E444ABAC89B41D0B91BAE6D013192C7",
+            "templateActionName": "$@Generic___@KeyboardKey",
+            "actionParameters": {
+                "$type": "Loupedeck.ActionEditorActionParameters, PluginApi",
+                "parameters": {
+                    "$type": "Loupedeck.StringDictionaryNoCase, PluginApi",
+                    "keyboardKey": "KeyU___134809609___U___win-85#¤%&+?0#¤%&+?134809609#¤%&+?0"
+                },
+                "count": 1
+            },
+            "displayName": "Unflag",
+            "description": "",
+            "groupName": "greycard",
+            "superGroupName": "@macro",
+            "isProfileAction": true,
+            "isMultiState": false,
+            "isResetCommand": false,
+            "adjustmentName": null,
+            "states": null
+        },
+        {
+            "$type": "Loupedeck.Service.ApplicationProfileCommand, LoupedeckService",
+            "isCommand": true,
+            "name": "$@Generic___@ProfileAction___4F001B78E7FC495FBD13CBD1BD8B6F44",
+            "templateActionName": "$@Generic___@KeyboardKey",
+            "actionParameters": {
+                "$type": "Loupedeck.ActionEditorActionParameters, PluginApi",
+                "parameters": {
+                    "$type": "Loupedeck.StringDictionaryNoCase, PluginApi",
+                    "keyboardKey": "KeyJ___134809609___J___win-74#¤%&+?0#¤%&+?134809609#¤%&+?0"
+                },
+                "count": 1
+            },
+            "displayName": "Clipping warnings",
+            "description": "",
+            "groupName": "greycard",
+            "superGroupName": "@macro",
+            "isProfileAction": true,
+            "isMultiState": false,
+            "isResetCommand": false,
+            "adjustmentName": null,
+            "states": null
+        },
+        {
+            "$type": "Loupedeck.Service.ApplicationProfileCommand, LoupedeckService",
+            "isCommand": true,
+            "name": "$@Generic___@ProfileAction___2E08F0C5359A4C9D8C377B1E09F6193A",
+            "templateActionName": "$@Generic___@KeyboardKey",
+            "actionParameters": {
+                "$type": "Loupedeck.ActionEditorActionParameters, PluginApi",
+                "parameters": {
+                    "$type": "Loupedeck.StringDictionaryNoCase, PluginApi",
+                    "keyboardKey": "Space___134809609___Space___win-32#¤%&+?0#¤%&+?134809609#¤%&+?0"
+                },
+                "count": 1
+            },
+            "displayName": "Fit / 1:1",
+            "description": "",
+            "groupName": "greycard",
+            "superGroupName": "@macro",
+            "isProfileAction": true,
+            "isMultiState": false,
+            "isResetCommand": false,
+            "adjustmentName": null,
+            "states": null
+        },
+        {
+            "$type": "Loupedeck.Service.ApplicationProfileCommand, LoupedeckService",
+            "isCommand": true,
+            "name": "$@Generic___@ProfileAction___0199EBC71ECE4F318B01B827911AE196",
+            "templateActionName": "$@Generic___@KeyboardKey",
+            "actionParameters": {
+                "$type": "Loupedeck.ActionEditorActionParameters, PluginApi",
+                "parameters": {
+                    "$type": "Loupedeck.StringDictionaryNoCase, PluginApi",
+                    "keyboardKey": "Shift+KeyJ___134809609___Shift+J___win-74#¤%&+?4#¤%&+?134809609#¤%&+?0"
+                },
+                "count": 1
+            },
+            "displayName": "Focus peaking",
+            "description": "",
+            "groupName": "greycard",
+            "superGroupName": "@macro",
+            "isProfileAction": true,
+            "isMultiState": false,
+            "isResetCommand": false,
+            "adjustmentName": null,
+            "states": null
+        },
+        {
+            "$type": "Loupedeck.Service.ApplicationProfileCommand, LoupedeckService",
+            "isCommand": true,
+            "name": "$@Generic___@ProfileAction___47506437F65A49049DE2E6F6DFCD1A1D",
+            "templateActionName": "$@Generic___@KeyboardKey",
+            "actionParameters": {
+                "$type": "Loupedeck.ActionEditorActionParameters, PluginApi",
+                "parameters": {
+                    "$type": "Loupedeck.StringDictionaryNoCase, PluginApi",
+                    "keyboardKey": "D1___134809609___1___win-49#¤%&+?0#¤%&+?134809609#¤%&+?0"
+                },
+                "count": 1
+            },
+            "displayName": "1 star",
+            "description": "",
+            "groupName": "greycard",
+            "superGroupName": "@macro",
+            "isProfileAction": true,
+            "isMultiState": false,
+            "isResetCommand": false,
+            "adjustmentName": null,
+            "states": null
+        },
+        {
+            "$type": "Loupedeck.Service.ApplicationProfileCommand, LoupedeckService",
+            "isCommand": true,
+            "name": "$@Generic___@ProfileAction___C79477BABFD543C2BE7EE7D1B7DA74DA",
+            "templateActionName": "$@Generic___@KeyboardKey",
+            "actionParameters": {
+                "$type": "Loupedeck.ActionEditorActionParameters, PluginApi",
+                "parameters": {
+                    "$type": "Loupedeck.StringDictionaryNoCase, PluginApi",
+                    "keyboardKey": "D2___134809609___2___win-50#¤%&+?0#¤%&+?134809609#¤%&+?0"
+                },
+                "count": 1
+            },
+            "displayName": "2 stars",
+            "description": "",
+            "groupName": "greycard",
+            "superGroupName": "@macro",
+            "isProfileAction": true,
+            "isMultiState": false,
+            "isResetCommand": false,
+            "adjustmentName": null,
+            "states": null
+        },
+        {
+            "$type": "Loupedeck.Service.ApplicationProfileCommand, LoupedeckService",
+            "isCommand": true,
+            "name": "$@Generic___@ProfileAction___7886956300924B70A331ED0F59D2CE29",
+            "templateActionName": "$@Generic___@KeyboardKey",
+            "actionParameters": {
+                "$type": "Loupedeck.ActionEditorActionParameters, PluginApi",
+                "parameters": {
+                    "$type": "Loupedeck.StringDictionaryNoCase, PluginApi",
+                    "keyboardKey": "D3___134809609___3___win-51#¤%&+?0#¤%&+?134809609#¤%&+?0"
+                },
+                "count": 1
+            },
+            "displayName": "3 stars",
+            "description": "",
+            "groupName": "greycard",
+            "superGroupName": "@macro",
+            "isProfileAction": true,
+            "isMultiState": false,
+            "isResetCommand": false,
+            "adjustmentName": null,
+            "states": null
+        },
+        {
+            "$type": "Loupedeck.Service.ApplicationProfileCommand, LoupedeckService",
+            "isCommand": true,
+            "name": "$@Generic___@ProfileAction___A5C0B371B0A942E387D2C512F5CF38EC",
+            "templateActionName": "$@Generic___@KeyboardKey",
+            "actionParameters": {
+                "$type": "Loupedeck.ActionEditorActionParameters, PluginApi",
+                "parameters": {
+                    "$type": "Loupedeck.StringDictionaryNoCase, PluginApi",
+                    "keyboardKey": "D4___134809609___4___win-52#¤%&+?0#¤%&+?134809609#¤%&+?0"
+                },
+                "count": 1
+            },
+            "displayName": "4 stars",
+            "description": "",
+            "groupName": "greycard",
+            "superGroupName": "@macro",
+            "isProfileAction": true,
+            "isMultiState": false,
+            "isResetCommand": false,
+            "adjustmentName": null,
+            "states": null
+        },
+        {
+            "$type": "Loupedeck.Service.ApplicationProfileCommand, LoupedeckService",
+            "isCommand": true,
+            "name": "$@Generic___@ProfileAction___2ADB5C4622F8422D943FF7E8E2AB66DD",
+            "templateActionName": "$@Generic___@KeyboardKey",
+            "actionParameters": {
+                "$type": "Loupedeck.ActionEditorActionParameters, PluginApi",
+                "parameters": {
+                    "$type": "Loupedeck.StringDictionaryNoCase, PluginApi",
+                    "keyboardKey": "D5___134809609___5___win-53#¤%&+?0#¤%&+?134809609#¤%&+?0"
+                },
+                "count": 1
+            },
+            "displayName": "5 stars",
+            "description": "",
+            "groupName": "greycard",
+            "superGroupName": "@macro",
+            "isProfileAction": true,
+            "isMultiState": false,
+            "isResetCommand": false,
+            "adjustmentName": null,
+            "states": null
+        },
+        {
+            "$type": "Loupedeck.Service.ApplicationProfileCommand, LoupedeckService",
+            "isCommand": true,
+            "name": "$@Generic___@ProfileAction___BD946423A3CE458691D5AA3C2BE748A9",
+            "templateActionName": "$@Generic___@KeyboardKey",
+            "actionParameters": {
+                "$type": "Loupedeck.ActionEditorActionParameters, PluginApi",
+                "parameters": {
+                    "$type": "Loupedeck.StringDictionaryNoCase, PluginApi",
+                    "keyboardKey": "D6___134809609___6___win-54#¤%&+?0#¤%&+?134809609#¤%&+?0"
+                },
+                "count": 1
+            },
+            "displayName": "Red label",
+            "description": "",
+            "groupName": "greycard",
+            "superGroupName": "@macro",
+            "isProfileAction": true,
+            "isMultiState": false,
+            "isResetCommand": false,
+            "adjustmentName": null,
+            "states": null
+        },
+        {
+            "$type": "Loupedeck.Service.ApplicationProfileCommand, LoupedeckService",
+            "isCommand": true,
+            "name": "$@Generic___@ProfileAction___55820ABA53654297873768770CF611D8",
+            "templateActionName": "$@Generic___@KeyboardKey",
+            "actionParameters": {
+                "$type": "Loupedeck.ActionEditorActionParameters, PluginApi",
+                "parameters": {
+                    "$type": "Loupedeck.StringDictionaryNoCase, PluginApi",
+                    "keyboardKey": "D7___134809609___7___win-55#¤%&+?0#¤%&+?134809609#¤%&+?0"
+                },
+                "count": 1
+            },
+            "displayName": "Yellow label",
+            "description": "",
+            "groupName": "greycard",
+            "superGroupName": "@macro",
+            "isProfileAction": true,
+            "isMultiState": false,
+            "isResetCommand": false,
+            "adjustmentName": null,
+            "states": null
+        },
+        {
+            "$type": "Loupedeck.Service.ApplicationProfileCommand, LoupedeckService",
+            "isCommand": true,
+            "name": "$@Generic___@ProfileAction___03A19E8F0C064325B4D8C643391589A2",
+            "templateActionName": "$@Generic___@KeyboardKey",
+            "actionParameters": {
+                "$type": "Loupedeck.ActionEditorActionParameters, PluginApi",
+                "parameters": {
+                    "$type": "Loupedeck.StringDictionaryNoCase, PluginApi",
+                    "keyboardKey": "D8___134809609___8___win-56#¤%&+?0#¤%&+?134809609#¤%&+?0"
+                },
+                "count": 1
+            },
+            "displayName": "Green label",
+            "description": "",
+            "groupName": "greycard",
+            "superGroupName": "@macro",
+            "isProfileAction": true,
+            "isMultiState": false,
+            "isResetCommand": false,
+            "adjustmentName": null,
+            "states": null
+        },
+        {
+            "$type": "Loupedeck.Service.ApplicationProfileCommand, LoupedeckService",
+            "isCommand": true,
+            "name": "$@Generic___@ProfileAction___5925345415EF48589800B1DF2629AC8B",
+            "templateActionName": "$@Generic___@KeyboardKey",
+            "actionParameters": {
+                "$type": "Loupedeck.ActionEditorActionParameters, PluginApi",
+                "parameters": {
+                    "$type": "Loupedeck.StringDictionaryNoCase, PluginApi",
+                    "keyboardKey": "D9___134809609___9___win-57#¤%&+?0#¤%&+?134809609#¤%&+?0"
+                },
+                "count": 1
+            },
+            "displayName": "Blue label",
+            "description": "",
+            "groupName": "greycard",
+            "superGroupName": "@macro",
+            "isProfileAction": true,
+            "isMultiState": false,
+            "isResetCommand": false,
+            "adjustmentName": null,
+            "states": null
+        },
+        {
+            "$type": "Loupedeck.Service.ApplicationProfileCommand, LoupedeckService",
+            "isCommand": true,
+            "name": "$@Generic___@ProfileAction___210A74F4446F4E7486EA1620E53FC501",
+            "templateActionName": "$@Generic___@KeyboardKey",
+            "actionParameters": {
+                "$type": "Loupedeck.ActionEditorActionParameters, PluginApi",
+                "parameters": {
+                    "$type": "Loupedeck.StringDictionaryNoCase, PluginApi",
+                    "keyboardKey": "ArrowUp___134809609___Up___win-38#¤%&+?0#¤%&+?134809609#¤%&+?0"
+                },
+                "count": 1
+            },
+            "displayName": "Up",
+            "description": "",
+            "groupName": "greycard",
+            "superGroupName": "@macro",
+            "isProfileAction": true,
+            "isMultiState": false,
+            "isResetCommand": false,
+            "adjustmentName": null,
+            "states": null
+        },
+        {
+            "$type": "Loupedeck.Service.ApplicationProfileCommand, LoupedeckService",
+            "isCommand": true,
+            "name": "$@Generic___@ProfileAction___294E9E10AB3F4C6F9DCE09E733048F69",
+            "templateActionName": "$@Generic___@KeyboardKey",
+            "actionParameters": {
+                "$type": "Loupedeck.ActionEditorActionParameters, PluginApi",
+                "parameters": {
+                    "$type": "Loupedeck.StringDictionaryNoCase, PluginApi",
+                    "keyboardKey": "ArrowDown___134809609___Down___win-40#¤%&+?0#¤%&+?134809609#¤%&+?0"
+                },
+                "count": 1
+            },
+            "displayName": "Down",
+            "description": "",
+            "groupName": "greycard",
+            "superGroupName": "@macro",
+            "isProfileAction": true,
+            "isMultiState": false,
+            "isResetCommand": false,
+            "adjustmentName": null,
+            "states": null
+        },
+        {
+            "$type": "Loupedeck.Service.ApplicationProfileCommand, LoupedeckService",
+            "isCommand": true,
+            "name": "$@Generic___@ProfileAction___7FC855CA633948B8B32424C35A5B35D7",
+            "templateActionName": "$@Generic___@KeyboardKey",
+            "actionParameters": {
+                "$type": "Loupedeck.ActionEditorActionParameters, PluginApi",
+                "parameters": {
+                    "$type": "Loupedeck.StringDictionaryNoCase, PluginApi",
+                    "keyboardKey": "ArrowLeft___134809609___Left___win-37#¤%&+?0#¤%&+?134809609#¤%&+?0"
+                },
+                "count": 1
+            },
+            "displayName": "Previous photo",
+            "description": "",
+            "groupName": "greycard",
+            "superGroupName": "@macro",
+            "isProfileAction": true,
+            "isMultiState": false,
+            "isResetCommand": false,
+            "adjustmentName": null,
+            "states": null
+        },
+        {
+            "$type": "Loupedeck.Service.ApplicationProfileCommand, LoupedeckService",
+            "isCommand": true,
+            "name": "$@Generic___@ProfileAction___1202FA93C96A430A976F40979183B80C",
+            "templateActionName": "$@Generic___@KeyboardKey",
+            "actionParameters": {
+                "$type": "Loupedeck.ActionEditorActionParameters, PluginApi",
+                "parameters": {
+                    "$type": "Loupedeck.StringDictionaryNoCase, PluginApi",
+                    "keyboardKey": "ArrowRight___134809609___Right___win-39#¤%&+?0#¤%&+?134809609#¤%&+?0"
+                },
+                "count": 1
+            },
+            "displayName": "Next photo",
+            "description": "",
+            "groupName": "greycard",
+            "superGroupName": "@macro",
+            "isProfileAction": true,
+            "isMultiState": false,
+            "isResetCommand": false,
+            "adjustmentName": null,
+            "states": null
+        },
+        {
+            "$type": "Loupedeck.Service.ApplicationProfileCommand, LoupedeckService",
+            "isCommand": true,
+            "name": "$@Generic___@ProfileAction___A0CE5BE657E84963B514E03685F1BC3B",
+            "templateActionName": "$@Generic___@KeyboardKey",
+            "actionParameters": {
+                "$type": "Loupedeck.ActionEditorActionParameters, PluginApi",
+                "parameters": {
+                    "$type": "Loupedeck.StringDictionaryNoCase, PluginApi",
+                    "keyboardKey": "D1___134809609___1___win-49#¤%&+?0#¤%&+?134809609#¤%&+?0"
+                },
+                "count": 1
+            },
+            "displayName": "1 star",
+            "description": "",
+            "groupName": "greycard",
+            "superGroupName": "@macro",
+            "isProfileAction": true,
+            "isMultiState": false,
+            "isResetCommand": false,
+            "adjustmentName": null,
+            "states": null
+        },
+        {
+            "$type": "Loupedeck.Service.ApplicationProfileCommand, LoupedeckService",
+            "isCommand": true,
+            "name": "$@Generic___@ProfileAction___97B5BB0A50AE48DF981720AA4ECE2088",
+            "templateActionName": "$@Generic___@KeyboardKey",
+            "actionParameters": {
+                "$type": "Loupedeck.ActionEditorActionParameters, PluginApi",
+                "parameters": {
+                    "$type": "Loupedeck.StringDictionaryNoCase, PluginApi",
+                    "keyboardKey": "D2___134809609___2___win-50#¤%&+?0#¤%&+?134809609#¤%&+?0"
+                },
+                "count": 1
+            },
+            "displayName": "2 stars",
+            "description": "",
+            "groupName": "greycard",
+            "superGroupName": "@macro",
+            "isProfileAction": true,
+            "isMultiState": false,
+            "isResetCommand": false,
+            "adjustmentName": null,
+            "states": null
+        },
+        {
+            "$type": "Loupedeck.Service.ApplicationProfileCommand, LoupedeckService",
+            "isCommand": true,
+            "name": "$@Generic___@ProfileAction___92154727E464473D8526B7F92F2ABD35",
+            "templateActionName": "$@Generic___@KeyboardKey",
+            "actionParameters": {
+                "$type": "Loupedeck.ActionEditorActionParameters, PluginApi",
+                "parameters": {
+                    "$type": "Loupedeck.StringDictionaryNoCase, PluginApi",
+                    "keyboardKey": "D3___134809609___3___win-51#¤%&+?0#¤%&+?134809609#¤%&+?0"
+                },
+                "count": 1
+            },
+            "displayName": "3 stars",
+            "description": "",
+            "groupName": "greycard",
+            "superGroupName": "@macro",
+            "isProfileAction": true,
+            "isMultiState": false,
+            "isResetCommand": false,
+            "adjustmentName": null,
+            "states": null
+        },
+        {
+            "$type": "Loupedeck.Service.ApplicationProfileCommand, LoupedeckService",
+            "isCommand": true,
+            "name": "$@Generic___@ProfileAction___73B09A6A0494424AB6022467E7B02884",
+            "templateActionName": "$@Generic___@KeyboardKey",
+            "actionParameters": {
+                "$type": "Loupedeck.ActionEditorActionParameters, PluginApi",
+                "parameters": {
+                    "$type": "Loupedeck.StringDictionaryNoCase, PluginApi",
+                    "keyboardKey": "D4___134809609___4___win-52#¤%&+?0#¤%&+?134809609#¤%&+?0"
+                },
+                "count": 1
+            },
+            "displayName": "4 stars",
+            "description": "",
+            "groupName": "greycard",
+            "superGroupName": "@macro",
+            "isProfileAction": true,
+            "isMultiState": false,
+            "isResetCommand": false,
+            "adjustmentName": null,
+            "states": null
+        },
+        {
+            "$type": "Loupedeck.Service.ApplicationProfileCommand, LoupedeckService",
+            "isCommand": true,
+            "name": "$@Generic___@ProfileAction___2AF315EFC7974E9A91F14A7F5C53112A",
+            "templateActionName": "$@Generic___@KeyboardKey",
+            "actionParameters": {
+                "$type": "Loupedeck.ActionEditorActionParameters, PluginApi",
+                "parameters": {
+                    "$type": "Loupedeck.StringDictionaryNoCase, PluginApi",
+                    "keyboardKey": "D5___134809609___5___win-53#¤%&+?0#¤%&+?134809609#¤%&+?0"
+                },
+                "count": 1
+            },
+            "displayName": "5 stars",
+            "description": "",
+            "groupName": "greycard",
+            "superGroupName": "@macro",
+            "isProfileAction": true,
+            "isMultiState": false,
+            "isResetCommand": false,
+            "adjustmentName": null,
+            "states": null
+        },
+        {
+            "$type": "Loupedeck.Service.ApplicationProfileCommand, LoupedeckService",
+            "isCommand": true,
+            "name": "$@Generic___@ProfileAction___299C18D22B9F42478A2FADAE4B98FFBA",
+            "templateActionName": "$@Generic___@KeyboardKey",
+            "actionParameters": {
+                "$type": "Loupedeck.ActionEditorActionParameters, PluginApi",
+                "parameters": {
+                    "$type": "Loupedeck.StringDictionaryNoCase, PluginApi",
+                    "keyboardKey": "D0___134809609___0___win-48#¤%&+?0#¤%&+?134809609#¤%&+?0"
+                },
+                "count": 1
+            },
+            "displayName": "Clear rating",
+            "description": "",
+            "groupName": "greycard",
+            "superGroupName": "@macro",
+            "isProfileAction": true,
+            "isMultiState": false,
+            "isResetCommand": false,
+            "adjustmentName": null,
+            "states": null
+        },
+        {
+            "$type": "Loupedeck.Service.ApplicationProfileCommand, LoupedeckService",
+            "isCommand": true,
+            "name": "$@Generic___@ProfileAction___F77580FE35F44F358AE7278FDE9EAA6D",
+            "templateActionName": "$@Generic___@KeyboardKey",
+            "actionParameters": {
+                "$type": "Loupedeck.ActionEditorActionParameters, PluginApi",
+                "parameters": {
+                    "$type": "Loupedeck.StringDictionaryNoCase, PluginApi",
+                    "keyboardKey": "KeyV___134809609___V___win-86#¤%&+?0#¤%&+?134809609#¤%&+?0"
+                },
+                "count": 1
+            },
+            "displayName": "Compare in Cull",
+            "description": "",
+            "groupName": "greycard",
+            "superGroupName": "@macro",
+            "isProfileAction": true,
+            "isMultiState": false,
+            "isResetCommand": false,
+            "adjustmentName": null,
+            "states": null
+        },
+        {
+            "$type": "Loupedeck.Service.ApplicationProfileCommand, LoupedeckService",
+            "isCommand": true,
+            "name": "$@Generic___@ProfileAction___47B1E797E16D4B228F035889F1F58034",
+            "templateActionName": "$@Generic___@KeyboardKey",
+            "actionParameters": {
+                "$type": "Loupedeck.ActionEditorActionParameters, PluginApi",
+                "parameters": {
+                    "$type": "Loupedeck.StringDictionaryNoCase, PluginApi",
+                    "keyboardKey": "KeyL___134809609___L___win-76#¤%&+?0#¤%&+?134809609#¤%&+?0"
+                },
+                "count": 1
+            },
+            "displayName": "Lightbox",
+            "description": "",
+            "groupName": "greycard",
+            "superGroupName": "@macro",
+            "isProfileAction": true,
+            "isMultiState": false,
+            "isResetCommand": false,
+            "adjustmentName": null,
+            "states": null
+        },
+        {
+            "$type": "Loupedeck.Service.ApplicationProfileCommand, LoupedeckService",
+            "isCommand": true,
+            "name": "$@Generic___@ProfileAction___F9BCBEF7B27540478DEC5BE5EDC0BCC8",
+            "templateActionName": "$@Generic___@KeyboardKey",
+            "actionParameters": {
+                "$type": "Loupedeck.ActionEditorActionParameters, PluginApi",
+                "parameters": {
+                    "$type": "Loupedeck.StringDictionaryNoCase, PluginApi",
+                    "keyboardKey": "ControlOrCommand+Shift+KeyE___134809609___Ctrl+Shift+E___win-69#¤%&+?6#¤%&+?134809609#¤%&+?0"
+                },
+                "count": 1
+            },
+            "displayName": "Export dialogue",
+            "description": "",
+            "groupName": "greycard",
+            "superGroupName": "@macro",
+            "isProfileAction": true,
+            "isMultiState": false,
+            "isResetCommand": false,
+            "adjustmentName": null,
+            "states": null
+        },
+        {
+            "$type": "Loupedeck.Service.ApplicationProfileCommand, LoupedeckService",
+            "isCommand": true,
+            "name": "$@Generic___@ProfileAction___198BC09120F14B1DBA9AB1E92A6D3FAE",
+            "templateActionName": "$@Generic___@KeyboardKey",
+            "actionParameters": {
+                "$type": "Loupedeck.ActionEditorActionParameters, PluginApi",
+                "parameters": {
+                    "$type": "Loupedeck.StringDictionaryNoCase, PluginApi",
+                    "keyboardKey": "ControlOrCommand+KeyC___134809609___Ctrl+C___win-67#¤%&+?2#¤%&+?134809609#¤%&+?0"
+                },
+                "count": 1
+            },
+            "displayName": "Copy edits",
+            "description": "",
+            "groupName": "greycard",
+            "superGroupName": "@macro",
+            "isProfileAction": true,
+            "isMultiState": false,
+            "isResetCommand": false,
+            "adjustmentName": null,
+            "states": null
+        },
+        {
+            "$type": "Loupedeck.Service.ApplicationProfileCommand, LoupedeckService",
+            "isCommand": true,
+            "name": "$@Generic___@ProfileAction___2F50007342ED4B3EB180D548ACB086C5",
+            "templateActionName": "$@Generic___@KeyboardKey",
+            "actionParameters": {
+                "$type": "Loupedeck.ActionEditorActionParameters, PluginApi",
+                "parameters": {
+                    "$type": "Loupedeck.StringDictionaryNoCase, PluginApi",
+                    "keyboardKey": "ControlOrCommand+KeyV___134809609___Ctrl+V___win-86#¤%&+?2#¤%&+?134809609#¤%&+?0"
+                },
+                "count": 1
+            },
+            "displayName": "Paste edits",
+            "description": "",
+            "groupName": "greycard",
+            "superGroupName": "@macro",
+            "isProfileAction": true,
+            "isMultiState": false,
+            "isResetCommand": false,
+            "adjustmentName": null,
+            "states": null
+        },
+        {
+            "$type": "Loupedeck.Service.ApplicationProfileCommand, LoupedeckService",
+            "isCommand": true,
+            "name": "$@Generic___@ProfileAction___1AFCF9C6335C4A2688CF2BACAAADBA28",
+            "templateActionName": "$@Generic___@KeyboardKey",
+            "actionParameters": {
+                "$type": "Loupedeck.ActionEditorActionParameters, PluginApi",
+                "parameters": {
+                    "$type": "Loupedeck.StringDictionaryNoCase, PluginApi",
+                    "keyboardKey": "ControlOrCommand+KeyZ___134809609___Ctrl+Z___win-90#¤%&+?2#¤%&+?134809609#¤%&+?0"
+                },
+                "count": 1
+            },
+            "displayName": "Undo",
+            "description": "",
+            "groupName": "greycard",
+            "superGroupName": "@macro",
+            "isProfileAction": true,
+            "isMultiState": false,
+            "isResetCommand": false,
+            "adjustmentName": null,
+            "states": null
+        },
+        {
+            "$type": "Loupedeck.Service.ApplicationProfileCommand, LoupedeckService",
+            "isCommand": true,
+            "name": "$@Generic___@ProfileAction___5A31F4224FF143219B7C9B75E70C7B11",
+            "templateActionName": "$@Generic___@KeyboardKey",
+            "actionParameters": {
+                "$type": "Loupedeck.ActionEditorActionParameters, PluginApi",
+                "parameters": {
+                    "$type": "Loupedeck.StringDictionaryNoCase, PluginApi",
+                    "keyboardKey": "ControlOrCommand+Shift+KeyZ___134809609___Ctrl+Shift+Z___win-90#¤%&+?6#¤%&+?134809609#¤%&+?0"
+                },
+                "count": 1
+            },
+            "displayName": "Redo",
+            "description": "",
+            "groupName": "greycard",
+            "superGroupName": "@macro",
+            "isProfileAction": true,
+            "isMultiState": false,
+            "isResetCommand": false,
+            "adjustmentName": null,
+            "states": null
+        },
+        {
+            "$type": "Loupedeck.Service.ApplicationProfileCommand, LoupedeckService",
+            "isCommand": true,
+            "name": "$@Generic___@ProfileAction___9DB46834EE45442DB2E1D652AB6E976E",
+            "templateActionName": "$@Generic___@KeyboardKey",
+            "actionParameters": {
+                "$type": "Loupedeck.ActionEditorActionParameters, PluginApi",
+                "parameters": {
+                    "$type": "Loupedeck.StringDictionaryNoCase, PluginApi",
+                    "keyboardKey": "F11___134809609___F11___win-122#¤%&+?0#¤%&+?134809609#¤%&+?0"
+                },
+                "count": 1
+            },
+            "displayName": "Full screen",
+            "description": "",
+            "groupName": "greycard",
+            "superGroupName": "@macro",
+            "isProfileAction": true,
+            "isMultiState": false,
+            "isResetCommand": false,
+            "adjustmentName": null,
+            "states": null
+        },
+        {
+            "$type": "Loupedeck.Service.ApplicationProfileCommand, LoupedeckService",
+            "isCommand": true,
+            "name": "$@Generic___@ProfileAction___7EF46656FF7F4A21A6410A8E48EAA762",
+            "templateActionName": "$@Generic___@KeyboardKey",
+            "actionParameters": {
+                "$type": "Loupedeck.ActionEditorActionParameters, PluginApi",
+                "parameters": {
+                    "$type": "Loupedeck.StringDictionaryNoCase, PluginApi",
+                    "keyboardKey": "Backslash___134809609___\\___win-220#¤%&+?0#¤%&+?134809609#¤%&+?0"
+                },
+                "count": 1
+            },
+            "displayName": "Before / after",
+            "description": "",
+            "groupName": "greycard",
+            "superGroupName": "@macro",
+            "isProfileAction": true,
+            "isMultiState": false,
+            "isResetCommand": false,
+            "adjustmentName": null,
+            "states": null
+        },
+        {
+            "$type": "Loupedeck.Service.ApplicationProfileCommand, LoupedeckService",
+            "isCommand": true,
+            "name": "$@Generic___@ProfileAction___B3705026625D43CEA3A4C5B63C352FE8",
+            "templateActionName": "$@Generic___@KeyboardKey",
+            "actionParameters": {
+                "$type": "Loupedeck.ActionEditorActionParameters, PluginApi",
+                "parameters": {
+                    "$type": "Loupedeck.StringDictionaryNoCase, PluginApi",
+                    "keyboardKey": "KeyG___134809609___G___win-71#¤%&+?0#¤%&+?134809609#¤%&+?0"
+                },
+                "count": 1
+            },
+            "displayName": "Library",
+            "description": "",
+            "groupName": "greycard",
+            "superGroupName": "@macro",
+            "isProfileAction": true,
+            "isMultiState": false,
+            "isResetCommand": false,
+            "adjustmentName": null,
+            "states": null
+        },
+        {
+            "$type": "Loupedeck.Service.ApplicationProfileCommand, LoupedeckService",
+            "isCommand": true,
+            "name": "$@Generic___@ProfileAction___680D6FE1E3C24EDE8F0006E2825A3D92",
+            "templateActionName": "$@Generic___@KeyboardKey",
+            "actionParameters": {
+                "$type": "Loupedeck.ActionEditorActionParameters, PluginApi",
+                "parameters": {
+                    "$type": "Loupedeck.StringDictionaryNoCase, PluginApi",
+                    "keyboardKey": "KeyD___134809609___D___win-68#¤%&+?0#¤%&+?134809609#¤%&+?0"
+                },
+                "count": 1
+            },
+            "displayName": "Develop",
+            "description": "",
+            "groupName": "greycard",
+            "superGroupName": "@macro",
+            "isProfileAction": true,
+            "isMultiState": false,
+            "isResetCommand": false,
+            "adjustmentName": null,
+            "states": null
+        },
+        {
+            "$type": "Loupedeck.Service.ApplicationProfileCommand, LoupedeckService",
+            "isCommand": true,
+            "name": "$@Generic___@ProfileAction___AF308B1657D243C99B4B40DB07769EAC",
+            "templateActionName": "$@Generic___@KeyboardKey",
+            "actionParameters": {
+                "$type": "Loupedeck.ActionEditorActionParameters, PluginApi",
+                "parameters": {
+                    "$type": "Loupedeck.StringDictionaryNoCase, PluginApi",
+                    "keyboardKey": "KeyC___134809609___C___win-67#¤%&+?0#¤%&+?134809609#¤%&+?0"
+                },
+                "count": 1
+            },
+            "displayName": "Cull",
+            "description": "",
+            "groupName": "greycard",
+            "superGroupName": "@macro",
+            "isProfileAction": true,
+            "isMultiState": false,
+            "isResetCommand": false,
+            "adjustmentName": null,
+            "states": null
+        },
+        {
+            "$type": "Loupedeck.Service.ApplicationProfileCommand, LoupedeckService",
+            "isCommand": true,
+            "name": "$@Generic___@ProfileAction___FE7D8A2795FC4CD4BC4EB128A4867F10",
+            "templateActionName": "$@Generic___@KeyboardKey",
+            "actionParameters": {
+                "$type": "Loupedeck.ActionEditorActionParameters, PluginApi",
+                "parameters": {
+                    "$type": "Loupedeck.StringDictionaryNoCase, PluginApi",
+                    "keyboardKey": "KeyE___134809609___E___win-69#¤%&+?0#¤%&+?134809609#¤%&+?0"
+                },
+                "count": 1
+            },
+            "displayName": "Loupe",
+            "description": "",
+            "groupName": "greycard",
+            "superGroupName": "@macro",
+            "isProfileAction": true,
+            "isMultiState": false,
+            "isResetCommand": false,
+            "adjustmentName": null,
+            "states": null
+        },
+        {
+            "$type": "Loupedeck.Service.ApplicationProfileCommand, LoupedeckService",
+            "isCommand": true,
+            "name": "$@Generic___@ProfileAction___F204EC5B5E5D4B81884D4E1BD4F792B5",
+            "templateActionName": "$@Generic___@KeyboardKey",
+            "actionParameters": {
+                "$type": "Loupedeck.ActionEditorActionParameters, PluginApi",
+                "parameters": {
+                    "$type": "Loupedeck.StringDictionaryNoCase, PluginApi",
+                    "keyboardKey": "KeyR___134809609___R___win-82#¤%&+?0#¤%&+?134809609#¤%&+?0"
+                },
+                "count": 1
+            },
+            "displayName": "Crop",
+            "description": "",
+            "groupName": "greycard",
+            "superGroupName": "@macro",
+            "isProfileAction": true,
+            "isMultiState": false,
+            "isResetCommand": false,
+            "adjustmentName": null,
+            "states": null
+        },
+        {
+            "$type": "Loupedeck.Service.ApplicationProfileCommand, LoupedeckService",
+            "isCommand": true,
+            "name": "$@Generic___@ProfileAction___BFF01F89AA204BD8A1063C9D5B780BF9",
+            "templateActionName": "$@Generic___@KeyboardKey",
+            "actionParameters": {
+                "$type": "Loupedeck.ActionEditorActionParameters, PluginApi",
+                "parameters": {
+                    "$type": "Loupedeck.StringDictionaryNoCase, PluginApi",
+                    "keyboardKey": "KeyW___134809609___W___win-87#¤%&+?0#¤%&+?134809609#¤%&+?0"
+                },
+                "count": 1
+            },
+            "displayName": "White balance picker",
+            "description": "",
+            "groupName": "greycard",
+            "superGroupName": "@macro",
+            "isProfileAction": true,
+            "isMultiState": false,
+            "isResetCommand": false,
+            "adjustmentName": null,
+            "states": null
+        },
+        {
+            "$type": "Loupedeck.Service.ApplicationProfileCommand, LoupedeckService",
+            "isCommand": true,
+            "name": "$@Generic___@ProfileAction___19E80572FE174BD7B3B8DD025C79DDD7",
+            "templateActionName": "$@Generic___@KeyboardKey",
+            "actionParameters": {
+                "$type": "Loupedeck.ActionEditorActionParameters, PluginApi",
+                "parameters": {
+                    "$type": "Loupedeck.StringDictionaryNoCase, PluginApi",
+                    "keyboardKey": "KeyM___134809609___M___win-77#¤%&+?0#¤%&+?134809609#¤%&+?0"
+                },
+                "count": 1
+            },
+            "displayName": "Linear mask",
+            "description": "",
+            "groupName": "greycard",
+            "superGroupName": "@macro",
+            "isProfileAction": true,
+            "isMultiState": false,
+            "isResetCommand": false,
+            "adjustmentName": null,
+            "states": null
+        },
+        {
+            "$type": "Loupedeck.Service.ApplicationProfileCommand, LoupedeckService",
+            "isCommand": true,
+            "name": "$@Generic___@ProfileAction___03F4888A7B47405BB833DCE10AADF730",
+            "templateActionName": "$@Generic___@KeyboardKey",
+            "actionParameters": {
+                "$type": "Loupedeck.ActionEditorActionParameters, PluginApi",
+                "parameters": {
+                    "$type": "Loupedeck.StringDictionaryNoCase, PluginApi",
+                    "keyboardKey": "Shift+KeyM___134809609___Shift+M___win-77#¤%&+?4#¤%&+?134809609#¤%&+?0"
+                },
+                "count": 1
+            },
+            "displayName": "Radial mask",
+            "description": "",
+            "groupName": "greycard",
+            "superGroupName": "@macro",
+            "isProfileAction": true,
+            "isMultiState": false,
+            "isResetCommand": false,
+            "adjustmentName": null,
+            "states": null
+        },
+        {
+            "$type": "Loupedeck.Service.ApplicationProfileCommand, LoupedeckService",
+            "isCommand": true,
+            "name": "$@Generic___@ProfileAction___8C2C3C16B3C44C73BFC59B3644CE4C78",
+            "templateActionName": "$@Generic___@KeyboardKey",
+            "actionParameters": {
+                "$type": "Loupedeck.ActionEditorActionParameters, PluginApi",
+                "parameters": {
+                    "$type": "Loupedeck.StringDictionaryNoCase, PluginApi",
+                    "keyboardKey": "KeyO___134809609___O___win-79#¤%&+?0#¤%&+?134809609#¤%&+?0"
+                },
+                "count": 1
+            },
+            "displayName": "Mask overlay",
+            "description": "",
+            "groupName": "greycard",
+            "superGroupName": "@macro",
+            "isProfileAction": true,
+            "isMultiState": false,
+            "isResetCommand": false,
+            "adjustmentName": null,
+            "states": null
+        },
+        {
+            "$type": "Loupedeck.Service.ApplicationProfileCommand, LoupedeckService",
+            "isCommand": true,
+            "name": "$@Generic___@ProfileAction___CB54ED55CF634BD1A1A384E667865105",
+            "templateActionName": "$@Generic___@KeyboardKey",
+            "actionParameters": {
+                "$type": "Loupedeck.ActionEditorActionParameters, PluginApi",
+                "parameters": {
+                    "$type": "Loupedeck.StringDictionaryNoCase, PluginApi",
+                    "keyboardKey": "ControlOrCommand+Shift+KeyS___134809609___Ctrl+Shift+S___win-83#¤%&+?6#¤%&+?134809609#¤%&+?0"
+                },
+                "count": 1
+            },
+            "displayName": "Synchronise edits",
+            "description": "",
+            "groupName": "greycard",
+            "superGroupName": "@macro",
+            "isProfileAction": true,
+            "isMultiState": false,
+            "isResetCommand": false,
+            "adjustmentName": null,
+            "states": null
+        },
+        {
+            "$type": "Loupedeck.Service.ApplicationProfileCommand, LoupedeckService",
+            "isCommand": true,
+            "name": "$@Generic___@ProfileAction___A44F005C07C9464AADA9BFB3B607CC46",
+            "templateActionName": "$@Generic___@KeyboardKey",
+            "actionParameters": {
+                "$type": "Loupedeck.ActionEditorActionParameters, PluginApi",
+                "parameters": {
+                    "$type": "Loupedeck.StringDictionaryNoCase, PluginApi",
+                    "keyboardKey": "KeyS___134809609___S___win-83#¤%&+?0#¤%&+?134809609#¤%&+?0"
+                },
+                "count": 1
+            },
+            "displayName": "Soft proof",
+            "description": "",
+            "groupName": "greycard",
+            "superGroupName": "@macro",
+            "isProfileAction": true,
+            "isMultiState": false,
+            "isResetCommand": false,
+            "adjustmentName": null,
+            "states": null
+        },
+        {
+            "$type": "Loupedeck.Service.ApplicationProfileCommand, LoupedeckService",
+            "isCommand": true,
+            "name": "$@Generic___@ProfileAction___BD14455E28344CED9D418B541E507278",
+            "templateActionName": "$@Generic___@KeyboardKey",
+            "actionParameters": {
+                "$type": "Loupedeck.ActionEditorActionParameters, PluginApi",
+                "parameters": {
+                    "$type": "Loupedeck.StringDictionaryNoCase, PluginApi",
+                    "keyboardKey": "KeyZ___134809609___Z___win-90#¤%&+?0#¤%&+?134809609#¤%&+?0"
+                },
+                "count": 1
+            },
+            "displayName": "Fit / 3:1",
+            "description": "",
+            "groupName": "greycard",
+            "superGroupName": "@macro",
+            "isProfileAction": true,
+            "isMultiState": false,
+            "isResetCommand": false,
+            "adjustmentName": null,
+            "states": null
+        },
+        {
+            "$type": "Loupedeck.Service.ApplicationProfileCommand, LoupedeckService",
+            "isCommand": true,
+            "name": "$@Generic___@ProfileAction___2A2CCD3B2C354FF0A9B4D4AA68A48EDB",
+            "templateActionName": "$@Generic___@KeyboardKey",
+            "actionParameters": {
+                "$type": "Loupedeck.ActionEditorActionParameters, PluginApi",
+                "parameters": {
+                    "$type": "Loupedeck.StringDictionaryNoCase, PluginApi",
+                    "keyboardKey": "KeyF___134809609___F___win-70#¤%&+?0#¤%&+?134809609#¤%&+?0"
+                },
+                "count": 1
+            },
+            "displayName": "Toggle mat",
+            "description": "",
+            "groupName": "greycard",
+            "superGroupName": "@macro",
+            "isProfileAction": true,
+            "isMultiState": false,
+            "isResetCommand": false,
+            "adjustmentName": null,
+            "states": null
+        },
+        {
+            "$type": "Loupedeck.Service.ApplicationProfileCommand, LoupedeckService",
+            "isCommand": true,
+            "name": "$@Generic___@ProfileAction___442F147E4F794C698CA2E74C05760B9E",
+            "templateActionName": "$@Generic___@KeyboardKey",
+            "actionParameters": {
+                "$type": "Loupedeck.ActionEditorActionParameters, PluginApi",
+                "parameters": {
+                    "$type": "Loupedeck.StringDictionaryNoCase, PluginApi",
+                    "keyboardKey": "ControlOrCommand+KeyE___134809609___Ctrl+E___win-69#¤%&+?2#¤%&+?134809609#¤%&+?0"
+                },
+                "count": 1
+            },
+            "displayName": "Quick export",
+            "description": "",
+            "groupName": "greycard",
+            "superGroupName": "@macro",
+            "isProfileAction": true,
+            "isMultiState": false,
+            "isResetCommand": false,
+            "adjustmentName": null,
+            "states": null
+        },
+        {
+            "$type": "Loupedeck.Service.ApplicationProfileCommand, LoupedeckService",
+            "isCommand": true,
+            "name": "$@Generic___@ProfileAction___19096CD6CEA54D2981B303C221A2F481",
+            "templateActionName": "$@Generic___@KeyboardKey",
+            "actionParameters": {
+                "$type": "Loupedeck.ActionEditorActionParameters, PluginApi",
+                "parameters": {
+                    "$type": "Loupedeck.StringDictionaryNoCase, PluginApi",
+                    "keyboardKey": "ControlOrCommand+KeyO___134809609___Ctrl+O___win-79#¤%&+?2#¤%&+?134809609#¤%&+?0"
+                },
+                "count": 1
+            },
+            "displayName": "Open folder",
+            "description": "",
+            "groupName": "greycard",
+            "superGroupName": "@macro",
+            "isProfileAction": true,
+            "isMultiState": false,
+            "isResetCommand": false,
+            "adjustmentName": null,
+            "states": null
+        },
+        {
+            "$type": "Loupedeck.Service.ApplicationProfileCommand, LoupedeckService",
+            "isCommand": true,
+            "name": "$@Generic___@ProfileAction___A8C4EB26A4FC43918924794F01ADC823",
+            "templateActionName": "$@Generic___@KeyboardKey",
+            "actionParameters": {
+                "$type": "Loupedeck.ActionEditorActionParameters, PluginApi",
+                "parameters": {
+                    "$type": "Loupedeck.StringDictionaryNoCase, PluginApi",
+                    "keyboardKey": "ControlOrCommand+Shift+KeyI___134809609___Ctrl+Shift+I___win-73#¤%&+?6#¤%&+?134809609#¤%&+?0"
+                },
+                "count": 1
+            },
+            "displayName": "Import",
+            "description": "",
+            "groupName": "greycard",
+            "superGroupName": "@macro",
+            "isProfileAction": true,
+            "isMultiState": false,
+            "isResetCommand": false,
+            "adjustmentName": null,
+            "states": null
+        },
+        {
+            "$type": "Loupedeck.Service.ApplicationProfileCommand, LoupedeckService",
+            "isCommand": true,
+            "name": "$@Generic___@ProfileAction___9395A075CCA3476ABB1123F5BD1C427B",
+            "templateActionName": "$@Generic___@KeyboardKey",
+            "actionParameters": {
+                "$type": "Loupedeck.ActionEditorActionParameters, PluginApi",
+                "parameters": {
+                    "$type": "Loupedeck.StringDictionaryNoCase, PluginApi",
+                    "keyboardKey": "Escape___134809609___Esc___win-27#¤%&+?0#¤%&+?134809609#¤%&+?0"
+                },
+                "count": 1
+            },
+            "displayName": "Cancel",
+            "description": "",
+            "groupName": "greycard",
+            "superGroupName": "@macro",
+            "isProfileAction": true,
+            "isMultiState": false,
+            "isResetCommand": false,
+            "adjustmentName": null,
+            "states": null
+        },
+        {
+            "$type": "Loupedeck.Service.ApplicationProfileCommand, LoupedeckService",
+            "isCommand": true,
+            "name": "$@Generic___@ProfileAction___9CA7B49C30F745979633961BE6F8E467",
+            "templateActionName": "$@Generic___@KeyboardKey",
+            "actionParameters": {
+                "$type": "Loupedeck.ActionEditorActionParameters, PluginApi",
+                "parameters": {
+                    "$type": "Loupedeck.StringDictionaryNoCase, PluginApi",
+                    "keyboardKey": "D6___134809609___6___win-54#¤%&+?0#¤%&+?134809609#¤%&+?0"
+                },
+                "count": 1
+            },
+            "displayName": "Red label",
+            "description": "",
+            "groupName": "greycard",
+            "superGroupName": "@macro",
+            "isProfileAction": true,
+            "isMultiState": false,
+            "isResetCommand": false,
+            "adjustmentName": null,
+            "states": null
+        },
+        {
+            "$type": "Loupedeck.Service.ApplicationProfileCommand, LoupedeckService",
+            "isCommand": true,
+            "name": "$@Generic___@ProfileAction___1F39D97B85FD40A89BADF81036871E1B",
+            "templateActionName": "$@Generic___@KeyboardKey",
+            "actionParameters": {
+                "$type": "Loupedeck.ActionEditorActionParameters, PluginApi",
+                "parameters": {
+                    "$type": "Loupedeck.StringDictionaryNoCase, PluginApi",
+                    "keyboardKey": "D7___134809609___7___win-55#¤%&+?0#¤%&+?134809609#¤%&+?0"
+                },
+                "count": 1
+            },
+            "displayName": "Yellow label",
+            "description": "",
+            "groupName": "greycard",
+            "superGroupName": "@macro",
+            "isProfileAction": true,
+            "isMultiState": false,
+            "isResetCommand": false,
+            "adjustmentName": null,
+            "states": null
+        },
+        {
+            "$type": "Loupedeck.Service.ApplicationProfileCommand, LoupedeckService",
+            "isCommand": true,
+            "name": "$@Generic___@ProfileAction___D53CBF720C404B5AB9F4CACFF852AA61",
+            "templateActionName": "$@Generic___@KeyboardKey",
+            "actionParameters": {
+                "$type": "Loupedeck.ActionEditorActionParameters, PluginApi",
+                "parameters": {
+                    "$type": "Loupedeck.StringDictionaryNoCase, PluginApi",
+                    "keyboardKey": "D8___134809609___8___win-56#¤%&+?0#¤%&+?134809609#¤%&+?0"
+                },
+                "count": 1
+            },
+            "displayName": "Green label",
+            "description": "",
+            "groupName": "greycard",
+            "superGroupName": "@macro",
+            "isProfileAction": true,
+            "isMultiState": false,
+            "isResetCommand": false,
+            "adjustmentName": null,
+            "states": null
+        },
+        {
+            "$type": "Loupedeck.Service.ApplicationProfileCommand, LoupedeckService",
+            "isCommand": true,
+            "name": "$@Generic___@ProfileAction___E0EEDB6CD9D54BAF804C190DBF03D36E",
+            "templateActionName": "$@Generic___@KeyboardKey",
+            "actionParameters": {
+                "$type": "Loupedeck.ActionEditorActionParameters, PluginApi",
+                "parameters": {
+                    "$type": "Loupedeck.StringDictionaryNoCase, PluginApi",
+                    "keyboardKey": "D9___134809609___9___win-57#¤%&+?0#¤%&+?134809609#¤%&+?0"
+                },
+                "count": 1
+            },
+            "displayName": "Blue label",
+            "description": "",
+            "groupName": "greycard",
+            "superGroupName": "@macro",
+            "isProfileAction": true,
+            "isMultiState": false,
+            "isResetCommand": false,
+            "adjustmentName": null,
+            "states": null
+        },
+        {
+            "$type": "Loupedeck.Service.ApplicationProfileCommand, LoupedeckService",
+            "isCommand": true,
+            "name": "$@Generic___@ProfileAction___8B18BC399557450ABE0F34C3C6EE67E2",
+            "templateActionName": "$@Generic___@KeyboardKey",
+            "actionParameters": {
+                "$type": "Loupedeck.ActionEditorActionParameters, PluginApi",
+                "parameters": {
+                    "$type": "Loupedeck.StringDictionaryNoCase, PluginApi",
+                    "keyboardKey": "ControlOrCommand+KeyF___134809609___Ctrl+F___win-70#¤%&+?2#¤%&+?134809609#¤%&+?0"
+                },
+                "count": 1
+            },
+            "displayName": "Filter",
+            "description": "",
+            "groupName": "greycard",
+            "superGroupName": "@macro",
+            "isProfileAction": true,
+            "isMultiState": false,
+            "isResetCommand": false,
+            "adjustmentName": null,
+            "states": null
+        }
+    ]
+}

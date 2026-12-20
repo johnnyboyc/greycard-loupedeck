@@ -1,0 +1,68 @@
+name: Loupedeck+ Windows setup
+
+# Build a setup for the selected fork revision. No schedules, signing keys,
+# release creation or write access to the repository.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  setup:
+    runs-on: windows-2025
+    timeout-minutes: 110
+    env:
+      LCMS2_STATIC: "1"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_INCREMENTAL: "0"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8
+        with:
+          toolchain: "1.98.0"
+      - name: Check the source pin and the exported layout
+        shell: pwsh
+        run: |
+          $pin = Get-Content packaging/loupedeck/release.json -Raw | ConvertFrom-Json
+          git merge-base --is-ancestor $pin.upstream_commit HEAD
+          if ($LASTEXITCODE) { throw 'Wrong source base' }
+          python packaging/loupedeck/build.py --profile-only
+      - name: Build the editor
+        run: cargo build --locked --release -p greycard-ui
+      - name: Check the controller keyboard handlers
+        run: cargo test --locked -p greycard-ui --bin greycard-ui keys::tests -- --test-threads=2
+      - name: Package the editor and test installation in temporary folders
+        run: python packaging/loupedeck/build.py
+      - name: Test the real nested installer on this disposable Windows runner
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $pin = Get-Content packaging/loupedeck/release.json -Raw | ConvertFrom-Json
+          $setup = Get-Item "target/loupedeck/dist/greycard-Loupedeck-Plus-$($pin.version)-x64-Setup.exe"
+          $gui = Join-Path $env:LOCALAPPDATA 'Programs/greycard/greycard-ui.exe'
+          if (Test-Path $gui) { throw 'Expected a clean runner' }
+          function Invoke-SetupTest([string]$option, [int]$expected, [string]$hash) {
+            $p = Start-Process -FilePath $setup.FullName -ArgumentList $option -WindowStyle Hidden -PassThru -Wait
+            if ($p.ExitCode -ne $expected) { throw "$option returned $($p.ExitCode)" }
+            if ((Get-FileHash $gui).Hash -ne $hash) { throw "Wrong editor after $option" }
+          }
+          # A hosted runner has no Loupedeck software. Code 2 means app
+          # installed, controller profile waiting for Loupedeck.
+          $custom = (Get-FileHash target/release/greycard-ui.exe).Hash
+          Invoke-SetupTest '--install' 2 $custom
+          Invoke-SetupTest '--verify' 2 $custom
+          Invoke-SetupTest '--install' 2 $custom
+          Invoke-SetupTest '--restore' 0 $pin.compatible_gui_sha256.($pin.version)[0]
+          Invoke-SetupTest '--install' 2 $custom
+      - name: Keep the tested setup, profile and checksums
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: greycard-Loupedeck-Plus-Windows-x64
+          path: target/loupedeck/dist/
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0
