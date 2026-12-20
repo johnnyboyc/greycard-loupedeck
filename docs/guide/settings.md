@@ -146,6 +146,10 @@ does from the folder tree when it is a root or under one: its folders
 as tiles, or everything under it with **With subfolders** on. Under no
 root, the last folder opens.
 
+Turn on **With subfolders** in the folder tree to include pictures
+from subfolders at startup. This works for either choice when the
+folder is in your library, even if it has pictures of its own.
+
 **Start view**, the row under it, picks the view: **Loupe** (default),
 one frame, or **Library**, the grid. A file you open greycard with
 opens in the Loupe whatever this says.

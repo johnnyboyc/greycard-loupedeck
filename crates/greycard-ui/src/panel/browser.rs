@@ -2150,18 +2150,37 @@ pub(crate) fn load_sidecar(f: &Path, write_sidecars: bool) -> (Sidecar, bool) {
     (sidecar, seed)
 }
 
-/// Replace the file list with `dir`'s files, and select the last file
-/// open if it lies there, else the first. The folder is listed and its
-/// frames' sidecars found off the window's thread
-/// ([`crate::roots::open_listing`]); an empty folder, or a path that is
-/// not one, is said and the list left alone rather than emptied under
-/// the user's feet.
+/// Open an indexed folder as its tree row when With subfolders is on.
+/// Otherwise list `dir`'s files off the window's thread and select the
+/// last file open if it lies there, else the first. An empty or missing
+/// folder leaves the current list alone.
 pub(crate) fn open_folder(state: &Rc<Shared>, app: &App, worker: &Rc<Worker>, dir: &Path) {
+    // Open folder and Recently opened arrive here. Match the index's
+    // spelling without a filesystem lookup on the window's thread.
+    // A new folder with no index entries still needs the disk.
+    let view = {
+        let st = state.borrow();
+        let folder = dunce::simplified(dir);
+        if st.views.tree.subfolders
+            && let Some(root) = st.views.library.roots.root_of(folder)
+            && let Some(reader) = &st.views.index_reader
+            && reader.count_under_canonical(folder).is_ok_and(|n| n > 0)
+        {
+            Some(crate::tree::view_for(root, folder, true))
+        } else {
+            None
+        }
+    };
+    if let Some(view) = view {
+        state.borrow_mut().views.library.wanted = None;
+        crate::roots::open_view(state, app, worker, view);
+        return;
+    }
     open_folder_on(state, app, worker, dir, None);
 }
 
-/// [`open_folder`], on `left` when the folder has it: the frame a place
-/// on the history was left on (§594), else as an open by hand.
+/// Open directly from disk, on `left` when the folder has it (the
+/// frame a place on the history was left on), else on the last file.
 pub(crate) fn open_folder_on(
     state: &Rc<Shared>,
     app: &App,

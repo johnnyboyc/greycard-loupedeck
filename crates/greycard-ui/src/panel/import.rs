@@ -17,7 +17,7 @@ use slint::{ComponentHandle, ModelRc, VecModel};
 use crate::files::tilde;
 use crate::import::{self, Job, Options, Report, Scan};
 use crate::naming::Fields;
-use crate::panel::browser::open_folder;
+use crate::panel::browser::open_folder_on;
 use crate::worker::Worker;
 use crate::{App, STATE, Shared, State, WORKER, chooser, settings, tr};
 
@@ -698,7 +698,8 @@ pub(crate) fn finished(
         if moved {
             line.push_str(&tr!("; open {} to see them", tilde(&folder)));
         } else if let Some(worker) = WORKER.with(|w| w.borrow().clone()) {
-            open_folder(state, app, &worker, &folder);
+            // Read the new files from disk before the index catches up.
+            open_folder_on(state, app, &worker, &folder, None);
         }
     }
     pass_landed(&state.borrow(), landed);

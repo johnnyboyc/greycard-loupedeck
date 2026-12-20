@@ -207,7 +207,9 @@ open in the grid and folded in the loupe.
 - **With subfolders** off (the default) opens a folder's own frames
   only. Turn it on to open a folder with everything under it. The
   frame on screen stays open when it is still in the list. greycard
-  remembers the setting.
+  remembers the setting when you restart, use **Open folder...**, or
+  pick an indexed folder from **Recently opened**. Opening a specific
+  file still opens just that file.
 
 A folder or root with no frames of its own opens empty, and the
 status line suggests **With subfolders**.

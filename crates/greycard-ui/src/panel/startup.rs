@@ -238,8 +238,8 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
     // the folder open is indexed there, so the first frame never waits
     // for a pass, and the facets fill in as it goes. The roots kept
     // beside it, unless the command line names this run's own, are
-    // read now, before the files: a start folder with no frames of its
-    // own opens as the library's view of it when it lies under a root.
+    // read now, before the files, so a start folder under a root can
+    // open with its subfolders.
     let library_path = cli
         .library
         .clone()
@@ -261,8 +261,9 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
     // empty editor is left showing, its Open folder button waiting.
     // Which of them to start on is settled off the window's thread
     // with the list's sidecars (`roots::open_listing`), since matching
-    // the last file to the list makes folders canonical. Instead of
-    // files, the view of the library to open once its index is.
+    // the last file to the list makes folders canonical. If a view of
+    // the library is wanted, keep its own files for the case where the
+    // indexer cannot start and for the restored frame's opening note.
     let (files, select, start_view): (
         Vec<PathBuf>,
         crate::roots::Select,
@@ -1081,9 +1082,10 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
         } else if let Some(view) = start_view {
             st.views.library.wanted = Some(view);
             st.views.library.awaiting = st.window.batch;
-            st.launch.last_folder = last_file
-                .as_deref()
-                .and_then(Path::parent)
+            st.launch.last_folder = files
+                .first()
+                .or(last_file.as_ref())
+                .and_then(|p| p.parent())
                 .map(Path::to_path_buf);
         }
     }
@@ -1945,7 +1947,10 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
     // its frame opened from the rendering setup when the list is in
     // before it, so the first develop takes the same path as the rest
     // of the session.
-    if !files.is_empty() {
+    // The startup view will open once the index is ready. Do not race
+    // it with a second, shallow open of the same folder.
+    let waiting = state.borrow().views.library.wanted.is_some();
+    if !files.is_empty() && (cli.path.is_some() || !waiting) {
         let app_weak = app.as_weak();
         slint::Timer::single_shot(std::time::Duration::ZERO, move || {
             let (Some(app), Some(state), Some(worker)) = (
@@ -1963,7 +1968,7 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
                 select,
             );
         });
-    } else if state.borrow().views.library.wanted.is_none() {
+    } else if !waiting {
         // Nothing to open yet: ask the desktop for a folder once the
         // event loop is running. Canceled, the empty editor stays up
         // with its Open folder button. The all-roots view asked for
@@ -3461,42 +3466,45 @@ pub(crate) fn view_edit(st: &State, panel: &Edit) -> Edit {
         .unwrap_or_else(|| panel.clone())
 }
 
-/// A launch with no path: the frames to open as a folder, or else the
-/// view of the library to open once its index is. The chosen start
-/// folder with no frames of its own opens as a click on its row in the
-/// folder tree does, when it is a root or under one: its folders as
-/// tiles, or with `subfolders` the frames under it. One under no root
-/// gives way to the last folder, `last`, as one gone does.
-fn start_open<T>(
+/// A launch with no path: the folder's own frames and, when applicable,
+/// the library view to open once the index is ready. A chosen folder of
+/// folders needs the tree even with the switch off. With it on, both
+/// the chosen folder and the last file's folder open as their tree
+/// rows do, even when they have frames of their own.
+fn start_open(
     roots: &greycard_library::Roots,
     chosen: &str,
     subfolders: bool,
     last: Option<&Path>,
-    list: impl Fn(&Path) -> Option<Vec<T>>,
-) -> (Vec<T>, Option<crate::roots::View>) {
-    let folder = match settings::start_listing(chosen, last, &list) {
-        settings::Start::Frames(files) => return (files, None),
-        settings::Start::Nothing => return (Vec::new(), None),
-        settings::Start::Bare(folder) => folder,
+    list: impl Fn(&Path) -> Option<Vec<PathBuf>>,
+) -> (Vec<PathBuf>, Option<crate::roots::View>) {
+    let view = |dir: &Path| {
+        let folder = greycard_library::key_folder(dir);
+        roots
+            .root_of(&folder)
+            .map(|root| crate::tree::view_for(root, &folder, subfolders))
     };
-    // Roots are kept canonical, as the index keeps its folders; the
-    // chosen folder is taken as written, and is there.
-    let folder =
-        dunce::canonicalize(&folder).unwrap_or_else(|_| greycard_library::roots::tidy(&folder));
-    if let Some(root) = roots.root_of(&folder) {
-        tracing::info!("start folder {chosen} has no frames of its own; its view in the library");
-        return (
-            Vec::new(),
-            Some(crate::tree::view_for(root, &folder, subfolders)),
+    let mut start = settings::start_listing(chosen, last, &list);
+    if let settings::Start::Bare(folder) = start {
+        if let Some(view) = view(&folder) {
+            return (Vec::new(), Some(view));
+        }
+        tracing::info!(
+            "start folder {chosen} has no frames and is under no root; the last folder, if any"
         );
+        start = settings::start_listing("", last, list);
     }
-    tracing::info!(
-        "start folder {chosen} has no frames and is under no root; the last folder, if any"
-    );
-    match settings::start_listing("", last, &list) {
-        settings::Start::Frames(files) => (files, None),
-        settings::Start::Bare(_) | settings::Start::Nothing => (Vec::new(), None),
-    }
+    let settings::Start::Frames(files) = start else {
+        return (Vec::new(), None);
+    };
+    // Use the folder actually listed, which can be the fallback. The
+    // saved file's Windows path may have a prefix the index omits.
+    let wanted = if subfolders {
+        files.first().and_then(|p| p.parent()).and_then(view)
+    } else {
+        None
+    };
+    (files, wanted)
 }
 
 /// The picture's size for the panel: "6000 \u{d7} 4000 \u{b7} 24 MP".
@@ -3869,6 +3877,42 @@ mod tests {
         crate::testing::remove_dir_retry(&dir);
     }
 
+    #[test]
+    fn a_reopened_folder_honors_the_saved_subfolders_switch() {
+        let dir = crate::testing::scratch_dir("reopen-subfolders");
+        let root = dir.join("photos");
+        let day = root.join("day");
+        let loose = dir.join("loose");
+        for d in [day.join("more"), loose.join("shoot")] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        let roots = greycard_library::Roots::from_list(vec![root.clone()]);
+        // The last file is saved with std::fs::canonicalize, which adds
+        // a verbatim path prefix on Windows. The index uses dunce paths.
+        let last = std::fs::canonicalize(&day).unwrap();
+        let open = |chosen: &Path, on| {
+            start_open(&roots, &chosen.to_string_lossy(), on, Some(&last), |d| {
+                Some(if d == loose {
+                    Vec::new()
+                } else {
+                    vec![d.join("a.tif")]
+                })
+            })
+        };
+        let expected = Some(crate::tree::view_for(&root, &day, true));
+        let direct = vec![last.join("a.tif")];
+        assert_eq!(
+            open(Path::new(""), true),
+            (direct.clone(), expected.clone())
+        );
+        assert_eq!(open(&day, true).1, expected);
+        assert_eq!(open(&loose, true).1, expected);
+        assert_eq!(open(&dir.join("gone"), true).1, expected);
+        assert_eq!(open(Path::new(""), false), (direct, None));
+        assert_eq!(open(&dir, true), (vec![dir.join("a.tif")], None));
+        crate::testing::remove_dir_retry(&dir);
+    }
+
     /// A start folder with no frames of its own, a root or under one,
     /// opens as its row in the folder tree does, the switch as it was
     /// left; under no root, the last folder opens; with frames, those.
@@ -3944,8 +3988,8 @@ mod tests {
             start_open(&roots, &text(&loose), false, None, list),
             (Vec::new(), None)
         );
-        // With frames of its own: listed from the disk, root or not.
-        assert_eq!(open(&text(&day), true), (vec![day.join("a.CR3")], None));
+        // With frames of its own and the switch off, listed from disk.
+        assert_eq!(open(&text(&day), false), (vec![day.join("a.CR3")], None));
         // Gone: the last folder.
         assert_eq!(open(&text(&dir.join("gone")), true), (in_last, None));
         crate::testing::remove_dir_retry(&dir);
