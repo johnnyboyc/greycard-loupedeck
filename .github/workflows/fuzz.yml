@@ -1,10 +1,10 @@
-# The fuzz targets in fuzz/, each for a minute, weekly and on request
+# The fuzz targets in fuzz/, on request in this fork
 # (Actions, "Fuzz", Run workflow, with 60, 300, or 600 seconds a target).
 # fuzz/README.md has what each target asserts and how to run one.
 #
 # Its own file rather than a job in ci.yml: ci.yml runs on every push
-# and pull request with its jobs gated on the event, and this wants a
-# schedule and a manual trigger and nothing else. It runs on Linux
+# and pull request with its jobs gated on the event. This fork keeps
+# the manual trigger only. It runs on Linux
 # alone, since the readers it fuzzes have no per-platform code.
 #
 # Every target runs even after one fails, so a run reports all it
@@ -20,8 +20,6 @@
 name: Fuzz
 
 on:
-  schedule:
-    - cron: '41 4 * * 0'
   workflow_dispatch:
     inputs:
       # A choice, so the longest run (thirteen targets at 600 s, 130

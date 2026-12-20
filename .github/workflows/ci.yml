@@ -32,10 +32,7 @@ on:
       - '!README.md'
   pull_request:
   workflow_call:
-  # Weekly, so an advisory filed against a lock file that has not
-  # changed is still seen; only the audit and deny jobs run then.
-  schedule:
-    - cron: '17 5 * * 1'
+  # This fork keeps push and pull request checks without upstream's weekly timer.
 
 permissions:
   contents: read

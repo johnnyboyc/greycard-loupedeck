@@ -30,6 +30,8 @@ jobs:
           $pin = Get-Content packaging/loupedeck/release.json -Raw | ConvertFrom-Json
           git merge-base --is-ancestor $pin.upstream_commit HEAD
           if ($LASTEXITCODE) { throw 'Wrong source base' }
+          python -X utf8 scripts/translations-check.py
+          if ($LASTEXITCODE) { throw 'Check the translation catalogs' }
           python packaging/loupedeck/build.py --profile-only
       - name: Build the editor
         run: cargo build --locked --release -p greycard-ui
