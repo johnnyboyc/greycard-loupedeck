@@ -2883,3 +2883,466 @@ fn shift_i_folds_the_head_in_develop_and_not_in_cull() {
     crate::testing::press_shift(&app, "I");
     assert!(app.get_head_folded(), "in Develop");
 }
+
+// Function-key chords avoid Windows AltGr text translation. Drive
+// them through the real Slint dispatcher, including their modifiers.
+fn loupedeck_press(app: &App, chord: &str) {
+    let function_keys = [
+        Key::F1,
+        Key::F2,
+        Key::F3,
+        Key::F4,
+        Key::F5,
+        Key::F6,
+        Key::F7,
+        Key::F8,
+        Key::F9,
+        Key::F10,
+        Key::F11,
+        Key::F12,
+        Key::F13,
+        Key::F14,
+        Key::F15,
+        Key::F16,
+        Key::F17,
+        Key::F18,
+        Key::F19,
+        Key::F20,
+        Key::F21,
+        Key::F22,
+        Key::F23,
+        Key::F24,
+    ];
+    let number: usize = chord
+        .rsplit('+')
+        .next()
+        .unwrap()
+        .strip_prefix('F')
+        .unwrap()
+        .parse()
+        .unwrap();
+    let mut mods = Vec::new();
+    if chord.contains("Ctrl+") {
+        mods.push(Key::Control);
+    }
+    if chord.contains("Shift+") {
+        mods.push(Key::Shift);
+    }
+    for m in &mods {
+        app.window()
+            .dispatch_event(WindowEvent::KeyPressed { text: (*m).into() });
+    }
+    press(app, function_keys[number - 1]);
+    for m in mods.iter().rev() {
+        app.window()
+            .dispatch_event(WindowEvent::KeyReleased { text: (*m).into() });
+    }
+}
+
+fn loupedeck_window() -> App {
+    let app = window(2);
+    app.set_grid_open(false);
+    app.set_culling(false);
+    app.set_placeholder(false);
+    app.set_panel_tab("Develop".into());
+    app.set_target(0);
+    app
+}
+
+#[test]
+fn loupedeck_all_directions_and_resets_reach_the_slider_callbacks() {
+    {
+        let app = loupedeck_window();
+        let changes = Rc::new(std::cell::Cell::new(0));
+        let seen = changes.clone();
+        app.on_view_changed(move || seen.set(seen.get() + 1));
+        app.set_exposure(0.0);
+        loupedeck_press(&app, "Ctrl+F1");
+        assert!(
+            (app.get_exposure() - 0.05).abs() < 0.00001,
+            "exposure clockwise"
+        );
+        loupedeck_press(&app, "Shift+F16");
+        assert!(
+            (app.get_exposure() - 0.0).abs() < 0.00001,
+            "exposure counterclockwise"
+        );
+        assert_eq!(changes.get(), 2, "exposure uses its slider's callback");
+        app.set_exposure(0.1);
+        loupedeck_press(&app, "Ctrl+F16");
+        assert_eq!(app.get_exposure(), 0.0, "exposure reset");
+    }
+    {
+        let app = loupedeck_window();
+        let changes = Rc::new(std::cell::Cell::new(0));
+        let seen = changes.clone();
+        app.on_view_changed(move || seen.set(seen.get() + 1));
+        app.set_contrast(1.0);
+        loupedeck_press(&app, "Ctrl+F2");
+        assert!(
+            (app.get_contrast() - 1.02).abs() < 0.00001,
+            "contrast clockwise"
+        );
+        loupedeck_press(&app, "Ctrl+Shift+F2");
+        assert!(
+            (app.get_contrast() - 1.0).abs() < 0.00001,
+            "contrast counterclockwise"
+        );
+        assert_eq!(changes.get(), 2, "contrast uses its slider's callback");
+        app.set_contrast(1.04);
+        loupedeck_press(&app, "Ctrl+F17");
+        assert_eq!(app.get_contrast(), 1.0, "contrast reset");
+    }
+    {
+        let app = loupedeck_window();
+        let changes = Rc::new(std::cell::Cell::new(0));
+        let seen = changes.clone();
+        app.on_view_changed(move || seen.set(seen.get() + 1));
+        app.set_highlights(0.0);
+        loupedeck_press(&app, "Ctrl+F3");
+        assert!(
+            (app.get_highlights() - 0.05).abs() < 0.00001,
+            "highlights clockwise"
+        );
+        loupedeck_press(&app, "Ctrl+Shift+F3");
+        assert!(
+            (app.get_highlights() - 0.0).abs() < 0.00001,
+            "highlights counterclockwise"
+        );
+        assert_eq!(changes.get(), 2, "highlights uses its slider's callback");
+        app.set_highlights(0.1);
+        loupedeck_press(&app, "Ctrl+F18");
+        assert_eq!(app.get_highlights(), 0.0, "highlights reset");
+    }
+    {
+        let app = loupedeck_window();
+        let changes = Rc::new(std::cell::Cell::new(0));
+        let seen = changes.clone();
+        app.on_view_changed(move || seen.set(seen.get() + 1));
+        app.set_shadows(0.0);
+        loupedeck_press(&app, "Ctrl+F4");
+        assert!(
+            (app.get_shadows() - 0.05).abs() < 0.00001,
+            "shadows clockwise"
+        );
+        loupedeck_press(&app, "Ctrl+Shift+F4");
+        assert!(
+            (app.get_shadows() - 0.0).abs() < 0.00001,
+            "shadows counterclockwise"
+        );
+        assert_eq!(changes.get(), 2, "shadows uses its slider's callback");
+        app.set_shadows(0.1);
+        loupedeck_press(&app, "Ctrl+F19");
+        assert_eq!(app.get_shadows(), 0.0, "shadows reset");
+    }
+    {
+        let app = loupedeck_window();
+        let changes = Rc::new(std::cell::Cell::new(0));
+        let seen = changes.clone();
+        app.on_view_changed(move || seen.set(seen.get() + 1));
+        app.set_whites(0.0);
+        loupedeck_press(&app, "Ctrl+F5");
+        assert!(
+            (app.get_whites() - 0.05).abs() < 0.00001,
+            "whites clockwise"
+        );
+        loupedeck_press(&app, "Ctrl+Shift+F5");
+        assert!(
+            (app.get_whites() - 0.0).abs() < 0.00001,
+            "whites counterclockwise"
+        );
+        assert_eq!(changes.get(), 2, "whites uses its slider's callback");
+        app.set_whites(0.1);
+        loupedeck_press(&app, "Ctrl+F20");
+        assert_eq!(app.get_whites(), 0.0, "whites reset");
+    }
+    {
+        let app = loupedeck_window();
+        let changes = Rc::new(std::cell::Cell::new(0));
+        let seen = changes.clone();
+        app.on_view_changed(move || seen.set(seen.get() + 1));
+        app.set_blacks(0.0);
+        loupedeck_press(&app, "Ctrl+F6");
+        assert!(
+            (app.get_blacks() - 0.01).abs() < 0.00001,
+            "blacks clockwise"
+        );
+        loupedeck_press(&app, "Ctrl+Shift+F6");
+        assert!(
+            (app.get_blacks() - 0.0).abs() < 0.00001,
+            "blacks counterclockwise"
+        );
+        assert_eq!(changes.get(), 2, "blacks uses its slider's callback");
+        app.set_blacks(0.02);
+        loupedeck_press(&app, "Ctrl+F21");
+        assert_eq!(app.get_blacks(), 0.0, "blacks reset");
+    }
+    {
+        let app = loupedeck_window();
+        let changes = Rc::new(std::cell::Cell::new(0));
+        let seen = changes.clone();
+        app.on_develop_changed(move || seen.set(seen.get() + 1));
+        app.set_detail_clarity(0.0);
+        loupedeck_press(&app, "Ctrl+F7");
+        assert!(
+            (app.get_detail_clarity() - 0.01).abs() < 0.00001,
+            "detail_clarity clockwise"
+        );
+        loupedeck_press(&app, "Ctrl+Shift+F7");
+        assert!(
+            (app.get_detail_clarity() - 0.0).abs() < 0.00001,
+            "detail_clarity counterclockwise"
+        );
+        assert_eq!(
+            changes.get(),
+            2,
+            "detail_clarity uses its slider's callback"
+        );
+        app.set_detail_clarity(0.02);
+        loupedeck_press(&app, "Ctrl+F22");
+        assert_eq!(app.get_detail_clarity(), 0.0, "detail_clarity reset");
+    }
+    {
+        let app = loupedeck_window();
+        let changes = Rc::new(std::cell::Cell::new(0));
+        let seen = changes.clone();
+        app.on_view_changed(move || seen.set(seen.get() + 1));
+        app.set_vibrance(0.0);
+        loupedeck_press(&app, "Ctrl+F8");
+        assert!(
+            (app.get_vibrance() - 0.01).abs() < 0.00001,
+            "vibrance clockwise"
+        );
+        loupedeck_press(&app, "Ctrl+Shift+F8");
+        assert!(
+            (app.get_vibrance() - 0.0).abs() < 0.00001,
+            "vibrance counterclockwise"
+        );
+        assert_eq!(changes.get(), 2, "vibrance uses its slider's callback");
+        app.set_vibrance(0.02);
+        loupedeck_press(&app, "Ctrl+F23");
+        assert_eq!(app.get_vibrance(), 0.0, "vibrance reset");
+    }
+    {
+        let app = loupedeck_window();
+        let changes = Rc::new(std::cell::Cell::new(0));
+        let seen = changes.clone();
+        app.on_view_changed(move || seen.set(seen.get() + 1));
+        app.set_saturation(0.0);
+        loupedeck_press(&app, "Ctrl+F9");
+        assert!(
+            (app.get_saturation() - 0.01).abs() < 0.00001,
+            "saturation clockwise"
+        );
+        loupedeck_press(&app, "Ctrl+Shift+F9");
+        assert!(
+            (app.get_saturation() - 0.0).abs() < 0.00001,
+            "saturation counterclockwise"
+        );
+        assert_eq!(changes.get(), 2, "saturation uses its slider's callback");
+        app.set_saturation(0.02);
+        loupedeck_press(&app, "Ctrl+F24");
+        assert_eq!(app.get_saturation(), 0.0, "saturation reset");
+    }
+    {
+        let app = loupedeck_window();
+        let changes = Rc::new(std::cell::Cell::new(0));
+        let seen = changes.clone();
+        app.on_develop_changed(move || seen.set(seen.get() + 1));
+        app.set_temperature(5500.0);
+        loupedeck_press(&app, "Ctrl+F10");
+        assert!(
+            (app.get_temperature() - 5550.0).abs() < 0.00001,
+            "temperature clockwise"
+        );
+        loupedeck_press(&app, "Ctrl+Shift+F10");
+        assert!(
+            (app.get_temperature() - 5500.0).abs() < 0.00001,
+            "temperature counterclockwise"
+        );
+        assert_eq!(changes.get(), 2, "temperature uses its slider's callback");
+        let reset = Rc::new(RefCell::new(String::new()));
+        let seen = reset.clone();
+        app.on_wb_slider_reset(move |which| *seen.borrow_mut() = which.to_string());
+        loupedeck_press(&app, "Ctrl+Shift+F16");
+        assert_eq!(
+            &*reset.borrow(),
+            "temperature",
+            "camera white reset stays with its owner"
+        );
+    }
+    {
+        let app = loupedeck_window();
+        let changes = Rc::new(std::cell::Cell::new(0));
+        let seen = changes.clone();
+        app.on_develop_changed(move || seen.set(seen.get() + 1));
+        app.set_tint(0.0);
+        loupedeck_press(&app, "Ctrl+F11");
+        assert!((app.get_tint() - 0.001).abs() < 0.00001, "tint clockwise");
+        loupedeck_press(&app, "Ctrl+Shift+F11");
+        assert!(
+            (app.get_tint() - 0.0).abs() < 0.00001,
+            "tint counterclockwise"
+        );
+        assert_eq!(changes.get(), 2, "tint uses its slider's callback");
+        let reset = Rc::new(RefCell::new(String::new()));
+        let seen = reset.clone();
+        app.on_wb_slider_reset(move |which| *seen.borrow_mut() = which.to_string());
+        loupedeck_press(&app, "Ctrl+Shift+F17");
+        assert_eq!(
+            &*reset.borrow(),
+            "tint",
+            "camera white reset stays with its owner"
+        );
+    }
+    {
+        let app = loupedeck_window();
+        let changes = Rc::new(std::cell::Cell::new(0));
+        let seen = changes.clone();
+        app.on_develop_changed(move || seen.set(seen.get() + 1));
+        app.set_detail_dehaze(0.0);
+        loupedeck_press(&app, "Ctrl+F12");
+        assert!(
+            (app.get_detail_dehaze() - 0.01).abs() < 0.00001,
+            "detail_dehaze clockwise"
+        );
+        loupedeck_press(&app, "Ctrl+Shift+F12");
+        assert!(
+            (app.get_detail_dehaze() - 0.0).abs() < 0.00001,
+            "detail_dehaze counterclockwise"
+        );
+        assert_eq!(changes.get(), 2, "detail_dehaze uses its slider's callback");
+        app.set_detail_dehaze(0.02);
+        loupedeck_press(&app, "Ctrl+Shift+F18");
+        assert_eq!(app.get_detail_dehaze(), 0.0, "detail_dehaze reset");
+    }
+    {
+        let app = loupedeck_window();
+        let changes = Rc::new(std::cell::Cell::new(0));
+        let seen = changes.clone();
+        app.on_develop_changed(move || seen.set(seen.get() + 1));
+        app.set_detail_texture(0.0);
+        loupedeck_press(&app, "Ctrl+F13");
+        assert!(
+            (app.get_detail_texture() - 0.01).abs() < 0.00001,
+            "detail_texture clockwise"
+        );
+        loupedeck_press(&app, "Ctrl+Shift+F13");
+        assert!(
+            (app.get_detail_texture() - 0.0).abs() < 0.00001,
+            "detail_texture counterclockwise"
+        );
+        assert_eq!(
+            changes.get(),
+            2,
+            "detail_texture uses its slider's callback"
+        );
+        app.set_detail_texture(0.02);
+        loupedeck_press(&app, "Ctrl+Shift+F19");
+        assert_eq!(app.get_detail_texture(), 0.0, "detail_texture reset");
+    }
+    {
+        let app = loupedeck_window();
+        let changes = Rc::new(std::cell::Cell::new(0));
+        let seen = changes.clone();
+        app.on_view_changed(move || seen.set(seen.get() + 1));
+        app.set_midtones(0.0);
+        loupedeck_press(&app, "Ctrl+F14");
+        assert!(
+            (app.get_midtones() - 0.05).abs() < 0.00001,
+            "midtones clockwise"
+        );
+        loupedeck_press(&app, "Ctrl+Shift+F14");
+        assert!(
+            (app.get_midtones() - 0.0).abs() < 0.00001,
+            "midtones counterclockwise"
+        );
+        assert_eq!(changes.get(), 2, "midtones uses its slider's callback");
+        app.set_midtones(0.1);
+        loupedeck_press(&app, "Ctrl+Shift+F20");
+        assert_eq!(app.get_midtones(), 0.0, "midtones reset");
+    }
+    {
+        let app = loupedeck_window();
+        let changes = Rc::new(std::cell::Cell::new(0));
+        let seen = changes.clone();
+        app.on_view_changed(move || seen.set(seen.get() + 1));
+        app.set_vignette_amount(0.0);
+        loupedeck_press(&app, "Ctrl+F15");
+        assert!(
+            (app.get_vignette_amount() - 0.05).abs() < 0.00001,
+            "vignette_amount clockwise"
+        );
+        loupedeck_press(&app, "Ctrl+Shift+F15");
+        assert!(
+            (app.get_vignette_amount() - 0.0).abs() < 0.00001,
+            "vignette_amount counterclockwise"
+        );
+        assert_eq!(
+            changes.get(),
+            2,
+            "vignette_amount uses its slider's callback"
+        );
+        app.set_vignette_amount(0.1);
+        loupedeck_press(&app, "Ctrl+Shift+F21");
+        assert_eq!(app.get_vignette_amount(), 0.0, "vignette_amount reset");
+    }
+}
+
+#[test]
+fn loupedeck_clamps_and_keeps_jpeg_white_balance_in_offset_units() {
+    let app = loupedeck_window();
+    app.set_exposure(4.99);
+    loupedeck_press(&app, "Ctrl+F1");
+    assert_eq!(app.get_exposure(), 5.0);
+    for _ in 0..24 {
+        loupedeck_press(&app, "Ctrl+F1");
+    }
+    assert_eq!(app.get_exposure(), 5.0);
+    app.set_exposure(-4.99);
+    loupedeck_press(&app, "Shift+F16");
+    assert_eq!(app.get_exposure(), -5.0);
+    app.set_picture_open(true);
+    app.set_temperature(0.0);
+    loupedeck_press(&app, "Ctrl+F10");
+    assert_eq!(app.get_temperature(), 1.0);
+    assert!(!app.get_as_shot());
+    app.set_monochrome_open(true);
+    loupedeck_press(&app, "Ctrl+F10");
+    assert_eq!(app.get_temperature(), 1.0);
+    app.set_detail_enabled(false);
+    loupedeck_press(&app, "Ctrl+F7");
+    assert_eq!(app.get_detail_clarity(), 0.0);
+}
+
+#[test]
+fn loupedeck_does_not_edit_under_sheets_tools_masks_or_other_views() {
+    let app = loupedeck_window();
+    app.set_exposure(0.0);
+    app.set_settings_open(true);
+    loupedeck_press(&app, "Ctrl+F1");
+    assert_eq!(app.get_exposure(), 0.0);
+    app.set_settings_open(false);
+    app.set_grid_open(true);
+    loupedeck_press(&app, "Ctrl+F1");
+    assert_eq!(app.get_exposure(), 0.0);
+    app.set_grid_open(false);
+    app.set_target(1);
+    loupedeck_press(&app, "Ctrl+F1");
+    assert_eq!(app.get_exposure(), 0.0);
+    app.set_target(0);
+    app.set_picking("White".into());
+    loupedeck_press(&app, "Ctrl+F1");
+    assert_eq!(app.get_exposure(), 0.0);
+    app.set_picking("".into());
+    app.set_culling(true);
+    loupedeck_press(&app, "Ctrl+F1");
+    assert_eq!(app.get_exposure(), 0.0);
+    app.set_culling(false);
+    app.set_placeholder(true);
+    loupedeck_press(&app, "Ctrl+F1");
+    assert_eq!(app.get_exposure(), 0.0);
+    app.set_placeholder(false);
+    loupedeck_press(&app, "Ctrl+F1");
+    assert!((app.get_exposure() - 0.05).abs() < 0.00001);
+}

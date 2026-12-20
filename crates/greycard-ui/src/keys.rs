@@ -523,6 +523,236 @@ pub(crate) const TABLE: &[Group] = &[
             ),
         ],
     },
+    Group {
+        title: marked::tr!("Loupedeck+ direct adjustments"),
+        lines: &[
+            act(
+                "loupedeck-exposure-increase",
+                &["Ctrl+F1"],
+                marked::tr!("Increase exposure (Loupedeck+)"),
+            ),
+            act(
+                "loupedeck-exposure-decrease",
+                &["Shift+F16"],
+                marked::tr!("Decrease exposure (Loupedeck+)"),
+            ),
+            act(
+                "loupedeck-exposure-reset",
+                &["Ctrl+F16"],
+                marked::tr!("Reset exposure (Loupedeck+)"),
+            ),
+            act(
+                "loupedeck-contrast-increase",
+                &["Ctrl+F2"],
+                marked::tr!("Increase contrast (Loupedeck+)"),
+            ),
+            act(
+                "loupedeck-contrast-decrease",
+                &["Ctrl+Shift+F2"],
+                marked::tr!("Decrease contrast (Loupedeck+)"),
+            ),
+            act(
+                "loupedeck-contrast-reset",
+                &["Ctrl+F17"],
+                marked::tr!("Reset contrast (Loupedeck+)"),
+            ),
+            act(
+                "loupedeck-highlights-increase",
+                &["Ctrl+F3"],
+                marked::tr!("Increase highlights (Loupedeck+)"),
+            ),
+            act(
+                "loupedeck-highlights-decrease",
+                &["Ctrl+Shift+F3"],
+                marked::tr!("Decrease highlights (Loupedeck+)"),
+            ),
+            act(
+                "loupedeck-highlights-reset",
+                &["Ctrl+F18"],
+                marked::tr!("Reset highlights (Loupedeck+)"),
+            ),
+            act(
+                "loupedeck-shadows-increase",
+                &["Ctrl+F4"],
+                marked::tr!("Increase shadows (Loupedeck+)"),
+            ),
+            act(
+                "loupedeck-shadows-decrease",
+                &["Ctrl+Shift+F4"],
+                marked::tr!("Decrease shadows (Loupedeck+)"),
+            ),
+            act(
+                "loupedeck-shadows-reset",
+                &["Ctrl+F19"],
+                marked::tr!("Reset shadows (Loupedeck+)"),
+            ),
+            act(
+                "loupedeck-whites-increase",
+                &["Ctrl+F5"],
+                marked::tr!("Increase whites (Loupedeck+)"),
+            ),
+            act(
+                "loupedeck-whites-decrease",
+                &["Ctrl+Shift+F5"],
+                marked::tr!("Decrease whites (Loupedeck+)"),
+            ),
+            act(
+                "loupedeck-whites-reset",
+                &["Ctrl+F20"],
+                marked::tr!("Reset whites (Loupedeck+)"),
+            ),
+            act(
+                "loupedeck-blacks-increase",
+                &["Ctrl+F6"],
+                marked::tr!("Increase blacks (Loupedeck+)"),
+            ),
+            act(
+                "loupedeck-blacks-decrease",
+                &["Ctrl+Shift+F6"],
+                marked::tr!("Decrease blacks (Loupedeck+)"),
+            ),
+            act(
+                "loupedeck-blacks-reset",
+                &["Ctrl+F21"],
+                marked::tr!("Reset blacks (Loupedeck+)"),
+            ),
+            act(
+                "loupedeck-detail-clarity-increase",
+                &["Ctrl+F7"],
+                marked::tr!("Increase clarity (Loupedeck+)"),
+            ),
+            act(
+                "loupedeck-detail-clarity-decrease",
+                &["Ctrl+Shift+F7"],
+                marked::tr!("Decrease clarity (Loupedeck+)"),
+            ),
+            act(
+                "loupedeck-detail-clarity-reset",
+                &["Ctrl+F22"],
+                marked::tr!("Reset clarity (Loupedeck+)"),
+            ),
+            act(
+                "loupedeck-vibrance-increase",
+                &["Ctrl+F8"],
+                marked::tr!("Increase vibrance (Loupedeck+)"),
+            ),
+            act(
+                "loupedeck-vibrance-decrease",
+                &["Ctrl+Shift+F8"],
+                marked::tr!("Decrease vibrance (Loupedeck+)"),
+            ),
+            act(
+                "loupedeck-vibrance-reset",
+                &["Ctrl+F23"],
+                marked::tr!("Reset vibrance (Loupedeck+)"),
+            ),
+            act(
+                "loupedeck-saturation-increase",
+                &["Ctrl+F9"],
+                marked::tr!("Increase saturation (Loupedeck+)"),
+            ),
+            act(
+                "loupedeck-saturation-decrease",
+                &["Ctrl+Shift+F9"],
+                marked::tr!("Decrease saturation (Loupedeck+)"),
+            ),
+            act(
+                "loupedeck-saturation-reset",
+                &["Ctrl+F24"],
+                marked::tr!("Reset saturation (Loupedeck+)"),
+            ),
+            act(
+                "loupedeck-temperature-increase",
+                &["Ctrl+F10"],
+                marked::tr!("Increase temperature (Loupedeck+)"),
+            ),
+            act(
+                "loupedeck-temperature-decrease",
+                &["Ctrl+Shift+F10"],
+                marked::tr!("Decrease temperature (Loupedeck+)"),
+            ),
+            act(
+                "loupedeck-temperature-reset",
+                &["Ctrl+Shift+F16"],
+                marked::tr!("Reset temperature (Loupedeck+)"),
+            ),
+            act(
+                "loupedeck-tint-increase",
+                &["Ctrl+F11"],
+                marked::tr!("Increase tint (Loupedeck+)"),
+            ),
+            act(
+                "loupedeck-tint-decrease",
+                &["Ctrl+Shift+F11"],
+                marked::tr!("Decrease tint (Loupedeck+)"),
+            ),
+            act(
+                "loupedeck-tint-reset",
+                &["Ctrl+Shift+F17"],
+                marked::tr!("Reset tint (Loupedeck+)"),
+            ),
+            act(
+                "loupedeck-detail-dehaze-increase",
+                &["Ctrl+F12"],
+                marked::tr!("Increase dehaze (Loupedeck+)"),
+            ),
+            act(
+                "loupedeck-detail-dehaze-decrease",
+                &["Ctrl+Shift+F12"],
+                marked::tr!("Decrease dehaze (Loupedeck+)"),
+            ),
+            act(
+                "loupedeck-detail-dehaze-reset",
+                &["Ctrl+Shift+F18"],
+                marked::tr!("Reset dehaze (Loupedeck+)"),
+            ),
+            act(
+                "loupedeck-detail-texture-increase",
+                &["Ctrl+F13"],
+                marked::tr!("Increase texture (Loupedeck+)"),
+            ),
+            act(
+                "loupedeck-detail-texture-decrease",
+                &["Ctrl+Shift+F13"],
+                marked::tr!("Decrease texture (Loupedeck+)"),
+            ),
+            act(
+                "loupedeck-detail-texture-reset",
+                &["Ctrl+Shift+F19"],
+                marked::tr!("Reset texture (Loupedeck+)"),
+            ),
+            act(
+                "loupedeck-midtones-increase",
+                &["Ctrl+F14"],
+                marked::tr!("Increase midtones (Loupedeck+)"),
+            ),
+            act(
+                "loupedeck-midtones-decrease",
+                &["Ctrl+Shift+F14"],
+                marked::tr!("Decrease midtones (Loupedeck+)"),
+            ),
+            act(
+                "loupedeck-midtones-reset",
+                &["Ctrl+Shift+F20"],
+                marked::tr!("Reset midtones (Loupedeck+)"),
+            ),
+            act(
+                "loupedeck-vignette-amount-increase",
+                &["Ctrl+F15"],
+                marked::tr!("Increase vignette (Loupedeck+)"),
+            ),
+            act(
+                "loupedeck-vignette-amount-decrease",
+                &["Ctrl+Shift+F15"],
+                marked::tr!("Decrease vignette (Loupedeck+)"),
+            ),
+            act(
+                "loupedeck-vignette-amount-reset",
+                &["Ctrl+Shift+F21"],
+                marked::tr!("Reset vignette (Loupedeck+)"),
+            ),
+        ],
+    },
 ];
 
 /// The chords bound on one platform only: the Mac's delete key is
@@ -981,7 +1211,7 @@ fn with_map<R>(f: impl FnOnce(&Keymap) -> R) -> R {
 
 /// The keys Slint names by a private character, by the name a chord
 /// gives them.
-fn named_keys() -> [(Key, &'static str); 26] {
+fn named_keys() -> [(Key, &'static str); 38] {
     [
         (Key::Escape, "Esc"),
         (Key::Return, "Return"),
@@ -1009,6 +1239,18 @@ fn named_keys() -> [(Key, &'static str); 26] {
         (Key::F10, "F10"),
         (Key::F11, "F11"),
         (Key::F12, "F12"),
+        (Key::F13, "F13"),
+        (Key::F14, "F14"),
+        (Key::F15, "F15"),
+        (Key::F16, "F16"),
+        (Key::F17, "F17"),
+        (Key::F18, "F18"),
+        (Key::F19, "F19"),
+        (Key::F20, "F20"),
+        (Key::F21, "F21"),
+        (Key::F22, "F22"),
+        (Key::F23, "F23"),
+        (Key::F24, "F24"),
     ]
 }
 

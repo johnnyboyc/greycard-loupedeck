@@ -4185,6 +4185,216 @@ export component App inherits Window {
             // source would go stale under an arrow. Under a sheet they
             // do nothing.
             if (root.sheet-open()) { return reject; }
+            // Dedicated hardware commands use the same properties and callbacks
+            // as the sliders. They apply only to the picture's Develop view;
+            // sheets, text entry, tools, masks, and culling keep their focus.
+            if (!root.grid-open && !root.cull-mode && !root.placeholder
+                && (!root.lightbox || root.lightbox-loupe)
+                && root.shown-tab == "Develop" && root.target == 0
+                && !Typing.editing && !root.tool-in-hand() && !root.menu-shown()) {
+                if (chord == "Ctrl+F1" || chord == "Shift+F16" || chord == "Ctrl+F16") {
+                    if (chord == "Ctrl+F16") {
+                        if (!e.repeat && root.exposure != 0) { root.exposure = 0; root.view-changed(); }
+                        return accept;
+                    }
+                    let by = chord == "Ctrl+F1" ? 1 : -1;
+                    let next = clamp(root.exposure + by * 0.05, -5, 5);
+                    if (next != root.exposure) {
+                        root.exposure = next;
+                        root.view-changed();
+                    }
+                    return accept;
+                }
+                if (chord == "Ctrl+F2" || chord == "Ctrl+Shift+F2" || chord == "Ctrl+F17") {
+                    if (chord == "Ctrl+F17") {
+                        if (!e.repeat && root.contrast != 1) { root.contrast = 1; root.view-changed(); }
+                        return accept;
+                    }
+                    let by = chord == "Ctrl+F2" ? 1 : -1;
+                    let next = clamp(root.contrast + by * 0.02, 0.5, 2);
+                    if (next != root.contrast) {
+                        root.contrast = next;
+                        root.view-changed();
+                    }
+                    return accept;
+                }
+                if (chord == "Ctrl+F3" || chord == "Ctrl+Shift+F3" || chord == "Ctrl+F18") {
+                    if (chord == "Ctrl+F18") {
+                        if (!e.repeat && root.highlights != 0) { root.highlights = 0; root.view-changed(); }
+                        return accept;
+                    }
+                    let by = chord == "Ctrl+F3" ? 1 : -1;
+                    let next = clamp(root.highlights + by * 0.05, -2, 2);
+                    if (next != root.highlights) {
+                        root.highlights = next;
+                        root.view-changed();
+                    }
+                    return accept;
+                }
+                if (chord == "Ctrl+F4" || chord == "Ctrl+Shift+F4" || chord == "Ctrl+F19") {
+                    if (chord == "Ctrl+F19") {
+                        if (!e.repeat && root.shadows != 0) { root.shadows = 0; root.view-changed(); }
+                        return accept;
+                    }
+                    let by = chord == "Ctrl+F4" ? 1 : -1;
+                    let next = clamp(root.shadows + by * 0.05, -2, 2);
+                    if (next != root.shadows) {
+                        root.shadows = next;
+                        root.view-changed();
+                    }
+                    return accept;
+                }
+                if (chord == "Ctrl+F5" || chord == "Ctrl+Shift+F5" || chord == "Ctrl+F20") {
+                    if (chord == "Ctrl+F20") {
+                        if (!e.repeat && root.whites != 0) { root.whites = 0; root.view-changed(); }
+                        return accept;
+                    }
+                    let by = chord == "Ctrl+F5" ? 1 : -1;
+                    let next = clamp(root.whites + by * 0.05, -2, 2);
+                    if (next != root.whites) {
+                        root.whites = next;
+                        root.view-changed();
+                    }
+                    return accept;
+                }
+                if (chord == "Ctrl+F6" || chord == "Ctrl+Shift+F6" || chord == "Ctrl+F21") {
+                    if (chord == "Ctrl+F21") {
+                        if (!e.repeat && root.blacks != 0) { root.blacks = 0; root.view-changed(); }
+                        return accept;
+                    }
+                    let by = chord == "Ctrl+F6" ? 1 : -1;
+                    let next = clamp(root.blacks + by * 0.01, -0.3, 0.3);
+                    if (next != root.blacks) {
+                        root.blacks = next;
+                        root.view-changed();
+                    }
+                    return accept;
+                }
+                if (chord == "Ctrl+F7" || chord == "Ctrl+Shift+F7" || chord == "Ctrl+F22") {
+                    if (!root.detail-enabled) { return accept; }
+                    if (chord == "Ctrl+F22") {
+                        if (!e.repeat && root.detail-clarity != 0) { root.detail-clarity = 0; root.develop-changed(); }
+                        return accept;
+                    }
+                    let by = chord == "Ctrl+F7" ? 1 : -1;
+                    let next = clamp(root.detail-clarity + by * 0.01, -1, 1);
+                    if (next != root.detail-clarity) {
+                        root.detail-clarity = next;
+                        root.develop-changed();
+                    }
+                    return accept;
+                }
+                if (chord == "Ctrl+F8" || chord == "Ctrl+Shift+F8" || chord == "Ctrl+F23") {
+                    if (chord == "Ctrl+F23") {
+                        if (!e.repeat && root.vibrance != 0) { root.vibrance = 0; root.view-changed(); }
+                        return accept;
+                    }
+                    let by = chord == "Ctrl+F8" ? 1 : -1;
+                    let next = clamp(root.vibrance + by * 0.01, -1, 1);
+                    if (next != root.vibrance) {
+                        root.vibrance = next;
+                        root.view-changed();
+                    }
+                    return accept;
+                }
+                if (chord == "Ctrl+F9" || chord == "Ctrl+Shift+F9" || chord == "Ctrl+F24") {
+                    if (chord == "Ctrl+F24") {
+                        if (!e.repeat && root.saturation != 0) { root.saturation = 0; root.view-changed(); }
+                        return accept;
+                    }
+                    let by = chord == "Ctrl+F9" ? 1 : -1;
+                    let next = clamp(root.saturation + by * 0.01, -1, 1);
+                    if (next != root.saturation) {
+                        root.saturation = next;
+                        root.view-changed();
+                    }
+                    return accept;
+                }
+                if (chord == "Ctrl+F10" || chord == "Ctrl+Shift+F10" || chord == "Ctrl+Shift+F16") {
+                    if (root.monochrome-open) { return accept; }
+                    if (chord == "Ctrl+Shift+F16") {
+                        if (!e.repeat) { root.wb-slider-reset("temperature"); }
+                        return accept;
+                    }
+                    let by = chord == "Ctrl+F10" ? 1 : -1;
+                    let next = clamp(root.temperature + by * (root.picture-open ? 1 : 50), root.picture-open ? root.picture-mired-min : 2000, root.picture-open ? root.picture-mired-max : 12000);
+                    if (next != root.temperature) {
+                        root.temperature = next;
+                        root.as-shot = false;
+                        root.develop-changed();
+                    }
+                    return accept;
+                }
+                if (chord == "Ctrl+F11" || chord == "Ctrl+Shift+F11" || chord == "Ctrl+Shift+F17") {
+                    if (root.monochrome-open) { return accept; }
+                    if (chord == "Ctrl+Shift+F17") {
+                        if (!e.repeat) { root.wb-slider-reset("tint"); }
+                        return accept;
+                    }
+                    let by = chord == "Ctrl+F11" ? 1 : -1;
+                    let next = clamp(root.tint + by * 0.001, root.picture-open ? root.picture-tint-min : -0.05, root.picture-open ? root.picture-tint-max : 0.05);
+                    if (next != root.tint) {
+                        root.tint = next;
+                        root.as-shot = false;
+                        root.develop-changed();
+                    }
+                    return accept;
+                }
+                if (chord == "Ctrl+F12" || chord == "Ctrl+Shift+F12" || chord == "Ctrl+Shift+F18") {
+                    if (!root.detail-enabled) { return accept; }
+                    if (chord == "Ctrl+Shift+F18") {
+                        if (!e.repeat && root.detail-dehaze != 0) { root.detail-dehaze = 0; root.develop-changed(); }
+                        return accept;
+                    }
+                    let by = chord == "Ctrl+F12" ? 1 : -1;
+                    let next = clamp(root.detail-dehaze + by * 0.01, -1, 1);
+                    if (next != root.detail-dehaze) {
+                        root.detail-dehaze = next;
+                        root.develop-changed();
+                    }
+                    return accept;
+                }
+                if (chord == "Ctrl+F13" || chord == "Ctrl+Shift+F13" || chord == "Ctrl+Shift+F19") {
+                    if (!root.detail-enabled) { return accept; }
+                    if (chord == "Ctrl+Shift+F19") {
+                        if (!e.repeat && root.detail-texture != 0) { root.detail-texture = 0; root.develop-changed(); }
+                        return accept;
+                    }
+                    let by = chord == "Ctrl+F13" ? 1 : -1;
+                    let next = clamp(root.detail-texture + by * 0.01, -1, 1);
+                    if (next != root.detail-texture) {
+                        root.detail-texture = next;
+                        root.develop-changed();
+                    }
+                    return accept;
+                }
+                if (chord == "Ctrl+F14" || chord == "Ctrl+Shift+F14" || chord == "Ctrl+Shift+F20") {
+                    if (chord == "Ctrl+Shift+F20") {
+                        if (!e.repeat && root.midtones != 0) { root.midtones = 0; root.view-changed(); }
+                        return accept;
+                    }
+                    let by = chord == "Ctrl+F14" ? 1 : -1;
+                    let next = clamp(root.midtones + by * 0.05, -2, 2);
+                    if (next != root.midtones) {
+                        root.midtones = next;
+                        root.view-changed();
+                    }
+                    return accept;
+                }
+                if (chord == "Ctrl+F15" || chord == "Ctrl+Shift+F15" || chord == "Ctrl+Shift+F21") {
+                    if (chord == "Ctrl+Shift+F21") {
+                        if (!e.repeat && root.vignette-amount != 0) { root.vignette-amount = 0; root.view-changed(); }
+                        return accept;
+                    }
+                    let by = chord == "Ctrl+F15" ? 1 : -1;
+                    let next = clamp(root.vignette-amount + by * 0.05, -5, 5);
+                    if (next != root.vignette-amount) {
+                        root.vignette-amount = next;
+                        root.view-changed();
+                    }
+                    return accept;
+                }
+            }
             // Shift as the chord says it: the step may be bound to a
             // chord with Shift on it, which is no Shift form.
             if (chord == "Left" || chord == "Shift+Left") { root.step(-1, chord == "Shift+Left"); return accept; }

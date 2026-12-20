@@ -42,6 +42,32 @@ pub(crate) use crate::preset_fit::preset_at_start;
 pub(crate) use greycard_engine::headless::Overrides;
 
 pub(crate) fn main() -> Result<std::process::ExitCode> {
+    // The separately named controller test binary keeps its settings,
+    // cache, library, logs, and instance pipe beside itself, even when
+    // opened directly instead of through the supplied launcher.
+    #[cfg(windows)]
+    {
+        let exe = std::env::current_exe()?;
+        if exe
+            .file_stem()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| name.eq_ignore_ascii_case("greycard-loupedeck-test"))
+        {
+            let base = exe.parent().context("the test build has no folder")?;
+            for (name, folder) in [
+                ("XDG_CONFIG_HOME", "data/config"),
+                ("XDG_CACHE_HOME", "data/cache"),
+                ("XDG_DATA_HOME", "data/library"),
+                ("XDG_STATE_HOME", "data/logs"),
+            ] {
+                let path = base.join(folder);
+                std::fs::create_dir_all(&path)?;
+                // SAFETY: this is the first work in main, before any
+                // application thread or environment reader starts.
+                unsafe { std::env::set_var(name, path) };
+            }
+        }
+    }
     // `WGPU_BACKEND` read, and on Wayland one leaving GL alone set aside,
     // before any thread exists or anything reads it (`backend_env`).
     let backend_env = crate::backend_env::take();
