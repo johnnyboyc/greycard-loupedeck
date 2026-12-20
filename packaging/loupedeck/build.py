@@ -44,8 +44,10 @@ $s=Get-AuthenticodeSignature -LiteralPath $env:LC_OFFICIAL
 if ($s.Status -ne 'Valid' -or $s.SignerCertificate.Subject -notmatch '^CN=SIGNPATH FOUNDATION,') {
     throw 'Verify the upstream installer publisher before updating this check.'
 }
-if ((Get-Item -LiteralPath $env:LC_GUI).VersionInfo.FileVersion -ne $env:LC_VERSION) {
-    throw 'Wrong greycard GUI version'
+$v = (Get-Item -LiteralPath $env:LC_GUI).VersionInfo
+if ($v.FileVersion -cne $env:LC_VERSION -or $v.ProductVersion -cne $env:LC_VERSION -or
+    $v.ProductName -cne 'greycard with Loupedeck+') {
+    throw 'Build the fork editor from this revision. Its product name or version does not match.'
 }
 """
     env = dict(os.environ, LC_OFFICIAL=str(setup), LC_GUI=str(gui), LC_VERSION=version)
@@ -79,6 +81,10 @@ def manifest(config, gui, official_zip, profile, guid):
     }
     lines = ["using System.Collections.Generic;",
              '[assembly: System.Reflection.AssemblyVersion("' + config["version"] + '.0")]',
+             '[assembly: System.Reflection.AssemblyProduct("greycard with Loupedeck+")]',
+             '[assembly: System.Reflection.AssemblyCompany("greycard with Loupedeck+ contributors")]',
+             '[assembly: System.Reflection.AssemblyInformationalVersion("' + config["version"] + '")]',
+             '[assembly: System.Reflection.AssemblyFileVersion("' + config["version"] + '")]',
              '[assembly: System.Reflection.AssemblyTitle("greycard with Loupedeck+ Setup")]',
              "internal static class Pack {"]
     for key, text in result.items():

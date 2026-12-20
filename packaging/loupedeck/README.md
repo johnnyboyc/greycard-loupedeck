@@ -17,9 +17,11 @@ The [source changes](../../docs/notes/loupedeck-plus.md) are based on
    **Develop**, turn Exposure right and left, then press to reset.
 
 The setup is a single offline EXE. It contains the unmodified, signed
-upstream installer, the custom editor and a native .lp5 profile. The outer
-setup and custom editor are unsigned. Windows may show an unknown publisher.
-Compare the EXE with the SHA256SUMS from the same build before running it.
+upstream installer, the custom editor and a native .lp5 profile.
+The original Loupedeck+ 0.14.1 setup and editor are unsigned.
+Windows may show an unknown publisher. Check the release notes and compare
+the EXE with SHA256SUMS from the same build before running it.
+See the [Code signing policy](../../CODE_SIGNING.md) and [Privacy policy](../../PRIVACY.md).
 
 The standard installer sets up the CLI, libraries, shortcut, file associations
 and uninstaller. When these runtime files and registration already match,
@@ -113,11 +115,12 @@ and downgrade refusal. It substitutes the pinned upstream ZIP for Inno
 Setup and a temporary profile directory for Loupedeck. The production EXE
 also tests its embedded payloads in isolation.
 
-The optional [manual workflow](../../.github/workflows/loupedeck-setup.yml)
-builds the selected revision on a hosted Windows runner, exercises the
-real nested installer without controller software and keeps a temporary
-artifact. It only runs on request when Actions is available for the fork.
-It does not publish a release.
+The [manual workflow](../../.github/workflows/loupedeck-setup.yml) runs on
+the fork's `loupedeck` branch. The default `validate` mode checks the
+configuration without sending a signing request. The `unsigned` and
+`release-signing` modes also test the real nested installer on a hosted
+Windows runner. Follow the [SignPath guide](signpath/README.md) to set
+up signing and check the final deliverables. Publication is manual.
 
 | EXE switch | Behavior |
 | --- | --- |

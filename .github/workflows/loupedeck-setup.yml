@@ -1,50 +1,120 @@
 name: Loupedeck+ Windows setup
 
-# Build a setup for the selected fork revision. No schedules, signing keys,
-# release creation or write access to the repository.
+# The fork has its own environment and project. Only manual requests from
+# loupedeck may use them. No job here has permission to publish a release.
 on:
   workflow_dispatch:
+    inputs:
+      mode:
+        description: Verify configuration, build unsigned, or request two SignPath signatures
+        required: true
+        default: validate
+        type: choice
+        options: [validate, unsigned, test-signing, release-signing]
 
 permissions:
   contents: read
+  actions: read
+
+concurrency:
+  group: greycard-loupedeck-setup
+  cancel-in-progress: false
 
 jobs:
   setup:
+    if: github.repository == 'johnnyboyc/greycard-loupedeck' && github.ref == 'refs/heads/loupedeck'
+    environment: loupedeck-signing
     runs-on: windows-2025
-    timeout-minutes: 110
+    timeout-minutes: 345
     env:
       LCMS2_STATIC: "1"
       CARGO_PROFILE_DEV_DEBUG: "0"
       CARGO_INCREMENTAL: "0"
+      MODE: ${{ inputs.mode }}
+      SIGN_REQUESTED: ${{ inputs.mode == 'test-signing' || inputs.mode == 'release-signing' }}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           fetch-depth: 0
-      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8
-        with:
-          toolchain: "1.98.0"
       - name: Check the source pin and the exported layout
+        id: source
         shell: pwsh
         run: |
+          if ($env:MODE -cnotin @('validate','unsigned','test-signing','release-signing')) { throw 'Unknown mode' }
+          python packaging/loupedeck/signpath/check-config.py
+          if ($LASTEXITCODE) { throw 'Invalid artifact configurations' }
           $pin = Get-Content packaging/loupedeck/release.json -Raw | ConvertFrom-Json
           git merge-base --is-ancestor $pin.upstream_commit HEAD
           if ($LASTEXITCODE) { throw 'Wrong source base' }
+          "version=$($pin.version)" >> $env:GITHUB_OUTPUT
+          "setup=greycard-Loupedeck-Plus-$($pin.version)-x64-Setup.exe" >> $env:GITHUB_OUTPUT
           python -X utf8 scripts/translations-check.py
           if ($LASTEXITCODE) { throw 'Check the translation catalogs' }
           python packaging/loupedeck/build.py --profile-only
+      - name: Require the fork's SignPath configuration before building
+        if: env.SIGN_REQUESTED == 'true'
+        shell: pwsh
+        env:
+          ORG: ${{ vars.LOUPEDECK_SIGNPATH_ORGANIZATION_ID }}
+          PROJECT: ${{ vars.LOUPEDECK_SIGNPATH_PROJECT_SLUG }}
+          HAS_TOKEN: ${{ secrets.LOUPEDECK_SIGNPATH_API_TOKEN != '' }}
+        run: |
+          if ($env:HAS_TOKEN -ne 'true' -or !$env:ORG -or !$env:PROJECT) {
+            throw 'Set both variables and the submitter secret in loupedeck-signing first.'
+          }
+          if ($env:ORG -eq '4ec71759-6b98-4820-889a-b9fce12190a7') { throw 'Use the fork organization' }
+          if ($env:ORG -notmatch '^[0-9A-F]{8}-([0-9A-F]{4}-){3}[0-9A-F]{12}$') { throw 'Invalid SignPath organization ID' }
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8
+        if: inputs.mode != 'validate'
+        with:
+          toolchain: "1.98.0"
       - name: Build the editor
+        if: inputs.mode != 'validate'
         run: cargo build --locked --release -p greycard-ui
       - name: Check the controller keyboard handlers
+        if: inputs.mode != 'validate'
         run: cargo test --locked -p greycard-ui --bin greycard-ui keys::tests -- --test-threads=2
+      - name: Sign and verify the editor before packaging
+        if: env.SIGN_REQUESTED == 'true'
+        uses: ./.github/actions/loupedeck-signpath
+        with:
+          kind: editor
+          file: target/release/greycard-ui.exe
+          version: ${{ steps.source.outputs.version }}
+          policy: ${{ inputs.mode }}
+          organization-id: ${{ vars.LOUPEDECK_SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.LOUPEDECK_SIGNPATH_PROJECT_SLUG }}
+          api-token: ${{ secrets.LOUPEDECK_SIGNPATH_API_TOKEN }}
       - name: Package the editor and test installation in temporary folders
-        run: python packaging/loupedeck/build.py
+        if: inputs.mode != 'validate'
+        shell: pwsh
+        run: |
+          $gui = if ($env:MODE -ceq 'unsigned') { 'target/release/greycard-ui.exe' } else { 'target/loupedeck/signed-editor/greycard-ui.exe' }
+          python packaging/loupedeck/build.py --gui $gui
+      - name: Sign and verify the installer containing the signed editor
+        if: env.SIGN_REQUESTED == 'true'
+        uses: ./.github/actions/loupedeck-signpath
+        with:
+          kind: setup
+          file: target/loupedeck/dist/${{ steps.source.outputs.setup }}
+          version: ${{ steps.source.outputs.version }}
+          policy: ${{ inputs.mode }}
+          organization-id: ${{ vars.LOUPEDECK_SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.LOUPEDECK_SIGNPATH_PROJECT_SLUG }}
+          api-token: ${{ secrets.LOUPEDECK_SIGNPATH_API_TOKEN }}
+      - name: Recheck the final files and regenerate checksums
+        if: inputs.mode != 'validate'
+        shell: pwsh
+        run: |
+          & ./packaging/loupedeck/signpath/finalize.ps1 -Policy $env:MODE -Root target/loupedeck -BuiltEditor target/release/greycard-ui.exe
       - name: Test the real nested installer on this disposable Windows runner
+        if: inputs.mode == 'unsigned' || inputs.mode == 'release-signing'
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           $pin = Get-Content packaging/loupedeck/release.json -Raw | ConvertFrom-Json
-          $setup = Get-Item "target/loupedeck/dist/greycard-Loupedeck-Plus-$($pin.version)-x64-Setup.exe"
+          $setup = Get-Item "target/loupedeck/verified-$env:MODE/greycard-Loupedeck-Plus-$($pin.version)-x64-Setup.exe"
           $gui = Join-Path $env:LOCALAPPDATA 'Programs/greycard/greycard-ui.exe'
           if (Test-Path $gui) { throw 'Expected a clean runner' }
           function Invoke-SetupTest([string]$option, [int]$expected, [string]$hash) {
@@ -54,17 +124,19 @@ jobs:
           }
           # A hosted runner has no Loupedeck software. Code 2 means app
           # installed, controller profile waiting for Loupedeck.
-          $custom = (Get-FileHash target/release/greycard-ui.exe).Hash
+          $source = if ($env:MODE -ceq 'unsigned') { 'target/release/greycard-ui.exe' } else { 'target/loupedeck/signed-editor/greycard-ui.exe' }
+          $custom = (Get-FileHash $source).Hash
           Invoke-SetupTest '--install' 2 $custom
           Invoke-SetupTest '--verify' 2 $custom
           Invoke-SetupTest '--install' 2 $custom
           Invoke-SetupTest '--restore' 0 $pin.compatible_gui_sha256.($pin.version)[0]
           Invoke-SetupTest '--install' 2 $custom
       - name: Keep the tested setup, profile and checksums
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: inputs.mode == 'unsigned' || inputs.mode == 'release-signing'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: greycard-Loupedeck-Plus-Windows-x64
-          path: target/loupedeck/dist/
+          name: greycard-Loupedeck-Plus-Windows-x64-${{ inputs.mode }}
+          path: target/loupedeck/verified-${{ inputs.mode }}/
           if-no-files-found: error
           retention-days: 14
           compression-level: 0

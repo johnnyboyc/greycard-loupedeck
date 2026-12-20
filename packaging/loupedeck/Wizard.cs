@@ -58,8 +58,9 @@ internal sealed class Wizard : Form
         var detail = TextBlock("Close greycard before installing. You can keep using your usual shortcut. "
             + "Your settings, library and controller profiles will stay in place.", 10, false);
         panel.Controls.Add(detail);
-        panel.Controls.Add(TextBlock("Setup includes the official greycard installer and an unsigned editor "
-            + "with dial support. Loupedeck may ask you to confirm a first-time profile import.", 10, false));
+        panel.Controls.Add(TextBlock("Setup includes the official greycard installer and a custom editor "
+            + "with dial support. It may update your file associations and user PATH. "
+            + "Loupedeck may ask you to confirm a first-time profile import.", 10, false));
         progress.Size = new Size(width, 5);
         progress.Margin = new Padding(0, 6, 0, 15);
         panel.Controls.Add(progress);

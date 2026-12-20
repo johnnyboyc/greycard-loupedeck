@@ -11,9 +11,12 @@ the profile import if Loupedeck asks. The installer keeps existing profiles.
 
 [Setup, controls and build instructions](packaging/loupedeck/README.md) ·
 [Fork releases](https://github.com/johnnyboyc/greycard-loupedeck/releases) ·
+[Code signing policy](CODE_SIGNING.md) · [Privacy policy](PRIVACY.md) ·
 [Original greycard](https://github.com/jessolmstead/greycard)
 
-The setup and custom editor are unsigned. Official greycard updates
+The [first 0.14.1 release](https://github.com/johnnyboyc/greycard-loupedeck/releases/tag/loupedeck-0.14.1)
+has an unsigned setup and custom editor. SignPath Foundation approval for
+this fork has yet to be obtained. Official greycard updates
 can replace the editor and disable the extra dial commands. Use a
 matching Loupedeck+ setup for each new version.
 
@@ -133,22 +136,11 @@ the guide's [System requirements](docs/user-guide.md#system-requirements).
 [Building from source](docs/building.md) is a `cargo build --release`
 once the libraries are in, and one script for the AI runtime.
 
-## Code signing policy
+## Original greycard releases
 
-Free code signing provided by [SignPath.io](https://about.signpath.io),
-certificate by [SignPath Foundation](https://signpath.org).
-
-Committer, reviewer, and approver:
-[Jess Olmstead](https://github.com/jessolmstead). Everyone else's
-work comes in as a pull request, and I review each one before it's
-merged.
-
-Privacy: greycard has no accounts, telemetry, or analytics. On its
-own it does one thing over the network: once a day at launch it asks
-GitHub whether there's a newer release, and you can turn that off in
-Settings. Everything else it downloads (AI models, the lens database,
-a CPU runtime) it asks about first. **Report a problem** opens a
-prefilled GitHub issue in your browser and sends nothing itself.
+The [upstream signing policy](https://github.com/jessolmstead/greycard/blob/v0.14.1/README.md#code-signing-policy)
+covers the original greycard releases. For this fork, see the
+[Code signing policy](CODE_SIGNING.md) and [Privacy policy](PRIVACY.md).
 
 ## Feedback
 

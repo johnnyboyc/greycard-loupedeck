@@ -110,9 +110,9 @@ fn windows_resource() {
     println!("cargo:rerun-if-changed={icon}");
     winresource::WindowsResource::new()
         .set_icon(icon)
-        .set("ProductName", "greycard")
-        .set("FileDescription", "greycard")
-        .set("CompanyName", "Jess Olmstead")
+        .set("ProductName", "greycard with Loupedeck+")
+        .set("FileDescription", "greycard with Loupedeck+ editor")
+        .set("CompanyName", "greycard with Loupedeck+ contributors")
         // The binary links Slint, under GPL-3.0-only, so the whole is
         // version 3; winresource writes the .rc as UTF-8 under
         // `#pragma code_page(65001)`, which keeps the ©.

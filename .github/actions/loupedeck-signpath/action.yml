@@ -1,0 +1,70 @@
+name: Sign one greycard Loupedeck+ file
+description: Request a signature from the fork's SignPath project and check the returned file
+inputs:
+  kind:
+    description: editor or setup
+    required: true
+  file:
+    description: Relative path of the one unsigned file
+    required: true
+  version:
+    description: Numeric workspace version
+    required: true
+  policy:
+    description: test-signing or release-signing
+    required: true
+  organization-id:
+    description: The fork's SignPath organization ID
+    required: true
+  project-slug:
+    description: The fork's SignPath project slug
+    required: true
+  api-token:
+    description: Submit-only token from the fork's signing environment
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Check the single input
+      shell: pwsh
+      env:
+        KIND: ${{ inputs.kind }}
+        FILE: ${{ inputs.file }}
+        POLICY: ${{ inputs.policy }}
+      run: |
+        if ($env:POLICY -cnotin @('test-signing','release-signing')) { throw 'Unknown signing policy' }
+        & ./packaging/loupedeck/signpath/check-file.ps1 -Kind $env:KIND -File $env:FILE
+    - name: Upload the single unsigned file for origin verification
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      id: upload
+      with:
+        name: signing-input-${{ inputs.kind }}-${{ github.run_attempt }}-do-not-distribute
+        path: ${{ inputs.file }}
+        archive: true
+        if-no-files-found: error
+        retention-days: 1
+    - name: Request and await SignPath signature
+      uses: signpath/github-action-submit-signing-request@f6fab66967157cd0cb21458b70a4dcf0d0c273eb # v3.3
+      with:
+        api-token: ${{ inputs.api-token }}
+        organization-id: ${{ inputs.organization-id }}
+        project-slug: ${{ inputs.project-slug }}
+        signing-policy-slug: ${{ inputs.policy }}
+        artifact-configuration-slug: loupedeck-${{ inputs.kind }}
+        github-artifact-id: ${{ steps.upload.outputs.artifact-id }}
+        wait-for-completion: true
+        wait-for-completion-timeout-in-seconds: 5400
+        output-artifact-directory: target/loupedeck/signed-${{ inputs.kind }}
+        parameters: |
+          version: "${{ inputs.version }}"
+    - name: Verify signature, metadata and original bytes
+      shell: pwsh
+      env:
+        KIND: ${{ inputs.kind }}
+        FILE: ${{ inputs.file }}
+        POLICY: ${{ inputs.policy }}
+      run: |
+        $root = "target/loupedeck/signed-$env:KIND"
+        $result = @(Get-ChildItem -LiteralPath $root -Force)
+        if ($result.Count -ne 1 -or $result[0].PSIsContainer) { throw 'Expected one returned file' }
+        & ./packaging/loupedeck/signpath/check-file.ps1 -Kind $env:KIND -File $result[0].FullName -Original $env:FILE -Policy $env:POLICY
