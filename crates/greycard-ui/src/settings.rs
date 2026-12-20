@@ -200,6 +200,13 @@ pub struct Settings {
     /// as every build writes it from then on, it is left out.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub recent_collections: Vec<String>,
+    /// The library folder open above the last file's own folder. Empty
+    /// when the file alone identifies the folder to return to.
+    #[serde(
+        skip_serializing_if = "String::is_empty",
+        deserialize_with = "string_leniently"
+    )]
+    pub last_library_folder: String,
     /// The folder a launch with no path opens, as chosen in the
     /// Settings sheet; empty for the last folder, the last file's, which
     /// is what every earlier build opened. Taken as written, with no `~`
@@ -870,6 +877,7 @@ impl Default for Settings {
             preset_folds: Vec::new(),
             recent_folders: Vec::new(),
             recent_collections: Vec::new(),
+            last_library_folder: String::new(),
             start_folder: String::new(),
             start_view: START_VIEWS[0].into(),
             filter_bar: true,
@@ -1501,6 +1509,7 @@ mod tests {
             ],
             recent_folders: vec!["/home/x/Pictures/b".into(), "/mnt/gone/a".into()],
             recent_collections: vec!["collection-b".into(), "collection-a".into()],
+            last_library_folder: "/home/x/Pictures".into(),
             start_folder: "~/Pictures/start".into(),
             start_view: "Library".into(),
             filter_bar: false,
@@ -1613,6 +1622,7 @@ mod tests {
         assert_eq!(read.scope, Settings::default().scope);
         // A file from before Recently opened has an empty list.
         assert!(read.recent_folders.is_empty());
+        assert!(read.last_library_folder.is_empty());
         // And from before the RawTherapee offer, nothing answered.
         assert!(read.rawtherapee_answered.is_empty());
         // And from before the favorites, none and nothing folded.

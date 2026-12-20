@@ -295,8 +295,7 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
                 .unwrap_or(&none);
             let (files, view) = start_open(
                 roots,
-                &remembered.start_folder,
-                remembered.folder_tree_subfolders,
+                &remembered,
                 last_file.as_deref().and_then(Path::parent),
                 |dir| files::list_files(dir, remembered.shared.jpegs_apart).ok(),
             );
@@ -2737,6 +2736,7 @@ fn merged(
             },
         recent_folders,
         recent_collections,
+        last_library_folder,
         start_folder,
         start_view,
         filter_bar,
@@ -2812,6 +2812,7 @@ fn merged(
     settings.shared.last_file = last_file;
     settings.recent_folders = recent_folders;
     settings.recent_collections = recent_collections;
+    settings.last_library_folder = last_library_folder;
     settings.start_folder = start_folder;
     settings.start_view = start_view;
     settings.filter_bar = filter_bar;
@@ -3186,6 +3187,8 @@ pub(crate) fn remember(app: &App) -> settings::Settings {
         // Written as each folder opens.
         recent_folders: Vec::new(),
         recent_collections: Vec::new(),
+        // Written with the last file.
+        last_library_folder: String::new(),
         // Written as the Settings sheet's rows are chosen.
         start_folder: String::new(),
         start_view: settings::START_VIEWS[0].into(),
@@ -3293,13 +3296,31 @@ pub(crate) fn remember_last_file(st: &mut State) {
     // The develop's file is the last one now: a frame chosen before it
     // is owed no more.
     st.culling.owed = None;
-    // Every develop lands here; the file only writes when the file
-    // open has changed.
     // Noted before its picture goes up, should putting it up be what
     // ends the process (`open_note`); not for a develop of it again.
     crate::open_note::opening(&path);
-    let path = path.to_string_lossy().into_owned();
-    settings::Settings::change(|s| s.shared.last_file = path);
+    save_last_file(st, &path);
+}
+
+/// Keep the folder being browsed with the settled frame. The same
+/// photo can be selected in a day's folder, its year, or the root.
+fn save_last_file(st: &State, path: &Path) {
+    use crate::roots::View;
+    let folder = match &st.views.view {
+        View::Roots(Some(root)) => Some(root),
+        View::Branch {
+            folder, deep: true, ..
+        } => Some(folder),
+        _ => None,
+    };
+    let parent = dunce::simplified(path).parent();
+    settings::Settings::change(|s| {
+        s.shared.last_file = path.to_string_lossy().into_owned();
+        s.last_library_folder = folder
+            .filter(|f| parent.is_some_and(|p| p != f.as_path() && p.starts_with(f)))
+            .map(|f| f.to_string_lossy().into_owned())
+            .unwrap_or_default();
+    });
 }
 
 /// A run that leaves the user's settings alone: a screenshot, a
@@ -3394,8 +3415,7 @@ pub(crate) fn keep_last_file(st: &mut State, app: &App) {
     let Ok(path) = std::fs::canonicalize(&owed) else {
         return;
     };
-    let path = path.to_string_lossy().into_owned();
-    settings::Settings::change(|s| s.shared.last_file = path);
+    save_last_file(st, &path);
 }
 
 /// The panel's names for a profile that is the system's, and for one
@@ -3473,30 +3493,48 @@ pub(crate) fn view_edit(st: &State, panel: &Edit) -> Edit {
 /// rows do, even when they have frames of their own.
 fn start_open(
     roots: &greycard_library::Roots,
-    chosen: &str,
-    subfolders: bool,
+    remembered: &settings::Settings,
     last: Option<&Path>,
     list: impl Fn(&Path) -> Option<Vec<PathBuf>>,
 ) -> (Vec<PathBuf>, Option<crate::roots::View>) {
+    let chosen = &remembered.start_folder;
+    let subfolders = remembered.folder_tree_subfolders;
     let view = |dir: &Path| {
         let folder = greycard_library::key_folder(dir);
         roots
             .root_of(&folder)
             .map(|root| crate::tree::view_for(root, &folder, subfolders))
     };
-    let mut start = settings::start_listing(chosen, last, &list);
-    if let settings::Start::Bare(folder) = start {
-        if let Some(view) = view(&folder) {
+    // Resolve a chosen folder first so a missing one can fall back
+    // to the whole last view, even when it spanned several folders.
+    let mut start = settings::start_listing(chosen, None, &list);
+    if let settings::Start::Bare(folder) = &start {
+        if let Some(view) = view(folder) {
             return (Vec::new(), Some(view));
         }
         tracing::info!(
             "start folder {chosen} has no frames and is under no root; the last folder, if any"
         );
+    }
+    let from_last = !matches!(start, settings::Start::Frames(_));
+    if from_last {
         start = settings::start_listing("", last, list);
     }
     let settings::Start::Frames(files) = start else {
         return (Vec::new(), None);
     };
+    // A chosen start folder wins. Otherwise restore the selected
+    // ancestor only while it still belongs to the library and contains
+    // the photo. A root's own view always lists its entire tree.
+    let folder = Path::new(&remembered.last_library_folder);
+    if from_last
+        && folder.is_absolute()
+        && last.is_some_and(|dir| dunce::simplified(dir).starts_with(folder))
+        && let Some(root) = roots.root_of(folder)
+        && (subfolders || root == folder)
+    {
+        return (files, Some(crate::tree::view_for(root, folder, true)));
+    }
     // Use the folder actually listed, which can be the fallback. The
     // saved file's Windows path may have a prefix the index omits.
     let wanted = if subfolders {
@@ -3877,6 +3915,100 @@ mod tests {
         crate::testing::remove_dir_retry(&dir);
     }
 
+    fn start_settings(chosen: &str, subfolders: bool) -> settings::Settings {
+        settings::Settings {
+            start_folder: chosen.into(),
+            folder_tree_subfolders: subfolders,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn the_selected_root_and_a_nested_photo_reopen_together() {
+        use crate::roots::View;
+        use crate::testing::{state_for, window};
+
+        let dir = crate::testing::scratch_dir("selected-root");
+        let root = dir.join("photos");
+        let year = root.join("2024");
+        let day = year.join("05-12");
+        std::fs::create_dir_all(&day).unwrap();
+        let photo = day.join("bee.tif");
+        std::fs::write(&photo, b"test").unwrap();
+        let roots = greycard_library::Roots::from_list(vec![root.clone()]);
+        settings::use_file(Some(dir.join("settings.json")));
+        settings::Settings::change(|s| s.folder_tree_subfolders = true);
+        let app = window(1);
+        let (state, _worker) = state_for(&app, vec![photo.clone()]);
+        let reopen = || {
+            let kept = settings::Settings::load();
+            let file = last_file(&kept).unwrap();
+            assert_eq!(file, std::fs::canonicalize(&photo).unwrap());
+            start_open(&roots, &kept, file.parent(), |d| {
+                files::list_files(d, false).ok()
+            })
+            .1
+        };
+        for folder in [&root, &year, &day, &root] {
+            let view = crate::tree::view_for(&root, folder, true);
+            {
+                let mut st = state.borrow_mut();
+                st.views.view = view.clone();
+                st.current = Some(0);
+                remember_last_file(&mut st);
+                Choices::new(&app, &st, false, false).write(&app, &st, true);
+            }
+            assert_eq!(reopen(), Some(view));
+        }
+        state.borrow_mut().views.view = View::Folder;
+        remember_last_file(&mut state.borrow_mut());
+        assert!(settings::Settings::load().last_library_folder.is_empty());
+        assert_eq!(reopen(), Some(crate::tree::view_for(&root, &day, true)));
+        settings::use_file(None);
+        crate::testing::remove_scratch(state, &dir);
+    }
+
+    #[test]
+    fn a_saved_library_folder_must_still_apply_to_the_startup_photo() {
+        let dir = crate::testing::scratch_dir("library-folder-fallback");
+        let root = dir.join("photos");
+        let year = root.join("2024");
+        let day = year.join("05-12");
+        let other = root.join("2025");
+        std::fs::create_dir_all(&day).unwrap();
+        std::fs::create_dir_all(&other).unwrap();
+        let roots = greycard_library::Roots::from_list(vec![root.clone()]);
+        let mut kept = start_settings("", true);
+        kept.last_library_folder = root.to_string_lossy().into_owned();
+        let open = |roots: &greycard_library::Roots, settings: &settings::Settings| {
+            start_open(roots, settings, Some(&day), |d| Some(vec![d.join("a.tif")])).1
+        };
+        // The folder chosen in Settings takes priority over the last view.
+        kept.start_folder = other.to_string_lossy().into_owned();
+        assert_eq!(
+            open(&roots, &kept),
+            Some(crate::tree::view_for(&root, &other, true))
+        );
+        kept.start_folder = dir.join("gone").to_string_lossy().into_owned();
+        assert_eq!(
+            open(&roots, &kept),
+            Some(crate::roots::View::Roots(Some(root.clone())))
+        );
+        kept.start_folder.clear();
+        // Removing the root leaves the ordinary disk listing.
+        assert_eq!(open(&greycard_library::Roots::default(), &kept), None);
+        // A folder from an unrelated selection cannot replace this photo's folder.
+        kept.last_library_folder = other.to_string_lossy().into_owned();
+        assert_eq!(
+            open(&roots, &kept),
+            Some(crate::tree::view_for(&root, &day, true))
+        );
+        kept.last_library_folder = year.to_string_lossy().into_owned();
+        kept.folder_tree_subfolders = false;
+        assert_eq!(open(&roots, &kept), None);
+        crate::testing::remove_dir_retry(&dir);
+    }
+
     #[test]
     fn a_reopened_folder_honors_the_saved_subfolders_switch() {
         let dir = crate::testing::scratch_dir("reopen-subfolders");
@@ -3891,13 +4023,18 @@ mod tests {
         // a verbatim path prefix on Windows. The index uses dunce paths.
         let last = std::fs::canonicalize(&day).unwrap();
         let open = |chosen: &Path, on| {
-            start_open(&roots, &chosen.to_string_lossy(), on, Some(&last), |d| {
-                Some(if d == loose {
-                    Vec::new()
-                } else {
-                    vec![d.join("a.tif")]
-                })
-            })
+            start_open(
+                &roots,
+                &start_settings(&chosen.to_string_lossy(), on),
+                Some(&last),
+                |d| {
+                    Some(if d == loose {
+                        Vec::new()
+                    } else {
+                        vec![d.join("a.tif")]
+                    })
+                },
+            )
         };
         let expected = Some(crate::tree::view_for(&root, &day, true));
         let direct = vec![last.join("a.tif")];
@@ -3939,7 +4076,12 @@ mod tests {
         let roots = greycard_library::Roots::from_list(vec![root.clone()]);
         let text = |p: &Path| p.to_string_lossy().into_owned();
         let open = |chosen: &str, subfolders: bool| {
-            start_open(&roots, chosen, subfolders, Some(&last), list)
+            start_open(
+                &roots,
+                &start_settings(chosen, subfolders),
+                Some(&last),
+                list,
+            )
         };
         // A folder under the root, the switch off, then on.
         assert_eq!(
@@ -3985,7 +4127,7 @@ mod tests {
         let in_last = vec![last.join("a.CR3")];
         assert_eq!(open(&text(&loose), false), (in_last.clone(), None));
         assert_eq!(
-            start_open(&roots, &text(&loose), false, None, list),
+            start_open(&roots, &start_settings(&text(&loose), false), None, list),
             (Vec::new(), None)
         );
         // With frames of its own and the switch off, listed from disk.

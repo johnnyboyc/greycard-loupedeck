@@ -605,6 +605,20 @@ fn a_frame_chosen_in_the_library_grid_is_where_the_next_run_starts() {
     assert_eq!(kept.next_run(), Some(kept.canonical(1)));
 }
 
+#[test]
+fn closing_the_grid_keeps_the_selected_root_with_the_photo() {
+    let kept = Kept::bare("last-root-grid", 3);
+    let root = kept.dir.parent().unwrap().to_path_buf();
+    kept.state.borrow_mut().views.view = crate::roots::View::Roots(Some(root.clone()));
+    press(&kept.app, "g");
+    kept.sheet();
+    kept.click_cell(2);
+    kept.end();
+    let saved = crate::settings::Settings::load();
+    assert_eq!(saved.shared.last_file, kept.canonical(2));
+    assert_eq!(Path::new(&saved.last_library_folder), root);
+}
+
 /// The grid over Develop: a click sends the frame's develop, and the
 /// last file waits for it to land, as the Loupe's does; then it is the
 /// next run's.
