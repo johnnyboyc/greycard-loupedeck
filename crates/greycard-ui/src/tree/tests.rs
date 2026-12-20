@@ -392,6 +392,45 @@ fn a_folder_opens_its_own_frames_or_with_the_switch_those_under_it() {
     crate::testing::remove_dir_retry(&dir);
 }
 
+#[test]
+fn reopening_an_indexed_folder_honors_the_saved_subfolders_switch() {
+    let dir = scratch("reopen-switch");
+    let (app, state, worker) = archive(&dir, None);
+    let day = dir.join("archive").join("day");
+    flip(&state, &app, &worker, true);
+    let selected = std::fs::canonicalize(&day).unwrap();
+    crate::panel::browser::open_folder(&state, &app, &worker, &selected);
+    land_sent(&state, &app, &worker);
+    assert!(app.get_folder_tree_subfolders());
+    assert_eq!(listed(&state), ["d1.tif", "d2.tif", "m.tif"]);
+    assert!(tiles(&app).is_empty());
+
+    pick(&app, "archive");
+    land_sent(&state, &app, &worker);
+    crate::panel::recent::choose_for_test(&state, &app, &worker, &day);
+    land_sent(&state, &app, &worker);
+    assert!(app.get_folder_tree_subfolders());
+    assert_eq!(listed(&state), ["d1.tif", "d2.tif", "m.tif"]);
+
+    // A newly created folder is still usable before its first index pass.
+    let new = day.join("new");
+    frames(&new, &["new.tif"]);
+    crate::panel::browser::open_folder(&state, &app, &worker, &new);
+    land_sent(&state, &app, &worker);
+    assert_eq!(listed(&state), ["new.tif"]);
+    assert!(state.borrow().views.tree.subfolders);
+    crate::panel::recent::choose_for_test(&state, &app, &worker, &day);
+    land_sent(&state, &app, &worker);
+    assert!(app.get_folder_tree_subfolders());
+
+    flip(&state, &app, &worker, false);
+    crate::panel::recent::choose_for_test(&state, &app, &worker, &day);
+    land_sent(&state, &app, &worker);
+    assert!(!app.get_folder_tree_subfolders());
+    assert_eq!(listed(&state), ["d1.tif", "d2.tif"]);
+    crate::testing::remove_scratch(state, &dir);
+}
+
 /// A folder opened from the disk that lies under a root has the
 /// root's tree with that folder marked, in the loupe's pane and the
 /// grid's alike; a click there opens a folder of the tree as the
@@ -456,13 +495,12 @@ fn a_disk_folder_under_a_root_shows_the_roots_tree_marked_there() {
     );
     assert_eq!(listed(&state), ["d1.tif", "d2.tif", "m.tif"]);
     assert!(app.get_folder_tree_subfolders());
-    // The day from the disk once more, the switch left on: the list
-    // is the day's own frames, so the switch shows off, and turned
-    // on it opens the day with those under it again.
-    crate::panel::browser::open_folder(&state, &app, &worker, &day);
+    // An explicit file selection is still just those files, even
+    // with the switch left on. Turning it on expands to the tree.
+    crate::panel::browser::open_paths(&state, &app, &worker, &[day.join("d1.tif")]);
     land_sent(&state, &app, &worker);
     assert_eq!(state.borrow().views.view, View::Folder);
-    assert_eq!(listed(&state), ["d1.tif", "d2.tif"]);
+    assert_eq!(listed(&state), ["d1.tif"]);
     assert!(state.borrow().views.tree.subfolders, "the setting kept");
     assert!(!app.get_folder_tree_subfolders(), "shown off");
     app.set_folder_tree_subfolders(true);
