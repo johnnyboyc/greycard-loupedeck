@@ -136,7 +136,7 @@ Where greycard opens when you start it without naming a folder.
 
 | Choice | Opens |
 |---|---|
-| **Last folder** (default) | The folder of the frame you last had open |
+| **Last folder** (default) | The library folder you were browsing and the photo you last had open |
 | **Chosen folder** | The folder you pick in the chooser it opens, shown under the row |
 
 Click **Chosen folder** again to pick another. If that folder is gone,
@@ -149,6 +149,11 @@ root, the last folder opens.
 Turn on **With subfolders** in the folder tree to include pictures
 from subfolders at startup. This works for either choice when the
 folder is in your library, even if it has pictures of its own.
+
+For example, if you select your Photos root and open a picture in
+Photos/2024/05-12, **Last folder** reopens Photos with that picture
+selected. If the root is no longer in your library, greycard tries
+the picture's own folder.
 
 **Start view**, the row under it, picks the view: **Loupe** (default),
 one frame, or **Library**, the grid. A file you open greycard with
