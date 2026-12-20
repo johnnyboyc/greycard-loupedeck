@@ -4386,6 +4386,190 @@ msgstr ""
 "Fermer une fenêtre, quitter un outil ou le recadrage, relâcher un ensemble, "
 "ou revenir à une photo"
 
+#: crates/greycard-ui/src/keys.rs
+msgid "Loupedeck+ direct adjustments"
+msgstr ""
+
+#: crates/greycard-ui/src/keys.rs
+msgid "Increase exposure (Loupedeck+)"
+msgstr ""
+
+#: crates/greycard-ui/src/keys.rs
+msgid "Decrease exposure (Loupedeck+)"
+msgstr ""
+
+#: crates/greycard-ui/src/keys.rs
+msgid "Reset exposure (Loupedeck+)"
+msgstr ""
+
+#: crates/greycard-ui/src/keys.rs
+msgid "Increase contrast (Loupedeck+)"
+msgstr ""
+
+#: crates/greycard-ui/src/keys.rs
+msgid "Decrease contrast (Loupedeck+)"
+msgstr ""
+
+#: crates/greycard-ui/src/keys.rs
+msgid "Reset contrast (Loupedeck+)"
+msgstr ""
+
+#: crates/greycard-ui/src/keys.rs
+msgid "Increase highlights (Loupedeck+)"
+msgstr ""
+
+#: crates/greycard-ui/src/keys.rs
+msgid "Decrease highlights (Loupedeck+)"
+msgstr ""
+
+#: crates/greycard-ui/src/keys.rs
+msgid "Reset highlights (Loupedeck+)"
+msgstr ""
+
+#: crates/greycard-ui/src/keys.rs
+msgid "Increase shadows (Loupedeck+)"
+msgstr ""
+
+#: crates/greycard-ui/src/keys.rs
+msgid "Decrease shadows (Loupedeck+)"
+msgstr ""
+
+#: crates/greycard-ui/src/keys.rs
+msgid "Reset shadows (Loupedeck+)"
+msgstr ""
+
+#: crates/greycard-ui/src/keys.rs
+msgid "Increase whites (Loupedeck+)"
+msgstr ""
+
+#: crates/greycard-ui/src/keys.rs
+msgid "Decrease whites (Loupedeck+)"
+msgstr ""
+
+#: crates/greycard-ui/src/keys.rs
+msgid "Reset whites (Loupedeck+)"
+msgstr ""
+
+#: crates/greycard-ui/src/keys.rs
+msgid "Increase blacks (Loupedeck+)"
+msgstr ""
+
+#: crates/greycard-ui/src/keys.rs
+msgid "Decrease blacks (Loupedeck+)"
+msgstr ""
+
+#: crates/greycard-ui/src/keys.rs
+msgid "Reset blacks (Loupedeck+)"
+msgstr ""
+
+#: crates/greycard-ui/src/keys.rs
+msgid "Increase clarity (Loupedeck+)"
+msgstr ""
+
+#: crates/greycard-ui/src/keys.rs
+msgid "Decrease clarity (Loupedeck+)"
+msgstr ""
+
+#: crates/greycard-ui/src/keys.rs
+msgid "Reset clarity (Loupedeck+)"
+msgstr ""
+
+#: crates/greycard-ui/src/keys.rs
+msgid "Increase vibrance (Loupedeck+)"
+msgstr ""
+
+#: crates/greycard-ui/src/keys.rs
+msgid "Decrease vibrance (Loupedeck+)"
+msgstr ""
+
+#: crates/greycard-ui/src/keys.rs
+msgid "Reset vibrance (Loupedeck+)"
+msgstr ""
+
+#: crates/greycard-ui/src/keys.rs
+msgid "Increase saturation (Loupedeck+)"
+msgstr ""
+
+#: crates/greycard-ui/src/keys.rs
+msgid "Decrease saturation (Loupedeck+)"
+msgstr ""
+
+#: crates/greycard-ui/src/keys.rs
+msgid "Reset saturation (Loupedeck+)"
+msgstr ""
+
+#: crates/greycard-ui/src/keys.rs
+msgid "Increase temperature (Loupedeck+)"
+msgstr ""
+
+#: crates/greycard-ui/src/keys.rs
+msgid "Decrease temperature (Loupedeck+)"
+msgstr ""
+
+#: crates/greycard-ui/src/keys.rs
+msgid "Reset temperature (Loupedeck+)"
+msgstr ""
+
+#: crates/greycard-ui/src/keys.rs
+msgid "Increase tint (Loupedeck+)"
+msgstr ""
+
+#: crates/greycard-ui/src/keys.rs
+msgid "Decrease tint (Loupedeck+)"
+msgstr ""
+
+#: crates/greycard-ui/src/keys.rs
+msgid "Reset tint (Loupedeck+)"
+msgstr ""
+
+#: crates/greycard-ui/src/keys.rs
+msgid "Increase dehaze (Loupedeck+)"
+msgstr ""
+
+#: crates/greycard-ui/src/keys.rs
+msgid "Decrease dehaze (Loupedeck+)"
+msgstr ""
+
+#: crates/greycard-ui/src/keys.rs
+msgid "Reset dehaze (Loupedeck+)"
+msgstr ""
+
+#: crates/greycard-ui/src/keys.rs
+msgid "Increase texture (Loupedeck+)"
+msgstr ""
+
+#: crates/greycard-ui/src/keys.rs
+msgid "Decrease texture (Loupedeck+)"
+msgstr ""
+
+#: crates/greycard-ui/src/keys.rs
+msgid "Reset texture (Loupedeck+)"
+msgstr ""
+
+#: crates/greycard-ui/src/keys.rs
+msgid "Increase midtones (Loupedeck+)"
+msgstr ""
+
+#: crates/greycard-ui/src/keys.rs
+msgid "Decrease midtones (Loupedeck+)"
+msgstr ""
+
+#: crates/greycard-ui/src/keys.rs
+msgid "Reset midtones (Loupedeck+)"
+msgstr ""
+
+#: crates/greycard-ui/src/keys.rs
+msgid "Increase vignette (Loupedeck+)"
+msgstr ""
+
+#: crates/greycard-ui/src/keys.rs
+msgid "Decrease vignette (Loupedeck+)"
+msgstr ""
+
+#: crates/greycard-ui/src/keys.rs
+msgid "Reset vignette (Loupedeck+)"
+msgstr ""
+
 #. Keys sheet: two keys that do the same
 #: crates/greycard-ui/src/keys.rs crates/greycard-ui/src/keys/tests.rs
 msgid "{} or {}"
