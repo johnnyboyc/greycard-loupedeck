@@ -140,8 +140,18 @@ cancellation and 64 indicates invalid arguments.
 runs on GitHub-hosted machines at 08:00 Europe/London. A summary links
 to upstream development commits. Only a newer stable release with the
 Windows x64 packages starts an update. The schedule can be delayed.
-GitHub may disable schedules after 60 days without repository activity.
-Re-enable this workflow on the Actions page if that happens.
+
+GitHub can [pause schedules after 60 days of inactivity](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/disable-and-enable-workflows).
+Every Wednesday at 07:23 UK time, [Keep greycard release checks active](https://github.com/johnnyboyc/greycard-loupedeck/actions/workflows/refresh-release-schedule.yml)
+uses the GitHub Actions API to refresh itself and the daily release check.
+It can recover an inactivity pause and leaves manual pauses alone.
+It runs without a checkout or a personal token and never starts a build.
+
+GitHub does not guarantee that refreshing an active workflow resets the
+inactivity timer. If both schedules stop, enable the weekly workflow on
+the Actions page and select **Run workflow** on `loupedeck`. Its summary
+shows which schedules it refreshed. To pause updates intentionally, disable
+the daily release workflow. It will stay paused until you re-enable it.
 
 Use **Run workflow** on `loupedeck` with **check** to inspect the versions,
 **rehearse** to also test the current installer on disposable Windows,

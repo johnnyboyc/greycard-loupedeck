@@ -1,0 +1,46 @@
+name: Keep greycard release checks active
+
+on:
+  schedule:
+    - cron: '23 7 * * 3'
+      timezone: Europe/London
+  workflow_dispatch:
+
+permissions:
+  actions: write
+
+jobs:
+  refresh:
+    if: github.repository == 'johnnyboyc/greycard-loupedeck' && github.ref == 'refs/heads/loupedeck'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Refresh both schedules and respect manual pauses
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Refresh this weekly job first so it can retry if the daily job has a problem.
+          for file in refresh-release-schedule.yml loupedeck-stable.yml; do
+            path="repos/$GITHUB_REPOSITORY/actions/workflows/$file"
+            state=$(gh api "$path" --jq .state)
+            case "$state" in
+              active|disabled_inactivity)
+                gh api --method PUT "$path/enable"
+                after=$(gh api "$path" --jq .state)
+                if [[ "$after" != active ]]; then
+                  echo "::error::$file is $after after the refresh"
+                  exit 1
+                fi
+                echo "- $file refreshed from $state and verified active" >> "$GITHUB_STEP_SUMMARY"
+                ;;
+              disabled_manually)
+                echo "- $file left paused by the maintainer" >> "$GITHUB_STEP_SUMMARY"
+                ;;
+              *)
+                echo "::error::Unexpected state $state for $file. Left unchanged."
+                exit 1
+                ;;
+            esac
+          done
