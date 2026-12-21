@@ -4,6 +4,55 @@ use slint::Model;
 
 use super::*;
 
+#[test]
+fn switching_roots_restores_each_photo_by_path() {
+    let (dir, files, mut writer, app, state, worker) = rated_under_a_root("switch-roots");
+    let (a, b) = (dir.join("a"), dir.join("b"));
+    std::fs::create_dir_all(&b).unwrap();
+    let other = frames(&b, &["x.tif", "y.tif", "z.tif"]);
+    writer.index_tree(&b, &mut |_| {}).unwrap();
+    {
+        let mut st = state.borrow_mut();
+        st.views.library.roots.add(&b).unwrap();
+        st.launch.setup_ran = true;
+    }
+    let current = || crate::panel::visited::frame_of(&state.borrow());
+    let switch = |root: &Path, deep: bool| {
+        state.borrow_mut().views.tree.subfolders = deep;
+        app.invoke_library_root_picked(root.to_string_lossy().as_ref().into());
+        land_all(&state, &app, &worker);
+        assert_eq!(
+            state.borrow().views.view,
+            crate::tree::view_for(root, root, deep)
+        );
+    };
+    switch(&a, true);
+    app.invoke_select(1);
+    assert_eq!(current().as_ref(), Some(&files[1]));
+    switch(&b, true);
+    app.invoke_select(2);
+    assert_eq!(current().as_ref(), Some(&other[2]));
+
+    // The order changes while away. The same file now has a different row.
+    frames(&a, &["a.tif"]);
+    writer.index_tree(&a, &mut |_| {}).unwrap();
+    switch(&a, true);
+    assert_eq!(current().as_ref(), Some(&files[1]));
+    app.invoke_select(1);
+    assert_eq!(current().as_ref(), Some(&files[0]));
+    switch(&b, false);
+    assert_eq!(current().as_ref(), Some(&other[2]));
+    switch(&a, false);
+    assert_eq!(current().as_ref(), Some(&files[0]));
+
+    std::fs::remove_file(&other[2]).unwrap();
+    writer.index_tree(&b, &mut |_| {}).unwrap();
+    switch(&b, true);
+    assert_eq!(current().as_ref(), Some(&other[0]));
+    drop(writer);
+    crate::testing::remove_scratch(state, &dir);
+}
+
 /// The pane's roots, with the grid up: a row a root with its count
 /// from the index, All roots with their sum, the one open lit, and
 /// "Add this folder" while the folder open is under none of them.
