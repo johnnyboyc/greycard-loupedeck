@@ -88,7 +88,26 @@ pub(super) fn read_order(st: &State, view: &View) -> Option<greycard_library::Or
 /// what it has meanwhile. An open is asked for by hand, so every folder
 /// is looked at again.
 pub(crate) fn open_view(state: &Rc<Shared>, app: &App, worker: &Rc<Worker>, view: View) {
-    open_view_on(state, app, worker, view, On::Screen);
+    // A root can be listed with or without its subfolders. Keep the
+    // current photo when moving up its tree, and use the remembered
+    // path only on return. Explicit opens and Back/Forward choose their own.
+    let st = state.borrow();
+    let root = match &view {
+        View::Roots(Some(root)) => Some(root),
+        View::Branch { root, folder, .. } if root == folder => Some(root),
+        _ => None,
+    };
+    let on = root
+        .filter(|root| {
+            st.current
+                .and_then(|c| st.path_at(c))
+                .is_none_or(|p| !p.starts_with(root))
+        })
+        .and_then(|root| st.views.library.last_by_root.get(root))
+        .cloned()
+        .map_or(On::Screen, On::Left);
+    drop(st);
+    open_view_on(state, app, worker, view, on);
 }
 
 /// Which frame a view opens on.
@@ -101,7 +120,7 @@ pub(crate) enum On {
     /// there the first: the way back from the export queue's view,
     /// whose frame is the queue's.
     Frame(Option<PathBuf>),
-    /// The frame a place on the history was left on (§594) when the
+    /// The frame a root or history entry was left on when the
     /// view has it, else as `Screen`.
     Left(PathBuf),
 }

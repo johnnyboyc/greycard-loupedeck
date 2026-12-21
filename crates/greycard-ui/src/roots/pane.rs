@@ -494,6 +494,7 @@ fn remove_listed(state: &Rc<Shared>, app: &App, worker: &Rc<Worker>, dir: &Path)
         )
         .into(),
     );
+    st.views.library.last_by_root.remove(dir);
     // Nothing is owed to or by a root that is out (§233).
     if let Some(indexer) = &st.views.index {
         indexer.forget_pending_under(dir.to_path_buf());

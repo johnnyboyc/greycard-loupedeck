@@ -51,6 +51,15 @@ use crate::{App, Shared, State, WORKER, cull, filter, selection, tr};
 /// (`queue_view::frozen`). Nothing in culling, where the panel is no
 /// frame's.
 pub(crate) fn save_leaving(st: &mut State, app: &App) {
+    use crate::roots::View;
+    // Record the outgoing photo only when the replacement list lands.
+    // A cancelled read must not change the root's last selection.
+    if let View::Roots(Some(root)) | View::Branch { root, .. } = &st.views.view
+        && let Some(file) = crate::panel::visited::frame_of(st)
+    {
+        st.views.library.last_by_root.insert(root.clone(), file);
+    }
+
     if st.current.is_some() && st.culling.cull.is_none() && st.views.queued_open.is_none() {
         let outgoing = read_edit(app, &st.develop.edit, st.develop.target);
         save_edit(st, outgoing);

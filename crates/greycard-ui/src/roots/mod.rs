@@ -133,6 +133,9 @@ fn count_listed(lib: &greycard_library::Library, under: &[PathBuf], only: bool) 
 #[derive(Default)]
 pub(crate) struct Library {
     pub(crate) roots: Roots,
+    /// Last photo left in each root in this window, by path so a new
+    /// sort order or an index update cannot change which photo it is.
+    pub(crate) last_by_root: HashMap<PathBuf, PathBuf>,
     /// The roots file; none for a run whose roots came from the
     /// command line, which leaves the user's alone, and none when the
     /// file could not be read, so it is not written over.
