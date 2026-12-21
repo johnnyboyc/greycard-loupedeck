@@ -112,9 +112,21 @@ jobs:
       - name: Build the editor
         if: inputs.mode != 'validate'
         run: cargo build --locked --release -p greycard-ui
+      # The focus-peaking shortcut draws the viewport. The hosted Direct3D
+      # adapter falls back to FXC without the DXC pair shipped with Dawn.
+      - name: Prepare the Windows test runtime and shader compiler
+        if: inputs.mode != 'validate'
+        shell: bash
+        run: |
+          scripts/ort-dylib.sh debug
+          test -s target/debug/dxcompiler.dll
+          test -s target/debug/dxil.dll
       - name: Check the controller keyboard handlers
         if: inputs.mode != 'validate'
+        env:
+          WGPU_DX12_COMPILER: dxc
         run: |
+          $env:PATH = (Resolve-Path 'target/debug').Path + ';' + $env:PATH
           cargo test --locked -p greycard-ui --bin greycard-ui -- keys::tests honors_the_saved_subfolders_switch the_selected_root_and_a_nested_photo_reopen_together a_saved_library_folder_must_still_apply closing_the_grid_keeps_the_selected_root --test-threads=2
           if ($LASTEXITCODE) { throw 'Controller or folder tests failed' }
       - name: Sign and verify the editor before packaging
