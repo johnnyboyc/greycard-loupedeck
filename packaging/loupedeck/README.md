@@ -1,15 +1,14 @@
 # Windows setup for greycard and Loupedeck+
 
-This is an independent Windows x64 build of
-[greycard 0.14.1](https://github.com/jessolmstead/greycard/releases/tag/v0.14.1).
-The [source changes](../../docs/notes/loupedeck-plus.md) are based on
-[the tagged source](https://github.com/jessolmstead/greycard/commit/4fe2c50b310b6c896c76380f814ad97fb576f827).
+This independent Windows x64 build adds [Loupedeck+ controls](../../docs/notes/loupedeck-plus.md)
+to greycard. [The release manifest](release.json) records the exact source
+commit and original Windows package hashes used by this checkout.
 
 ## Install or update
 
 1. Use Windows 10 or 11 x64 with .NET Framework 4.8 and the Loupedeck
    software. The tested device is the Loupedeck+ with Loupedeck 6.4.1.
-2. Close greycard. Run **greycard-Loupedeck-Plus-0.14.1-x64-Setup.exe**
+2. Close greycard. Run the [latest Loupedeck+ setup EXE](https://github.com/johnnyboyc/greycard-loupedeck/releases/latest)
    and select **Install**. Setup runs for the current Windows user.
 3. On first use, confirm the profile import if Loupedeck asks. Leave
    **Adapt to App** enabled in Loupedeck so it can follow greycard.
@@ -120,7 +119,8 @@ the fork's `loupedeck` branch. The default `validate` mode checks the
 configuration without sending a signing request. The `unsigned` and
 `release-signing` modes also test the real nested installer on a hosted
 Windows runner. Follow the [SignPath guide](signpath/README.md) to set
-up signing and check the final deliverables. Publication is manual.
+up signing and check the final deliverables. Manual builds only produce
+test artifacts. The stable release workflow handles publication.
 
 | EXE switch | Behavior |
 | --- | --- |
@@ -134,7 +134,48 @@ Exit code 0 indicates completion. Code 2 means the editor is present
 and profile setup needs attention. Code 1 indicates an error, 3 indicates
 cancellation and 64 indicates invalid arguments.
 
-## Maintaining a new release
+## Daily releases on GitHub
+
+[Stable greycard releases](https://github.com/johnnyboyc/greycard-loupedeck/actions/workflows/loupedeck-stable.yml)
+runs on GitHub-hosted machines at 08:00 Europe/London. A summary links
+to upstream development commits. Only a newer stable release with the
+Windows x64 packages starts an update. The schedule can be delayed.
+GitHub may disable schedules after 60 days without repository activity.
+Re-enable this workflow on the Actions page if that happens.
+
+Use **Run workflow** on `loupedeck` with **check** to inspect the versions,
+**rehearse** to also test the current installer on disposable Windows,
+or **update** to run the same process as the schedule. The first two
+options cannot create an update PR or publish a release.
+
+The fork permits Actions to create pull requests. The workflow uses
+short-lived GitHub tokens. It never submits a review. Each release uses
+one `sync/greycard-<version>` branch with the current fork and the original
+tagged commit as parents. The import keeps the fork's workflows, policies
+and packaging. Sign-off checks the import itself and verifies the external
+parent against the original public release. Normal contribution rules remain
+in effect for other PRs. An unresolved conflict produces a draft for review.
+
+The controller explicitly runs CI and sign-off on the proposed commit.
+It also builds and tests the installer, including an upgrade from a copy of
+the last published editor. The merge requires successful checks, an unchanged
+PR and a matching merge tree. GitHub branch protection still applies.
+
+After merging, a fresh runner builds the merged revision. Production signing
+is used when configured. Partial signing configuration or a failed signature
+stops the build. Without signing configuration the release discloses the
+unsigned files. A separate job checks the draft downloads, publishes the
+EXE and SHA256SUMS, then checks the public downloads. No existing installer
+is replaced. Follow the release and PR links on the run summary.
+
+If a run fails, inspect the failed job and the version's PR. The next run
+checks for existing work and can resume at the verified merge. A changed
+branch, conflicting draft or unexpected release requires manual review.
+If a draft already contains a different build, review it before retrying.
+Never overwrite a published tag. Only the disposable Windows runner runs
+the installer. Physical controls still need a hardware test.
+
+## Maintaining a new release manually
 
 Keep the fork's default `loupedeck` branch separate from upstream
 `master`. Port the changes onto the new upstream tag, review input and
