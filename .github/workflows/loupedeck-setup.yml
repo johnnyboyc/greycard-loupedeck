@@ -1,8 +1,23 @@
 name: Loupedeck+ Windows setup
 
-# The fork has its own environment and project. Only manual requests from
-# loupedeck may use them. No job here has permission to publish a release.
+# The trial runs without signing credentials. Only the protected branch
+# may request production signatures. These jobs cannot publish releases.
 on:
+  workflow_call:
+    inputs:
+      mode:
+        required: true
+        type: string
+      build_sha:
+        required: true
+        type: string
+    outputs:
+      policy:
+        value: ${{ jobs.setup.outputs.policy }}
+      editor:
+        value: ${{ jobs.setup.outputs.editor }}
+      setup_hash:
+        value: ${{ jobs.setup.outputs.setup_hash }}
   workflow_dispatch:
     inputs:
       mode:
@@ -22,21 +37,46 @@ concurrency:
 
 jobs:
   setup:
-    if: github.repository == 'johnnyboyc/greycard-loupedeck' && github.ref == 'refs/heads/loupedeck'
-    environment: loupedeck-signing
+    if: >-
+      github.repository == 'johnnyboyc/greycard-loupedeck' &&
+      (github.ref == 'refs/heads/loupedeck' || (github.event_name == 'pull_request' && inputs.mode == 'trial'))
+    environment: ${{ inputs.mode == 'trial' && 'loupedeck-trial' || 'loupedeck-signing' }}
+    outputs:
+      policy: ${{ steps.policy.outputs.mode }}
+      editor: ${{ steps.delivery.outputs.editor }}
+      setup_hash: ${{ steps.delivery.outputs.setup_hash }}
     runs-on: windows-2025
     timeout-minutes: 345
     env:
       LCMS2_STATIC: "1"
       CARGO_PROFILE_DEV_DEBUG: "0"
       CARGO_INCREMENTAL: "0"
-      MODE: ${{ inputs.mode }}
-      SIGN_REQUESTED: ${{ inputs.mode == 'test-signing' || inputs.mode == 'release-signing' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           fetch-depth: 0
+          ref: ${{ github.event_name == 'pull_request' && github.ref || inputs.build_sha || github.sha }}
+      - name: Select signing policy and check the requested revision
+        id: policy
+        shell: pwsh
+        env:
+          REQUEST: ${{ inputs.mode }}
+          EXPECTED: ${{ inputs.build_sha || github.sha }}
+          ORG: ${{ vars.LOUPEDECK_SIGNPATH_ORGANIZATION_ID }}
+          PROJECT: ${{ vars.LOUPEDECK_SIGNPATH_PROJECT_SLUG }}
+          HAS_TOKEN: ${{ secrets.LOUPEDECK_SIGNPATH_API_TOKEN != '' }}
+        run: |
+          if ($env:EXPECTED -cnotmatch '^[0-9a-f]{40}$' -or (git rev-parse HEAD) -ne $env:EXPECTED) { throw 'Wrong build commit' }
+          $mode = $env:REQUEST
+          if ($mode -eq 'trial') { $mode = 'unsigned' }
+          if ($mode -eq 'automatic') {
+            if ((git rev-parse refs/remotes/origin/loupedeck) -ne $env:EXPECTED) { throw 'Protected branch moved' }
+            $mode = if ($env:ORG -or $env:PROJECT -or $env:HAS_TOKEN -eq 'true') { 'release-signing' } else { 'unsigned' }
+          }
+          if ($mode -cnotin @('validate','unsigned','test-signing','release-signing')) { throw 'Unknown mode' }
+          "MODE=$mode" >> $env:GITHUB_ENV
+          "mode=$mode" >> $env:GITHUB_OUTPUT
       - name: Check the source pin and the exported layout
         id: source
         shell: pwsh
@@ -53,7 +93,7 @@ jobs:
           if ($LASTEXITCODE) { throw 'Check the translation catalogs' }
           python packaging/loupedeck/build.py --profile-only
       - name: Require the fork's SignPath configuration before building
-        if: env.SIGN_REQUESTED == 'true'
+        if: endsWith(steps.policy.outputs.mode, '-signing')
         shell: pwsh
         env:
           ORG: ${{ vars.LOUPEDECK_SIGNPATH_ORGANIZATION_ID }}
@@ -72,17 +112,31 @@ jobs:
       - name: Build the editor
         if: inputs.mode != 'validate'
         run: cargo build --locked --release -p greycard-ui
+      # The focus-peaking shortcut draws the viewport. The hosted Direct3D
+      # adapter falls back to FXC without the DXC pair shipped with Dawn.
+      - name: Prepare the Windows test runtime and shader compiler
+        if: inputs.mode != 'validate'
+        shell: bash
+        run: |
+          scripts/ort-dylib.sh debug
+          test -s target/debug/dxcompiler.dll
+          test -s target/debug/dxil.dll
       - name: Check the controller keyboard handlers
         if: inputs.mode != 'validate'
-        run: cargo test --locked -p greycard-ui --bin greycard-ui keys::tests -- --test-threads=2
+        env:
+          WGPU_DX12_COMPILER: dxc
+        run: |
+          $env:PATH = (Resolve-Path 'target/debug').Path + ';' + $env:PATH
+          cargo test --locked -p greycard-ui --bin greycard-ui -- keys::tests honors_the_saved_subfolders_switch the_selected_root_and_a_nested_photo_reopen_together a_saved_library_folder_must_still_apply closing_the_grid_keeps_the_selected_root --test-threads=2
+          if ($LASTEXITCODE) { throw 'Controller or folder tests failed' }
       - name: Sign and verify the editor before packaging
-        if: env.SIGN_REQUESTED == 'true'
+        if: endsWith(steps.policy.outputs.mode, '-signing')
         uses: ./.github/actions/loupedeck-signpath
         with:
           kind: editor
           file: target/release/greycard-ui.exe
           version: ${{ steps.source.outputs.version }}
-          policy: ${{ inputs.mode }}
+          policy: ${{ steps.policy.outputs.mode }}
           organization-id: ${{ vars.LOUPEDECK_SIGNPATH_ORGANIZATION_ID }}
           project-slug: ${{ vars.LOUPEDECK_SIGNPATH_PROJECT_SLUG }}
           api-token: ${{ secrets.LOUPEDECK_SIGNPATH_API_TOKEN }}
@@ -91,15 +145,22 @@ jobs:
         shell: pwsh
         run: |
           $gui = if ($env:MODE -ceq 'unsigned') { 'target/release/greycard-ui.exe' } else { 'target/loupedeck/signed-editor/greycard-ui.exe' }
-          python packaging/loupedeck/build.py --gui $gui
+          $pin = Get-Content packaging/loupedeck/release.json -Raw | ConvertFrom-Json
+          $options = @()
+          if ($pin.previous) {
+            $previous = Join-Path $env:RUNNER_TEMP 'previous-editor.exe'
+            & ./packaging/loupedeck/previous.ps1 -Destination $previous
+            $options = @('--previous-gui', $previous)
+          }
+          python packaging/loupedeck/build.py --gui $gui @options
       - name: Sign and verify the installer containing the signed editor
-        if: env.SIGN_REQUESTED == 'true'
+        if: endsWith(steps.policy.outputs.mode, '-signing')
         uses: ./.github/actions/loupedeck-signpath
         with:
           kind: setup
           file: target/loupedeck/dist/${{ steps.source.outputs.setup }}
           version: ${{ steps.source.outputs.version }}
-          policy: ${{ inputs.mode }}
+          policy: ${{ steps.policy.outputs.mode }}
           organization-id: ${{ vars.LOUPEDECK_SIGNPATH_ORGANIZATION_ID }}
           project-slug: ${{ vars.LOUPEDECK_SIGNPATH_PROJECT_SLUG }}
           api-token: ${{ secrets.LOUPEDECK_SIGNPATH_API_TOKEN }}
@@ -109,7 +170,8 @@ jobs:
         run: |
           & ./packaging/loupedeck/signpath/finalize.ps1 -Policy $env:MODE -Root target/loupedeck -BuiltEditor target/release/greycard-ui.exe
       - name: Test the real nested installer on this disposable Windows runner
-        if: inputs.mode == 'unsigned' || inputs.mode == 'release-signing'
+        id: delivery
+        if: steps.policy.outputs.mode == 'unsigned' || steps.policy.outputs.mode == 'release-signing'
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -131,12 +193,14 @@ jobs:
           Invoke-SetupTest '--install' 2 $custom
           Invoke-SetupTest '--restore' 0 $pin.compatible_gui_sha256.($pin.version)[0]
           Invoke-SetupTest '--install' 2 $custom
+          "editor=$($custom.ToLowerInvariant())" >> $env:GITHUB_OUTPUT
+          "setup_hash=$((Get-FileHash $setup.FullName).Hash.ToLowerInvariant())" >> $env:GITHUB_OUTPUT
       - name: Keep the tested setup, profile and checksums
-        if: inputs.mode == 'unsigned' || inputs.mode == 'release-signing'
+        if: inputs.mode != 'trial' && steps.delivery.outcome == 'success'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: greycard-Loupedeck-Plus-Windows-x64-${{ inputs.mode }}
-          path: target/loupedeck/verified-${{ inputs.mode }}/
+          name: greycard-Loupedeck-Plus-Windows-x64-${{ steps.policy.outputs.mode }}
+          path: target/loupedeck/verified-${{ steps.policy.outputs.mode }}/
           if-no-files-found: error
           retention-days: 14
           compression-level: 0

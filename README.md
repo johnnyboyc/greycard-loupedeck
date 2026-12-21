@@ -1,11 +1,11 @@
 # greycard with Loupedeck+
 
-This unofficial Windows x64 fork adds direct dial control to greycard
-0.14.1. It uses the standard Loupedeck software and a native Loupedeck+
+This unofficial Windows x64 fork adds direct dial control to greycard.
+It uses the standard Loupedeck software and a native Loupedeck+
 profile. The image processing engine is unchanged.
 
 **Installation** — Close greycard, run
-`greycard-Loupedeck-Plus-0.14.1-x64-Setup.exe` and select **Install**.
+the [latest Loupedeck+ setup EXE](https://github.com/johnnyboyc/greycard-loupedeck/releases/latest) and select **Install**.
 Open greycard from its usual shortcut. On a first installation, confirm
 the profile import if Loupedeck asks. The installer keeps existing profiles.
 

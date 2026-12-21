@@ -31,6 +31,8 @@ on:
       - 'docs/architecture.md'
       - '!README.md'
   pull_request:
+  # An Actions-created branch needs an explicit run on its head commit.
+  workflow_dispatch:
   workflow_call:
   # This fork keeps push and pull request checks without upstream's weekly timer.
 
@@ -147,6 +149,10 @@ jobs:
 
       - name: cargo fmt
         run: cargo fmt --check
+
+      - name: Check the fork release controller
+        if: runner.os == 'Linux'
+        run: python3 .github/scripts/test_stable.py
 
       - name: cargo clippy
         run: cargo clippy --locked --all-targets -- -D warnings

@@ -11,6 +11,7 @@ name: Sign-off
 
 on:
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -22,21 +23,43 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
-          ref: ${{ github.event.pull_request.head.sha }}
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
       - name: Every commit is signed off
         env:
-          BASE: ${{ github.event.pull_request.base.sha }}
-          HEAD: ${{ github.event.pull_request.head.sha }}
+          BASE: ${{ github.event.pull_request.base.sha || 'refs/remotes/origin/loupedeck' }}
+          HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
           OPENER: ${{ github.event.pull_request.user.login }}
+          BRANCH: ${{ github.head_ref || github.ref_name }}
+          SOURCE: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
         run: |
+          set -euo pipefail
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            [[ "$BRANCH" == sync/greycard-* ]] || exit 1
+          fi
+          git rev-parse --verify "$BASE^{commit}" >/dev/null
           case "$OPENER" in
             jessolmstead|'dependabot[bot]')
               echo "opened by $OPENER: not checked"
               exit 0 ;;
           esac
+          range=(--no-merges "$BASE..$HEAD")
+          if [[ "$SOURCE" == johnnyboyc/greycard-loupedeck &&
+                "$BRANCH" =~ ^sync/greycard-([0-9]+\.[0-9]+\.[0-9]+)$ ]]; then
+            # The original maintainer's published history is upstream work.
+            # Verify that parent independently, then check the import commit
+            # itself as well as every fork change. Never sign for upstream.
+            tag="v${BASH_REMATCH[1]}"
+            release=$(curl --fail --silent --show-error "https://api.github.com/repos/jessolmstead/greycard/releases/tags/$tag")
+            jq -e --arg tag "$tag" '.tag_name == $tag and .draft == false and .prerelease == false' <<<"$release"
+            git fetch --no-tags https://github.com/jessolmstead/greycard.git "refs/tags/$tag"
+            upstream=$(git rev-parse 'FETCH_HEAD^{commit}')
+            [[ "$(git show -s --format=%P "$HEAD")" == "$(git rev-parse "$BASE") $upstream" ]]
+            range=("$BASE..$HEAD" "^$upstream")
+          fi
           missing=0
-          for sha in $(git rev-list --no-merges "$BASE..$HEAD"); do
+          commits=$(git rev-list "${range[@]}")
+          for sha in $commits; do
             email=$(git show -s --format=%ae "$sha")
             if ! git show -s --format='%(trailers:key=Signed-off-by,valueonly)' "$sha" \
                 | grep -qiF "<$email>"; then

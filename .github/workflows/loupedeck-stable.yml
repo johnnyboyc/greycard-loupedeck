@@ -1,0 +1,174 @@
+name: Stable greycard releases
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/loupedeck-*.yml
+      - .github/scripts/stable.py
+      - .github/scripts/test_stable.py
+      - packaging/loupedeck/previous.ps1
+  schedule:
+    - cron: '0 8 * * *'
+      timezone: Europe/London
+  workflow_dispatch:
+    inputs:
+      operation:
+        description: Check only, rehearse the current build, or process a stable release
+        type: choice
+        required: true
+        default: check
+        options: [check, rehearse, update]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: greycard-stable
+  cancel-in-progress: false
+
+jobs:
+  inspect:
+    if: >-
+      github.repository == 'johnnyboyc/greycard-loupedeck' &&
+      (github.ref == 'refs/heads/loupedeck' || github.event_name == 'pull_request')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      mode: ${{ steps.plan.outputs.mode }}
+      version: ${{ steps.plan.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: python3 .github/scripts/test_stable.py
+      - id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 .github/scripts/stable.py plan
+
+  prepare:
+    needs: inspect
+    if: needs.inspect.outputs.mode == 'update' && (github.event_name == 'schedule' || inputs.operation == 'update')
+    permissions:
+      contents: write
+      pull-requests: write
+      actions: write
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    outputs:
+      head: ${{ steps.pr.outputs.head }}
+      tree: ${{ steps.pr.outputs.tree }}
+      number: ${{ steps.pr.outputs.number }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: pr
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.inspect.outputs.version }}
+        run: python3 .github/scripts/stable.py prepare
+
+  checks:
+    needs: [inspect, prepare]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      checks: read
+      actions: read
+    timeout-minutes: 210
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.inspect.outputs.version }}
+          CANDIDATE: ${{ needs.prepare.outputs.head }}
+        run: python3 .github/scripts/stable.py wait
+
+  trial:
+    needs: [inspect, prepare]
+    if: >-
+      !cancelled() && needs.inspect.result == 'success' &&
+      (needs.prepare.result == 'success' || inputs.operation == 'rehearse' || github.event_name == 'pull_request')
+    uses: ./.github/workflows/loupedeck-setup.yml
+    permissions:
+      contents: read
+      actions: read
+    with:
+      mode: trial
+      build_sha: ${{ needs.prepare.outputs.head || github.sha }}
+
+  merge:
+    needs: [inspect, prepare, checks, trial]
+    if: >-
+      !cancelled() && needs.inspect.result == 'success' &&
+      (github.event_name == 'schedule' || inputs.operation == 'update') &&
+      (needs.inspect.outputs.mode == 'resume' ||
+       (needs.prepare.result == 'success' && needs.checks.result == 'success' && needs.trial.result == 'success'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      pull-requests: write
+      checks: read
+      actions: read
+    outputs:
+      merged: ${{ steps.verify.outputs.merged }}
+      number: ${{ steps.verify.outputs.number }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: verify
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.inspect.outputs.version }}
+          MODE: ${{ needs.inspect.outputs.mode }}
+          CANDIDATE: ${{ needs.prepare.outputs.head }}
+          PR_NUMBER: ${{ needs.prepare.outputs.number }}
+          TRIAL_TREE: ${{ needs.prepare.outputs.tree }}
+        run: python3 .github/scripts/stable.py merge
+
+  setup:
+    needs: merge
+    if: "!cancelled() && needs.merge.result == 'success'"
+    uses: ./.github/workflows/loupedeck-setup.yml
+    permissions:
+      contents: read
+      actions: read
+    with:
+      mode: automatic
+      build_sha: ${{ needs.merge.outputs.merged }}
+
+  publish:
+    needs: [inspect, merge, setup]
+    if: "!cancelled() && needs.merge.result == 'success' && needs.setup.result == 'success'"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ needs.merge.outputs.merged }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: greycard-Loupedeck-Plus-Windows-x64-${{ needs.setup.outputs.policy }}
+          path: verified
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.inspect.outputs.version }}
+          MERGED: ${{ needs.merge.outputs.merged }}
+          PR_NUMBER: ${{ needs.merge.outputs.number }}
+          POLICY: ${{ needs.setup.outputs.policy }}
+          SETUP_HASH: ${{ needs.setup.outputs.setup_hash }}
+          EDITOR: ${{ needs.setup.outputs.editor }}
+        run: python3 .github/scripts/stable.py publish
