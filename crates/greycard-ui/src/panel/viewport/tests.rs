@@ -189,6 +189,73 @@ fn the_vectorscope_folds_the_shot_away_and_back() {
     }
 }
 
+/// Library's Loupe heads its panel with the photo's card, and the head
+/// over it says the file's name and the shot's lines no second time.
+/// Develop's head keeps them, with no card under it.
+#[test]
+fn the_loupes_panel_says_the_files_name_once() {
+    let app = window(1);
+    let (_state, _worker) = crate::testing::state_for(&app, Vec::new());
+    app.set_shot_exposure("1/250 s".into());
+    app.set_file_name("A.NEF".into());
+    app.set_culling(false);
+    let count = |id: &str| crate::testing::count_id(&app, id);
+    app.set_panel_tab("Develop".into());
+    crate::testing::settle(&app);
+    assert_eq!(count("PanelHead::file-text"), 1, "Develop's head names it");
+    assert_eq!(count("PanelHead::shot-exposure-text"), 1);
+    assert_eq!(count("App::loupe-card"), 0);
+    for culling in [false, true] {
+        app.set_culling(culling);
+        app.set_panel_tab("Cull".into());
+        crate::testing::settle(&app);
+        assert_eq!(count("App::loupe-card"), 1, "the Loupe's card");
+        assert_eq!(count("PanelHead::file-text"), 0, "said by the card alone");
+        assert_eq!(count("PanelHead::shot-exposure-text"), 0);
+        assert_eq!(
+            count("PanelHead::undo-button"),
+            1,
+            "the head's buttons stay"
+        );
+    }
+}
+
+/// Develop's Info card is one line, the exposure. A click opens it to
+/// the file's name and the size, tells the window so the state is
+/// kept, and the card beside Library's grid and the Loupe's open with
+/// it.
+#[test]
+fn develops_info_card_is_one_line_and_its_click_is_told() {
+    let app = window(1);
+    let (_state, _worker) = crate::testing::state_for(&app, Vec::new());
+    app.set_shot_exposure("1/250 s".into());
+    app.set_shot_size("6000 x 4000".into());
+    app.set_file_name("A.NEF".into());
+    app.set_culling(false);
+    app.set_panel_tab("Info".into());
+    crate::testing::settle(&app);
+    let told = Rc::new(std::cell::Cell::new(0));
+    app.on_info_toggled({
+        let told = told.clone();
+        move || told.set(told.get() + 1)
+    });
+    assert_eq!(crate::testing::count_id(&app, "App::develop-card"), 1);
+    assert_eq!(crate::testing::label_of(&app, "PhotoCard::card"), "1/250 s");
+    assert_eq!(crate::testing::count_id(&app, "PhotoCard::file-text"), 0);
+    assert!(!app.get_info_expanded());
+    crate::testing::click_id(&app, "PhotoCard::card");
+    crate::testing::settle(&app);
+    assert!(app.get_info_expanded());
+    assert_eq!(told.get(), 1, "the click is told once");
+    assert_eq!(crate::testing::count_id(&app, "PhotoCard::file-text"), 1);
+    app.set_panel_tab("Cull".into());
+    crate::testing::settle(&app);
+    assert!(app.get_info_expanded(), "the Loupe's card opens with it");
+    crate::testing::click_id(&app, "PhotoCard::card");
+    assert!(!app.get_info_expanded());
+    assert_eq!(told.get(), 2);
+}
+
 #[test]
 fn the_proof_badge_is_hidden_with_the_proof_off() {
     let app = window(1);
@@ -337,6 +404,501 @@ fn a_pick_puts_the_mixer_dropper_down() {
     });
     app.invoke_pick_released();
     assert_eq!(app.get_picking(), "Curve", "a curve pick leaves it in hand");
+}
+
+/// A pick of the Negative base before the dropper's own develop
+/// lands reads nothing: the pick asked for the scan with the
+/// conversion off, and until that develop is up the texture is the
+/// converted picture — a C-41 base sampled off it came back
+/// blue-highest, which no clear film is. The pick waits, and the
+/// base it would have written stays unwritten.
+#[test]
+fn a_negative_pick_before_its_develop_lands_reads_nothing() {
+    use crate::panel::startup::land_pending;
+    use crate::worker::{FillReport, LearnedReport};
+
+    let app = window(1);
+    let (state, _worker) = crate::testing::state_for(&app, crate::testing::folder(1));
+    app.invoke_select(0);
+    app.set_negative_enabled(true);
+    app.set_negative_film_type("color-negative".into());
+    app.set_negative_exposure(1.5);
+    // The converted picture up: the develop the section asks for,
+    // landed and on the GPU.
+    crate::testing::land_develop(&app, &state, LearnedReport::Off, FillReport::default());
+    land_pending(&mut state.borrow_mut(), &app);
+    assert!(
+        dropper_reads_develop(&state.borrow()),
+        "the converted develop is the picture on screen"
+    );
+    let base_before = (
+        app.get_negative_base_r(),
+        app.get_negative_base_g(),
+        app.get_negative_base_b(),
+    );
+    // Taking the dropper up asks for the scan with the conversion
+    // off at once, not after the sliders' rest: the generation
+    // rises here, with no develop landed behind it.
+    let asked = state.borrow().develop.generation;
+    app.invoke_pick_started("Negative".into());
+    assert_eq!(app.get_picking(), "Negative", "the dropper is in hand");
+    assert!(
+        state.borrow().develop.generation > asked,
+        "the dropper's develop went at once"
+    );
+    // A pick now, before that develop lands, reads nothing: the
+    // texture is still the converted picture.
+    app.invoke_pick_pressed(30.0, 20.0);
+    assert_eq!(
+        app.get_status().as_str(),
+        "negative: wait for the develop",
+        "the pick waits"
+    );
+    assert_eq!(
+        (
+            app.get_negative_base_r(),
+            app.get_negative_base_g(),
+            app.get_negative_base_b(),
+        ),
+        base_before,
+        "no base from the converted picture"
+    );
+    // The dropper's develop landed: the pick may read now. There
+    // is no GPU behind this window, so the sample itself reads
+    // nothing and the base stays as it was; the gate opening is
+    // what this half shows.
+    crate::testing::land_develop(&app, &state, LearnedReport::Off, FillReport::default());
+    land_pending(&mut state.borrow_mut(), &app);
+    assert!(dropper_develop_current(&state.borrow(), "Negative"));
+    app.invoke_pick_pressed(30.0, 20.0);
+    assert_eq!(
+        (
+            app.get_negative_base_r(),
+            app.get_negative_base_g(),
+            app.get_negative_base_b(),
+        ),
+        base_before,
+        "no GPU behind this window, so no sample"
+    );
+    // The landing put the dropper's hint back, and the pick that
+    // went through left it there: a gated pick would have said
+    // "wait for the develop" instead.
+    assert_eq!(
+        app.get_status().as_str(),
+        "click clear unexposed film; Esc to finish",
+        "the pick went through"
+    );
+}
+
+/// A pick while another develop is still asked for and not yet
+/// sent waits too: the debounce holds it back, and the generation
+/// has not risen for it yet, so the picture on screen is the one
+/// before the move.
+#[test]
+fn a_negative_pick_waits_while_a_later_develop_is_still_asked_for() {
+    use crate::panel::startup::land_pending;
+    use crate::worker::{FillReport, LearnedReport};
+
+    let app = window(1);
+    let (state, _worker) = crate::testing::state_for(&app, crate::testing::folder(1));
+    app.invoke_select(0);
+    app.set_negative_enabled(true);
+    app.set_negative_film_type("color-negative".into());
+    app.set_negative_exposure(1.5);
+    crate::testing::land_develop(&app, &state, LearnedReport::Off, FillReport::default());
+    land_pending(&mut state.borrow_mut(), &app);
+    app.invoke_pick_started("Negative".into());
+    crate::testing::land_develop(&app, &state, LearnedReport::Off, FillReport::default());
+    land_pending(&mut state.borrow_mut(), &app);
+    assert!(dropper_develop_current(&state.borrow(), "Negative"));
+    // A move on the panel asks for another develop, still held
+    // back by the debounce: the pick waits for it.
+    let asked = state.borrow().develop.generation;
+    app.set_exposure(0.8);
+    app.invoke_develop_changed();
+    assert!(
+        state.borrow().develop.debounce.running(),
+        "the move is still asked for"
+    );
+    app.invoke_pick_pressed(30.0, 20.0);
+    assert_eq!(
+        app.get_status().as_str(),
+        "negative: wait for the develop",
+        "the pick waits for the asked-for develop"
+    );
+    // The debounce fires, the develop goes, and once it lands the
+    // pick may read again.
+    i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(
+        crate::panel::edit::DEBOUNCE_MS + 50,
+    ));
+    assert!(
+        state.borrow().develop.generation > asked,
+        "the asked-for develop went"
+    );
+    crate::testing::land_develop(&app, &state, LearnedReport::Off, FillReport::default());
+    land_pending(&mut state.borrow_mut(), &app);
+    assert!(dropper_develop_current(&state.borrow(), "Negative"));
+    app.invoke_pick_pressed(30.0, 20.0);
+    assert_eq!(
+        app.get_status().as_str(),
+        "click clear unexposed film; Esc to finish",
+        "the pick went through, and the hint is back"
+    );
+}
+
+/// A pick of the Negative base reads the scan, not the conversion:
+/// the converted picture is blue, the scan orange, and the base
+/// the pick writes is the scan's. Skipped without a GPU to sample.
+#[test]
+fn a_negative_pick_samples_the_scan_not_the_conversion() {
+    use crate::render::Renderer;
+
+    let Some((device, queue)) = greycard_viewport::testing::device("negative_base") else {
+        return;
+    };
+    let (app, state, _worker) = hover_frame(1.0);
+    let (w, h) = (192usize, 128usize);
+    // The converted picture, blue as the crow frame's base came
+    // back; then the scan with the conversion off, orange as the
+    // film is.
+    let converted = [0.19f32, 0.21, 0.33];
+    let scan = [0.30f32, 0.12, 0.05];
+    let upload = |renderer: &mut Renderer, color: [f32; 3]| {
+        renderer.upload(&greycard_render::halves::Halves::from_image(
+            &greycard_core::image::WorkingImage {
+                width: w,
+                height: h,
+                data: color.repeat(w * h),
+            },
+            None,
+        ));
+    };
+    let mut renderer = Renderer::new(&device, &queue);
+    upload(&mut renderer, converted);
+    {
+        let mut st = state.borrow_mut();
+        st.develop.renderer = Some(renderer);
+        st.develop.shown_size = (w as u32, h as u32);
+        st.develop.source_size = (w as u32, h as u32);
+        st.develop.image_size = (w as u32, h as u32);
+        st.develop.center = (w as f32 / 2.0, h as f32 / 2.0);
+    }
+    // The device goes with the test, even a failing one, not with
+    // the thread's last timer.
+    struct Unload(Rc<Shared>);
+    impl Drop for Unload {
+        fn drop(&mut self) {
+            if let Ok(mut st) = self.0.try_borrow_mut() {
+                st.develop.renderer = None;
+            }
+        }
+    }
+    let _unload = Unload(state.clone());
+    app.set_negative_enabled(true);
+    app.set_negative_film_type("color-negative".into());
+    app.set_negative_exposure(1.5);
+    let base_before = (
+        app.get_negative_base_r(),
+        app.get_negative_base_g(),
+        app.get_negative_base_b(),
+    );
+    // Taking the dropper up asks for the scan with the conversion
+    // off at once. A pick now reads the converted picture still
+    // on screen, so it waits and the base stays unwritten.
+    let asked = state.borrow().develop.generation;
+    app.invoke_pick_started("Negative".into());
+    assert_eq!(app.get_picking(), "Negative", "the dropper is in hand");
+    assert!(
+        state.borrow().develop.generation > asked,
+        "the dropper's develop went at once"
+    );
+    let (mx, my) = view_middle(&app);
+    app.invoke_pick_pressed(mx, my);
+    assert_eq!(
+        app.get_status().as_str(),
+        "negative: wait for the develop",
+        "the pick waits"
+    );
+    assert_eq!(
+        (
+            app.get_negative_base_r(),
+            app.get_negative_base_g(),
+            app.get_negative_base_b(),
+        ),
+        base_before,
+        "no base from the converted picture"
+    );
+    // The dropper's develop landed: the texture is the scan now,
+    // and the pick reads the film's base off it, red-highest.
+    let landed = state.borrow().develop.generation;
+    state.borrow_mut().develop.drawn_generation = landed;
+    upload(
+        state
+            .borrow_mut()
+            .develop
+            .renderer
+            .as_mut()
+            .expect("the renderer is up"),
+        scan,
+    );
+    app.invoke_pick_pressed(mx, my);
+    assert_eq!(
+        app.get_negative_base_source(),
+        "sampled",
+        "the pick wrote a sampled base"
+    );
+    assert!(
+        app.get_negative_base_r() > app.get_negative_base_g()
+            && app.get_negative_base_g() > app.get_negative_base_b(),
+        "the base is red-highest: {:?}",
+        (
+            app.get_negative_base_r(),
+            app.get_negative_base_g(),
+            app.get_negative_base_b(),
+        )
+    );
+    assert!(
+        (app.get_negative_base_r() - scan[0]).abs() < 0.02
+            && (app.get_negative_base_g() - scan[1]).abs() < 0.02
+            && (app.get_negative_base_b() - scan[2]).abs() < 0.02,
+        "the base is the scan's: {:?}",
+        (
+            app.get_negative_base_r(),
+            app.get_negative_base_g(),
+            app.get_negative_base_b(),
+        )
+    );
+    // Putting the dropper down develops again, the conversion
+    // back on.
+    let restored = state.borrow().develop.generation;
+    i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(
+        crate::panel::edit::DEBOUNCE_MS + 50,
+    ));
+    assert!(
+        state.borrow().develop.generation > restored,
+        "the restore develop went"
+    );
+}
+
+/// A Defringe pick asks for no develop of its own: the Center
+/// slider moved, but the pass is off while the dropper is out, so
+/// the move changes no pixel and the next pick reads the same
+/// picture. Skipped without a GPU to sample.
+#[test]
+fn a_defringe_pick_does_not_block_the_next_one() {
+    use crate::panel::startup::land_pending;
+    use crate::render::Renderer;
+    use crate::worker::{FillReport, LearnedReport};
+
+    let Some((device, queue)) = greycard_viewport::testing::device("defringe_repeat") else {
+        return;
+    };
+    let (app, state, _worker) = hover_frame(1.0);
+    let (w, h) = (192usize, 128usize);
+    app.set_lens_defringe_radius(2.0);
+    app.set_lens_defringe_purple_center(0.0);
+    app.set_lens_defringe_green_center(130.0);
+    // Taking the dropper up asks for the pass's input at once. A
+    // pick now reads the picture still on screen, so it waits.
+    let asked = state.borrow().develop.generation;
+    app.invoke_pick_started("Defringe".into());
+    assert_eq!(app.get_picking(), "Defringe", "the dropper is in hand");
+    assert!(
+        state.borrow().develop.generation > asked,
+        "the dropper's develop went at once"
+    );
+    let (mx, my) = view_middle(&app);
+    app.invoke_pick_pressed(mx, my);
+    assert_eq!(
+        app.get_status().as_str(),
+        "defringe: wait for the develop",
+        "the pick waits"
+    );
+    // The dropper's develop landed: the pass's input is up.
+    crate::testing::land_develop(&app, &state, LearnedReport::Off, FillReport::default());
+    land_pending(&mut state.borrow_mut(), &app);
+    assert!(dropper_develop_current(&state.borrow(), "Defringe"));
+    // A fringe at the middle: a purple pixel on grey, seven
+    // pixels a side, so the 5x5 mean reads it pure and the wider
+    // mean mostly the grey around it.
+    let mut data = [0.5f32, 0.5, 0.5].repeat(w * h);
+    for y in 61..68 {
+        for x in 93..100 {
+            let i = (y * w + x) * 3;
+            data[i] = 0.6;
+            data[i + 1] = 0.4;
+            data[i + 2] = 0.8;
+        }
+    }
+    let mut renderer = Renderer::new(&device, &queue);
+    renderer.upload(&greycard_render::halves::Halves::from_image(
+        &greycard_core::image::WorkingImage {
+            width: w,
+            height: h,
+            data,
+        },
+        None,
+    ));
+    {
+        let mut st = state.borrow_mut();
+        st.develop.renderer = Some(renderer);
+        st.develop.shown_size = (w as u32, h as u32);
+        st.develop.source_size = (w as u32, h as u32);
+        st.develop.image_size = (w as u32, h as u32);
+        st.develop.center = (w as f32 / 2.0, h as f32 / 2.0);
+    }
+    // The device goes with the test, even a failing one, not with
+    // the thread's last timer.
+    struct Unload(Rc<Shared>);
+    impl Drop for Unload {
+        fn drop(&mut self) {
+            if let Ok(mut st) = self.0.try_borrow_mut() {
+                st.develop.renderer = None;
+            }
+        }
+    }
+    let _unload = Unload(state.clone());
+    // The first pick finds the purple fringe and centers the
+    // purple window on it; the green window is untouched.
+    app.invoke_pick_pressed(mx, my);
+    assert_ne!(
+        app.get_lens_defringe_purple_center(),
+        0.0,
+        "the pick found the fringe"
+    );
+    assert_eq!(
+        app.get_lens_defringe_green_center(),
+        130.0,
+        "the green window is untouched"
+    );
+    // No develop was asked for by that pick: the generation
+    // stands, and the pick after it reads at once.
+    i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(
+        crate::panel::edit::DEBOUNCE_MS + 50,
+    ));
+    assert_eq!(
+        state.borrow().develop.generation,
+        asked + 1,
+        "the pick asked for no develop"
+    );
+    app.invoke_pick_pressed(mx, my);
+    assert_eq!(
+        app.get_status().as_str(),
+        "defringe is off while picking; zoom to 1:1 and click a fringe; Esc to finish",
+        "the next pick went through"
+    );
+}
+
+/// A frame change while a dropper is out opens the new frame as the
+/// dropper sees it: the conversion and what acts on the positive off for the
+/// Negative dropper, the defringe off for the Defringe one, so the picture it lands is the
+/// scan the pick reads off. Opens go through `open_job` or the
+/// reread, and both develop it that way, so this covers the frame
+/// change, the cull switch, and the lenses reopen alike.
+#[test]
+fn an_open_while_a_dropper_is_out_develops_the_scan() {
+    let app = window(1);
+    let (state, _worker) = crate::testing::state_for(&app, crate::testing::folder(1));
+    let mut edit = Edit::default();
+    edit.negative.enabled = true;
+    edit.lens.defringe = true;
+    // The Negative dropper out: the open develops the scan, the
+    // conversion off, and without what acts on the positive after
+    // the stage, the defringe among it.
+    app.set_picking("Negative".into());
+    let job = crate::panel::browser::open_job(&mut state.borrow_mut(), &app, 0, edit.clone());
+    let crate::worker::Job::Open { edit: sent, .. } = job else {
+        panic!("an open");
+    };
+    assert!(!sent.negative.enabled, "the open develops the scan");
+    assert!(
+        !sent.lens.defringe,
+        "the defringe acts on the positive, so the scan develops without it"
+    );
+    // The Defringe dropper out: the open develops with the pass off.
+    app.set_picking("Defringe".into());
+    let job = crate::panel::browser::open_job(&mut state.borrow_mut(), &app, 0, edit.clone());
+    let crate::worker::Job::Open { edit: sent, .. } = job else {
+        panic!("an open");
+    };
+    assert!(
+        sent.negative.enabled,
+        "the conversion is not the Defringe dropper's"
+    );
+    assert!(!sent.lens.defringe, "the open develops with the pass off");
+    // No dropper out: the open develops the edit as it is.
+    app.set_picking("".into());
+    let job = crate::panel::browser::open_job(&mut state.borrow_mut(), &app, 0, edit.clone());
+    let crate::worker::Job::Open { edit: sent, .. } = job else {
+        panic!("an open");
+    };
+    assert!(
+        sent.negative.enabled && sent.lens.defringe,
+        "no dropper out: the open is the edit"
+    );
+}
+
+/// The vignette's Pick center: its button takes the tool up and puts it
+/// back, a press off the picture sets nothing and leaves it in hand,
+/// and one on it centers the vignette there, as a fraction of the crop,
+/// and puts the tool down. The section's reset takes it to the middle.
+#[test]
+fn pick_center_centers_the_vignette_on_the_press() {
+    const BUTTON: &str = "VignetteSection::pick-center-button";
+    let (app, state, _worker) = hover_frame(1.0);
+    let read = || {
+        let st = state.borrow();
+        read_edit(&app, &st.develop.edit, None).vignette.center
+    };
+    app.set_collapsed_vignette(false);
+    crate::testing::click_panel_tab(&app, "Effects");
+    assert_eq!(read(), greycard_edit::vignette::MIDDLE);
+    crate::testing::click_id(&app, BUTTON);
+    assert_eq!(app.get_picking(), "Vignette");
+    crate::testing::click_id(&app, BUTTON);
+    assert_eq!(app.get_picking(), "", "the button again puts it back");
+
+    // A crop of the middle quarter, small in the view.
+    app.set_geo_has_crop(true);
+    app.set_geo_crop_x(0.25);
+    app.set_geo_crop_y(0.25);
+    app.set_geo_crop_w(0.5);
+    app.set_geo_crop_h(0.5);
+    {
+        let mut st = state.borrow_mut();
+        st.develop.zoom = 0.1;
+        st.develop.center = (1500.0, 1000.0);
+    }
+    crate::testing::click_id(&app, BUTTON);
+    app.invoke_pick_pressed(2.0, 2.0);
+    assert_eq!(read(), greycard_edit::vignette::MIDDLE, "the grey");
+    assert_eq!(app.get_picking(), "Vignette", "still in hand");
+
+    let base = i_slint_backend_testing::ElementHandle::find_by_element_type_name(&app, "Viewport")
+        .next()
+        .expect("the viewport is on screen")
+        .absolute_position();
+    let (mx, my) = view_middle(&app);
+    let (x, y) = (mx + 60.0, my - 30.0);
+    let want = view_to_frame(&state.borrow(), &app, x, y)
+        .expect("on the picture")
+        .0;
+    assert!((want.0 - 0.7).abs() < 0.01 && (want.1 - 0.35).abs() < 0.01);
+    crate::testing::click(&app, base.x + x, base.y + y);
+    let got = read();
+    assert!(
+        (got[0] - want.0).abs() < 1e-3 && (got[1] - want.1).abs() < 1e-3,
+        "{got:?}, not {want:?}"
+    );
+    assert_eq!(app.get_picking(), "", "the pick put the tool down");
+
+    // Shown on the panel from an edit, it reads back as it was.
+    let mut edit = state.borrow().develop.edit.clone();
+    edit.vignette.center = [0.2, 0.8];
+    crate::panel::edit::show_edit(&state.borrow(), &edit, &app, None);
+    assert_eq!(read(), [0.2, 0.8]);
+    app.invoke_section_reset("vignette".into());
+    assert_eq!(read(), greycard_edit::vignette::MIDDLE);
 }
 
 /// The pointer over the picture reaches the state, from the
@@ -592,13 +1154,15 @@ fn the_worker_is_told_what_the_view_shows() {
             let close = tell().expect("told close up");
             assert_eq!(close.zoom, zoom);
             let (hw, hh) = (vw / zoom / 2.0, vh / zoom / 2.0);
+            // About the center as drawn, on the view's pixel grid.
+            let (cx, cy) = drawn_center(&state.borrow(), vw as u32, vh as u32);
             near(
                 close.rect,
                 [
-                    ((1000.0 - hw) / 6000.0).max(0.0),
-                    ((1500.0 - hh) / 4000.0).max(0.0),
-                    (1000.0 + hw) / 6000.0,
-                    (1500.0 + hh) / 4000.0,
+                    ((cx - hw) / 6000.0).max(0.0),
+                    ((cy - hh) / 4000.0).max(0.0),
+                    (cx + hw) / 6000.0,
+                    (cy + hh) / 4000.0,
                 ],
                 "close up",
             );
@@ -629,7 +1193,7 @@ fn view_middle(app: &App) -> (f32, f32) {
 /// hand after. Space held does the same, its zoom kept for a tap.
 #[test]
 fn shift_or_space_held_over_a_tool_pans_rather_than_paints() {
-    use crate::testing::{drag, press};
+    use crate::testing::drag;
     use slint::platform::{Key, WindowEvent};
     let (app, state, _worker) = hover_frame(1.0);
     state.borrow_mut().develop.zoom = 1.0;
@@ -679,10 +1243,10 @@ fn shift_or_space_held_over_a_tool_pans_rather_than_paints() {
     app.invoke_retouch_toggled("Heal".into());
     assert_eq!(app.get_retouch_mode(), "");
 
-    // A Linear in hand from M, waiting for the drag that places it:
-    // Space pans; Shift holds the shape instead, placed on a step.
+    // A Linear in hand, waiting for the drag that places it: Space
+    // pans, and Shift holds the shape instead, placed on a step.
     state.borrow_mut().develop.zoom = 1.0;
-    press(&app, "m");
+    crate::testing::linear_in_hand(&app);
     assert_eq!(app.get_placing(), "Linear");
     let before = center();
     space(true);
@@ -703,8 +1267,11 @@ fn shift_or_space_held_over_a_tool_pans_rather_than_paints() {
     shift(false);
     assert_eq!(center(), before, "no pan");
     let st = state.borrow();
-    let greycard_edit::mask::Shape::Linear { from, to } =
-        st.develop.edit.adjustments[0].mask.components[0].shape
+    let greycard_edit::mask::Shape::Linear {
+        from,
+        to,
+        curvature: 0.0,
+    } = st.develop.edit.adjustments[0].mask.components[0].shape
     else {
         panic!("a linear placed")
     };
@@ -1272,10 +1839,43 @@ fn a_middle_click_toggles_200_percent_and_a_middle_drag_does_not() {
     assert_eq!(zoom(), 1.0, "no toggle after a drag");
     assert_ne!(center(), before);
 
-    // The left click's own toggle is as it was.
+    // The left click goes to the Navigator's own zoom, 1:1 until
+    // another is chosen.
     state.borrow_mut().develop.zoom = 0.0;
     click(&app, x, y);
     assert_eq!(zoom(), 1.0);
+}
+
+/// A click on a fitted picture goes to the Navigator's own zoom, which
+/// starts at 1:1: with fresh settings and with a file from before the
+/// own zoom was kept, a click is 1:1 as it always was; a file that
+/// keeps another level is honored, and the click goes there.
+#[test]
+fn a_click_on_a_fitted_picture_is_1_1_until_another_level_is_chosen() {
+    use crate::testing::click;
+    let zoom_after_click = |remembered: Option<crate::settings::Settings>| {
+        let (app, state, _worker) = hover_frame(1.0);
+        if let Some(remembered) = remembered {
+            show_zoom_prefs(&app, &remembered);
+        }
+        assert_eq!(state.borrow().develop.zoom, 0.0, "opens fitted");
+        let (x, y) = view_middle(&app);
+        click(&app, x, y);
+        (app.get_click_zoom(), state.borrow().develop.zoom)
+    };
+    assert_eq!(zoom_after_click(None), (1.0, 1.0), "fresh settings");
+    let before: crate::settings::Settings = serde_json::from_str(r#"{"mat": false}"#).unwrap();
+    assert_eq!(before.user_zoom, None);
+    assert_eq!(
+        zoom_after_click(Some(before)),
+        (1.0, 1.0),
+        "a file without one"
+    );
+    let third: crate::settings::Settings =
+        serde_json::from_str(r#"{"user_zoom": 0.33333334}"#).unwrap();
+    let (own, zoom) = zoom_after_click(Some(third));
+    assert!((own - 1.0 / 3.0).abs() < 1e-6, "kept: {own}");
+    assert!((zoom - 1.0 / 3.0).abs() < 1e-6, "clicked to it: {zoom}");
 }
 
 /// The middle button held in a left drag holds the line: a linear
@@ -1286,7 +1886,6 @@ fn a_middle_click_toggles_200_percent_and_a_middle_drag_does_not() {
 /// stroke is free again.
 #[test]
 fn the_middle_held_in_a_drag_holds_a_gradient_and_a_stroke_straight() {
-    use crate::testing::press;
     use greycard_edit::mask::Shape;
     use slint::platform::{PointerEventButton, WindowEvent};
     let (app, state, _worker) = hover_frame(1.0);
@@ -1309,9 +1908,9 @@ fn the_middle_held_in_a_drag_holds_a_gradient_and_a_stroke_straight() {
         (800.0, 437.0),
     );
 
-    // A linear from M: the middle pressed partway, the release
+    // A linear in hand: the middle pressed partway, the release
     // off any step.
-    press(&app, "m");
+    crate::testing::linear_in_hand(&app);
     assert_eq!(app.get_placing(), "Linear");
     send(&[
         ('m', a, left),
@@ -1328,7 +1927,7 @@ fn the_middle_held_in_a_drag_holds_a_gradient_and_a_stroke_straight() {
             .shape
             .clone()
     };
-    let Shape::Linear { from, to } = shape(0) else {
+    let Shape::Linear { from, to, .. } = shape(0) else {
         panic!("a linear placed")
     };
     let angle = (to[1] - from[1]).atan2(to[0] - from[0]).to_degrees();
@@ -1338,7 +1937,7 @@ fn the_middle_held_in_a_drag_holds_a_gradient_and_a_stroke_straight() {
     // Another linear, the middle let go first: placed where the
     // middle's release was, on the step, and the left release
     // after it places nothing more.
-    press(&app, "m");
+    crate::testing::linear_in_hand(&app);
     send(&[
         ('m', a, left),
         ('p', a, left),
@@ -1358,7 +1957,7 @@ fn the_middle_held_in_a_drag_holds_a_gradient_and_a_stroke_straight() {
         .iter()
         .flat_map(|a| a.mask.components.iter())
         .filter_map(|c| match c.shape {
-            Shape::Linear { from, to } => Some((from, to)),
+            Shape::Linear { from, to, .. } => Some((from, to)),
             _ => None,
         })
         .collect();
@@ -1670,16 +2269,103 @@ fn the_200_percent_click_is_the_pictures_and_its_memory_the_frames() {
     assert_eq!(zoom(), 1.0, "the compare view takes none");
 }
 
+/// Where a click on the picture goes is chosen only from the
+/// Navigator's list: a wheel's zoom moves the third button, in this
+/// run alone, and never the click, nor what the settings keep. A
+/// level picked from the list is the click's, and is kept; a wheel
+/// after it leaves it so.
+#[test]
+fn only_the_navigators_list_moves_where_a_click_goes() {
+    use crate::testing::click;
+    let (app, state, _worker) = hover_frame(1.0);
+    app.set_left_hidden(false);
+    crate::testing::settle(&app);
+    let zoom = || state.borrow().develop.zoom;
+    let (x, y) = view_middle(&app);
+    let shown = || {
+        let (vw, vh) = (app.get_view_width() as u32, app.get_view_height() as u32);
+        show_zoom_mode(&state.borrow(), &app, vw, vh);
+        crate::testing::settle(&app);
+    };
+    let wheel_then_click = |app: &App| {
+        app.invoke_zoom(1.25, x, y);
+        let wheeled = zoom();
+        assert!(wheeled > 0.0 && (wheeled - 1.0).abs() > 1e-3, "{wheeled}");
+        shown();
+        // The third button follows the wheel in this run.
+        assert_eq!(app.get_zoom_mode(), "custom");
+        assert_eq!(
+            crate::testing::label_of(app, "NavigatorSection::levels-button"),
+            format!("{}%", (wheeled * 1000.0).round() / 10.0)
+        );
+        app.invoke_reset_view();
+        assert_eq!(zoom(), 0.0);
+        click(app, x, y);
+        zoom()
+    };
+    assert_eq!(wheel_then_click(&app), 1.0, "fresh: 1:1, not the wheel's");
+    let kept = crate::panel::startup::remember(&app);
+    assert_eq!(kept.user_zoom, Some(1.0), "the wheel's is not kept");
+
+    // As the settings written open the next run.
+    let (again, state_again, _w) = hover_frame(1.0);
+    show_zoom_prefs(&again, &kept);
+    let (ax, ay) = view_middle(&again);
+    click(&again, ax, ay);
+    assert_eq!(
+        state_again.borrow().develop.zoom,
+        1.0,
+        "1:1 after a restart"
+    );
+
+    // 50% from the list is the click's, and stays through a wheel.
+    app.invoke_reset_view();
+    app.set_zoom_menu_shown(true);
+    for _ in 0..5 {
+        crate::testing::press(&app, slint::platform::Key::DownArrow);
+    }
+    crate::testing::press(&app, slint::platform::Key::Return);
+    slint::platform::update_timers_and_animations();
+    assert_eq!(zoom(), 0.5, "50% picked");
+    app.invoke_reset_view();
+    assert_eq!(wheel_then_click(&app), 0.5, "the list's, not the wheel's");
+    assert_eq!(crate::panel::startup::remember(&app).user_zoom, Some(0.5));
+}
+
+/// Fill is the default view on one frame alone: a compare view and
+/// the crop tool fit. Chosen, it is kept in the settings, and read
+/// back at the start.
+#[test]
+fn fill_is_for_one_frame_and_is_kept() {
+    let (app, state, _worker) = hover_frame(1.0);
+    app.invoke_zoom_fill();
+    assert!(fills(&state.borrow()));
+    let mut cull = crate::panel::cull::Cull::new("".into(), 2048);
+    cull.compare = 2;
+    state.borrow_mut().culling.hold = Some(cull);
+    assert!(!fills(&state.borrow()), "a compare view fits");
+    state.borrow_mut().culling.hold = None;
+    assert!(fills(&state.borrow()));
+
+    let mut kept = crate::settings::Settings::default();
+    crate::panel::startup::take_state_choices(&mut kept, &state.borrow());
+    assert!(kept.zoom_fill, "kept");
+    let (again, _state, _w) = hover_frame(1.0);
+    assert_eq!(again.get_fit_pref(), "fit");
+    show_zoom_prefs(&again, &kept);
+    assert_eq!(again.get_fit_pref(), "fill", "read back");
+}
+
 /// Under a Straighten, a Shift drag placing a Linear steps its
 /// angle as the screen shows it: a near-level drag lands level on
 /// the view, which in the picture's own units is tilted.
 #[test]
 fn a_shift_placed_linear_is_level_on_a_straightened_view() {
-    use crate::testing::{drag, press};
+    use crate::testing::drag;
     use slint::platform::{Key, WindowEvent};
     let (app, state, _worker) = hover_frame(1.0);
     app.set_geo_angle(5.0);
-    press(&app, "m");
+    crate::testing::linear_in_hand(&app);
     assert_eq!(app.get_placing(), "Linear");
     let shift = |down: bool| {
         let text = Key::Shift.into();
@@ -1693,8 +2379,11 @@ fn a_shift_placed_linear_is_level_on_a_straightened_view() {
     drag(&app, &[(600.0, 400.0), (620.0, 400.0), (800.0, 410.0)]);
     shift(false);
     let st = state.borrow();
-    let greycard_edit::mask::Shape::Linear { from, to } =
-        st.develop.edit.adjustments[0].mask.components[0].shape
+    let greycard_edit::mask::Shape::Linear {
+        from,
+        to,
+        curvature: 0.0,
+    } = st.develop.edit.adjustments[0].mask.components[0].shape
     else {
         panic!("a linear placed")
     };
@@ -1767,12 +2456,23 @@ fn the_view_maps_onto_the_frame_the_scopes_cover() {
             );
         };
         let at = |x: f32, y: f32| view_to_frame(&state.borrow(), &app, x, y).map(|(at, _)| at);
-        near(at(mx, my), (0.5, 0.5), "the fit's middle");
+        // The middle of the frame as drawn, put on the view's pixel
+        // grid: under half a view pixel from its own middle.
+        let drawn_middle = || {
+            let st = state.borrow();
+            let (vw, vh) = (
+                app.get_view_width().max(1) as u32,
+                app.get_view_height().max(1) as u32,
+            );
+            let c = drawn_center(&st, vw, vh);
+            (c.0 / 6000.0, c.1 / 4000.0)
+        };
+        near(at(mx, my), drawn_middle(), "the fit's middle");
 
         // Small in the view: grey all about it.
         state.borrow_mut().develop.zoom = 0.05;
         assert_eq!(at(2.0, 2.0), None, "the grey at {scale}");
-        near(at(mx, my), (0.5, 0.5), "the small picture's middle");
+        near(at(mx, my), drawn_middle(), "the small picture's middle");
 
         // At 1:1 off the frame's middle: a logical pixel is `scale`
         // of the frame's.
@@ -1781,11 +2481,17 @@ fn the_view_maps_onto_the_frame_the_scopes_cover() {
             st.develop.zoom = 1.0;
             st.develop.center = (1000.0, 500.0);
         }
+        // The center as drawn, on the view's pixel grid: half a frame
+        // pixel off (1000, 500) where the view's height is odd.
+        let (cx, cy) = {
+            let (mx, my) = drawn_middle();
+            (mx * 6000.0, my * 4000.0)
+        };
         let (x, y) = (mx + 30.0, my - 20.0);
         let (dx, dy) = (30.0 * scale, -20.0 * scale);
         near(
             at(x, y),
-            ((1000.0 + dx) / 6000.0, (500.0 + dy) / 4000.0),
+            ((cx + dx) / 6000.0, (cy + dy) / 4000.0),
             "1:1 off the middle",
         );
 
@@ -1798,13 +2504,13 @@ fn the_view_maps_onto_the_frame_the_scopes_cover() {
         app.set_geo_crop_h(0.5);
         near(
             at(x, y),
-            ((1000.0 + dx) / 3000.0, (500.0 + dy) / 2000.0),
+            ((cx + dx) / 3000.0, (cy + dy) / 2000.0),
             "the crop",
         );
         app.set_crop_mode(true);
         near(
             at(x, y),
-            ((1000.0 + dx) / 6000.0, (500.0 + dy) / 4000.0),
+            ((cx + dx) / 6000.0, (cy + dy) / 4000.0),
             "crop mode's bounds",
         );
         app.set_crop_mode(false);
@@ -1946,6 +2652,450 @@ fn the_readout_reads_the_spot_under_the_pointer() {
     HOVER_PICTURE.with(|p| p.borrow_mut().take());
 }
 
+#[test]
+fn pinned_readouts_follow_the_picture_and_are_removed() {
+    let (app, state, _worker) = hover_frames(1.0, 2);
+    let picture: Vec<[u8; 4]> = (0..16 * 8)
+        .map(|i| {
+            if i % 16 < 8 {
+                [200, 40, 40, 0]
+            } else {
+                [40, 40, 200, 255]
+            }
+        })
+        .collect();
+    HOVER_PICTURE.with(|p| {
+        *p.borrow_mut() = Some(greycard_viewport::Rgba8 {
+            width: 16,
+            height: 8,
+            pixels: picture,
+        })
+    });
+    let (mx, my) = view_middle(&app);
+    let fit = effective_zoom(
+        &state.borrow(),
+        app.get_view_width() as u32,
+        app.get_view_height() as u32,
+    );
+    app.invoke_readout_add(mx - 1500.0 * fit, my);
+    app.invoke_readout_add(mx + 1500.0 * fit, my);
+    let rows = app.get_rgb_readouts();
+    assert_eq!(rows.row_count(), 2);
+    assert_eq!(rows.row_data(0).unwrap().red, "200");
+    assert_eq!(rows.row_data(1).unwrap().blue, "200");
+    assert_eq!(rows.row_data(0).unwrap().luma, "74");
+
+    // Panning moves the markers; an updated analysis changes their values.
+    let before = rows.row_data(0).unwrap().x;
+    state.borrow_mut().develop.center.0 += 50.0;
+    HOVER_PICTURE.with(|p| {
+        p.borrow_mut()
+            .as_mut()
+            .unwrap()
+            .pixels
+            .fill([10, 20, 30, 255]);
+    });
+    show_readouts(&mut state.borrow_mut(), &app);
+    let rows = app.get_rgb_readouts();
+    assert!(rows.row_data(0).unwrap().x < before);
+    assert_eq!(rows.row_data(0).unwrap().red, "10");
+    assert_eq!(rows.row_data(1).unwrap().blue, "30");
+    app.invoke_readout_remove(0);
+    assert_eq!(app.get_rgb_readouts().row_count(), 1);
+    app.invoke_readout_remove_all();
+    assert_eq!(app.get_rgb_readouts().row_count(), 0);
+
+    app.invoke_readout_add(mx, my);
+    assert_eq!(app.get_rgb_readouts().row_count(), 1);
+    leaving(&mut state.borrow_mut(), &app, 1);
+    assert_eq!(app.get_rgb_readouts().row_count(), 0);
+    assert!(state.borrow().develop.readouts.is_empty());
+    HOVER_PICTURE.with(|p| p.borrow_mut().take());
+}
+
+#[test]
+fn pinned_readouts_match_the_scope_on_texture_at_each_zoom() {
+    let (width, height) = (1024usize, 683usize);
+    for (scale, zoom, edge) in [
+        (1.0, 0.0, false),
+        (2.0, 0.0, true),
+        (1.0, 1.0, false),
+        (1.0, 2.0, false),
+    ] {
+        let (app, state, _worker) = hover_frame(scale);
+        state.borrow_mut().develop.zoom = zoom;
+        HOVER_PICTURE.with(|p| {
+            *p.borrow_mut() = Some(greycard_viewport::Rgba8 {
+                width: width as u32,
+                height: height as u32,
+                pixels: vec![[40, 50, 60, 255]; width * height],
+            })
+        });
+        let (mx, my) = view_middle(&app);
+        let fit = effective_zoom(
+            &state.borrow(),
+            app.get_view_width() as u32,
+            app.get_view_height() as u32,
+        );
+        let x = if edge {
+            mx - 2997.0 * fit / scale
+        } else {
+            mx + 17.25
+        };
+        app.invoke_readout_add(x, my + 13.25);
+        let row = app.get_rgb_readouts().row_data(0).expect("a visible pin");
+        let (u, v, radius) = scope_sample_at(&state.borrow(), &app, row.x, row.y).unwrap();
+        let px = ((u * width as f32) as usize).min(width - 1);
+        let py = ((v * height as f32) as usize).min(height - 1);
+        let reach = (radius * width as f32).round() as usize;
+        if edge {
+            assert_eq!(px, 0, "the sample touches the frame edge");
+        }
+        assert_eq!(reach == 0, zoom == 2.0);
+
+        for selected in [false, true] {
+            if selected && reach == 0 {
+                continue;
+            }
+            HOVER_PICTURE.with(|p| {
+                let mut picture = p.borrow_mut();
+                let pixels = &mut picture.as_mut().unwrap().pixels;
+                pixels.fill([40, 50, 60, if selected { 0 } else { 255 }]);
+                pixels[py * width + px] = [240, 15, 20, if selected { 0 } else { 255 }];
+                if selected {
+                    pixels[py * width + px + 1] = [20, 200, 30, 255];
+                }
+            });
+            let mut st = state.borrow_mut();
+            st.develop.hover = Some((row.x, row.y));
+            show_hover(&mut st, &app);
+            show_readouts(&mut st, &app);
+            let row = app.get_rgb_readouts().row_data(0).unwrap();
+            let expected: [u8; 3] = if selected {
+                [20, 200, 30]
+            } else if reach == 0 {
+                [240, 15, 20]
+            } else {
+                [40, 50, 60]
+            };
+            assert_eq!(
+                app.get_scope_readout(),
+                scope::readout(expected.map(|c| f32::from(c) / 255.0)),
+                "scale {scale}, zoom {zoom}, selection {selected}"
+            );
+            assert_eq!(
+                format!(
+                    "R {}  G {}  B {}  L {}",
+                    row.red, row.green, row.blue, row.luma
+                ),
+                app.get_scope_readout().as_str(),
+                "scale {scale}, zoom {zoom}, selection {selected}"
+            );
+        }
+        HOVER_PICTURE.with(|p| p.borrow_mut().take());
+    }
+}
+
+#[test]
+fn pinned_readouts_rotate_with_the_photo() {
+    let point = Readout {
+        at: (0.2, 0.3),
+        turn: 1,
+        color: None,
+    };
+    for (turn, expected) in [
+        (1, (0.2, 0.3)),
+        (2, (0.7, 0.2)),
+        (3, (0.8, 0.7)),
+        (0, (0.3, 0.8)),
+    ] {
+        let got = readout_point(&point, turn);
+        assert!((got.0 - expected.0).abs() < 1e-6);
+        assert!((got.1 - expected.1).abs() < 1e-6);
+    }
+}
+
+#[test]
+fn dragging_a_pinned_readout_moves_its_sample_without_jumping() {
+    use i_slint_backend_testing::ElementHandle;
+
+    let (app, state, _worker) = hover_frame(1.0);
+    HOVER_PICTURE.with(|p| {
+        *p.borrow_mut() = Some(greycard_viewport::Rgba8 {
+            width: 2,
+            height: 1,
+            pixels: vec![[200, 40, 40, 255], [40, 40, 200, 255]],
+        })
+    });
+    let (mx, my) = view_middle(&app);
+    let fit = effective_zoom(
+        &state.borrow(),
+        app.get_view_width() as u32,
+        app.get_view_height() as u32,
+    );
+    app.invoke_readout_add(mx - 1500.0 * fit, my);
+    app.invoke_readout_add(mx + 1500.0 * fit, my + 30.0);
+    let before = app.get_rgb_readouts().row_data(0).unwrap();
+    assert_eq!(before.red, "200");
+    let other = app.get_rgb_readouts().row_data(1).unwrap();
+    let view = ElementHandle::find_by_element_id(&app, "App::view")
+        .next()
+        .unwrap();
+    let origin = view.absolute_position();
+    let start = (origin.x + before.x + 12.0, origin.y + before.y + 12.0);
+    let distance = 3000.0 * fit;
+    crate::testing::drag(
+        &app,
+        &[
+            start,
+            (start.0 + distance / 3.0, start.1),
+            (start.0 + distance * 2.0 / 3.0, start.1),
+            (start.0 + distance, start.1),
+        ],
+    );
+    let moved = app.get_rgb_readouts().row_data(0).unwrap();
+    assert!((moved.x - before.x - distance).abs() < 1.0);
+    assert!((moved.y - before.y).abs() < 1.0);
+    assert_eq!(moved.red, "40");
+    assert_eq!(moved.blue, "200");
+    let unchanged = app.get_rgb_readouts().row_data(1).unwrap();
+    assert_eq!((unchanged.x, unchanged.y), (other.x, other.y));
+
+    app.invoke_readout_move(0, -100.0, my);
+    app.invoke_readout_move(0, f32::NAN, my);
+    let after = app.get_rgb_readouts().row_data(0).unwrap();
+    assert_eq!((after.x, after.y), (moved.x, moved.y));
+    let cross = (origin.x + moved.x, origin.y + moved.y);
+    crate::testing::drag(
+        &app,
+        &[
+            cross,
+            (cross.0 - distance / 2.0, cross.1),
+            (cross.0 - distance, cross.1),
+        ],
+    );
+    let returned = app.get_rgb_readouts().row_data(0).unwrap();
+    assert!((returned.x - before.x).abs() < 1.0);
+    assert_eq!(returned.red, "200");
+    HOVER_PICTURE.with(|p| p.borrow_mut().take());
+}
+
+#[test]
+fn pinned_readouts_share_luminance_mode_across_photos_and_fit_their_contents() {
+    use i_slint_backend_testing::ElementHandle;
+    use slint::platform::{Key, PointerEventButton};
+
+    let (app, state, _worker) = hover_frames(1.0, 2);
+    HOVER_PICTURE.with(|p| {
+        *p.borrow_mut() = Some(greycard_viewport::Rgba8 {
+            width: 1,
+            height: 1,
+            pixels: vec![[200, 40, 40, 255]],
+        })
+    });
+    let (x, y) = view_middle(&app);
+    app.invoke_readout_add(x - 50.0, y);
+    app.invoke_readout_add(x + 50.0, y);
+    let card = || {
+        ElementHandle::find_by_element_id(&app, "Viewport::readout-card")
+            .next()
+            .expect("the readout card")
+    };
+    let full_size = card().size();
+    assert!(full_size.width < 52.0, "RGBL card width: {full_size:?}");
+    assert!(full_size.height < 76.0, "RGBL card height: {full_size:?}");
+    let view = ElementHandle::find_by_element_id(&app, "App::view")
+        .next()
+        .unwrap();
+    let origin = view.absolute_position();
+    let choose = |label: &str, crosshair: bool| {
+        let row = app.get_rgb_readouts().row_data(0).unwrap();
+        let offset = if crosshair { 0.0 } else { 12.0 };
+        crate::testing::click_with(
+            &app,
+            PointerEventButton::Right,
+            origin.x + row.x + offset,
+            origin.y + row.y + offset,
+        );
+        for _ in 0..crate::testing::downs_to(&app, &crate::i18n::text(label), "readout menu") {
+            crate::testing::press(&app, Key::DownArrow);
+        }
+        crate::testing::press(&app, Key::Return);
+        i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(5));
+    };
+    choose("Show L only", true);
+    let rows = app.get_rgb_readouts();
+    assert!(rows.row_data(0).unwrap().luma_only);
+    assert!(rows.row_data(1).unwrap().luma_only);
+    let luma_size = card().size();
+    assert!(luma_size.height < full_size.height / 2.0);
+    assert!(luma_size.width <= full_size.width);
+    app.invoke_readout_add(x, y + 50.0);
+    assert!(app.get_rgb_readouts().row_data(2).unwrap().luma_only);
+    app.invoke_readout_remove_all();
+    app.invoke_readout_add(x, y);
+    assert!(app.get_rgb_readouts().row_data(0).unwrap().luma_only);
+
+    hover_open(&app, &state, 1);
+    assert_eq!(app.get_rgb_readouts().row_count(), 0);
+    state.borrow_mut().develop.shown_turn = Some((1, 0));
+    app.invoke_readout_add(x, y);
+    assert!(app.get_rgb_readouts().row_data(0).unwrap().luma_only);
+    app.invoke_readout_add(x + 50.0, y);
+    choose("Show RGB and L", false);
+    assert!(!app.get_rgb_readouts().row_data(0).unwrap().luma_only);
+    assert!(!app.get_rgb_readouts().row_data(1).unwrap().luma_only);
+    assert_eq!(card().size(), full_size);
+    app.invoke_readout_add(x - 50.0, y);
+    assert!(!app.get_rgb_readouts().row_data(2).unwrap().luma_only);
+    HOVER_PICTURE.with(|p| p.borrow_mut().take());
+}
+
+#[test]
+fn pinned_readouts_are_added_and_removed_from_context_menus() {
+    use i_slint_backend_testing::ElementHandle;
+    use slint::platform::{Key, PointerEventButton};
+
+    let (app, _state, _worker) = hover_frame(1.0);
+    HOVER_PICTURE.with(|p| {
+        *p.borrow_mut() = Some(greycard_viewport::Rgba8 {
+            width: 1,
+            height: 1,
+            pixels: vec![[42, 43, 44, 255]],
+        })
+    });
+    let view = ElementHandle::find_by_element_id(&app, "App::view")
+        .next()
+        .unwrap();
+    let origin = view.absolute_position();
+    let (x, y) = view_middle(&app);
+    crate::testing::click_with(&app, PointerEventButton::Right, origin.x + x, origin.y + y);
+    let add = crate::i18n::text("Add RGB readout");
+    for _ in 0..crate::testing::downs_to(&app, &add, "frame menu") {
+        crate::testing::press(&app, Key::DownArrow);
+    }
+    crate::testing::press(&app, Key::Return);
+    assert_eq!(app.get_rgb_readouts().row_count(), 1);
+    i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(5));
+
+    let row = app.get_rgb_readouts().row_data(0).unwrap();
+    crate::testing::click_with(
+        &app,
+        PointerEventButton::Right,
+        origin.x + row.x + 12.0,
+        origin.y + row.y + 12.0,
+    );
+    let remove = crate::i18n::text("Remove readout");
+    for _ in 0..crate::testing::downs_to(&app, &remove, "readout menu") {
+        crate::testing::press(&app, Key::DownArrow);
+    }
+    crate::testing::press(&app, Key::Return);
+    assert_eq!(app.get_rgb_readouts().row_count(), 0);
+
+    i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(5));
+    app.invoke_readout_add(x - 30.0, y);
+    app.invoke_readout_add(x + 30.0, y);
+    let row = app.get_rgb_readouts().row_data(0).unwrap();
+    crate::testing::click_with(
+        &app,
+        PointerEventButton::Right,
+        origin.x + row.x + 12.0,
+        origin.y + row.y + 12.0,
+    );
+    let remove_all = crate::i18n::text("Remove all readouts");
+    for _ in 0..crate::testing::downs_to(&app, &remove_all, "readout menu") {
+        crate::testing::press(&app, Key::DownArrow);
+    }
+    crate::testing::press(&app, Key::Return);
+    assert_eq!(app.get_rgb_readouts().row_count(), 0);
+    HOVER_PICTURE.with(|p| p.borrow_mut().take());
+}
+
+/// A crop's handle over a pinned readout takes the press: its corner
+/// over the pin's cross, its body over the card. The pin stays put.
+#[test]
+fn a_crop_handle_over_a_pinned_readout_takes_the_press() {
+    use i_slint_backend_testing::ElementHandle;
+    use std::cell::RefCell;
+
+    let (app, _state, _worker) = hover_frame(1.0);
+    HOVER_PICTURE.with(|p| {
+        *p.borrow_mut() = Some(greycard_viewport::Rgba8 {
+            width: 1,
+            height: 1,
+            pixels: vec![[42, 43, 44, 255]],
+        })
+    });
+    let (x, y) = view_middle(&app);
+    app.invoke_readout_add(x, y);
+    let pin = app.get_rgb_readouts().row_data(0).unwrap();
+    let origin = ElementHandle::find_by_element_id(&app, "App::view")
+        .next()
+        .unwrap()
+        .absolute_position();
+    app.set_crop_mode(true);
+    app.set_crop_left(pin.x);
+    app.set_crop_top(pin.y);
+    app.set_crop_width(200.0);
+    app.set_crop_height(200.0);
+    let pressed = Rc::new(RefCell::new(Vec::new()));
+    {
+        let pressed = pressed.clone();
+        app.on_crop_pressed(move |i| pressed.borrow_mut().push(i));
+    }
+    for (offset, id) in [(0.0, 0), (12.0, 8)] {
+        pressed.borrow_mut().clear();
+        click(&app, origin.x + pin.x + offset, origin.y + pin.y + offset);
+        assert_eq!(*pressed.borrow(), [id], "the handle at {offset}");
+    }
+    let after = app.get_rgb_readouts().row_data(0).unwrap();
+    assert_eq!((after.x, after.y), (pin.x, pin.y));
+    HOVER_PICTURE.with(|p| p.borrow_mut().take());
+}
+
+/// In the split view a pin reads the edit, so none shows, is put, or
+/// is dragged left of the divider, on the Original: one the divider
+/// moves past hides, and comes back when it moves back.
+#[test]
+fn pinned_readouts_stay_off_the_splits_original() {
+    use i_slint_backend_testing::ElementHandle;
+
+    let (app, _state, _worker) = hover_frame(1.0);
+    HOVER_PICTURE.with(|p| {
+        *p.borrow_mut() = Some(greycard_viewport::Rgba8 {
+            width: 1,
+            height: 1,
+            pixels: vec![[42, 43, 44, 255]],
+        })
+    });
+    app.set_beside_texture(slint::Image::from_rgba8(slint::SharedPixelBuffer::new(
+        1, 1,
+    )));
+    app.set_beside_ready(true);
+    app.set_beside_split(true);
+    app.set_beside_on(true);
+    app.set_beside_at(0.5);
+    let (x, y) = view_middle(&app);
+    app.invoke_readout_add(x / 2.0, y);
+    assert_eq!(
+        app.get_rgb_readouts().row_count(),
+        0,
+        "none on the Original"
+    );
+    app.invoke_readout_add(x * 1.5, y);
+    assert_eq!(app.get_rgb_readouts().row_count(), 1, "one on the edit");
+    app.invoke_readout_move(0, x / 2.0, y);
+    let pin = app.get_rgb_readouts().row_data(0).unwrap();
+    assert!(pin.x > x, "the drag stops at the divider: {}", pin.x);
+    let cards = || ElementHandle::find_by_element_id(&app, "Viewport::readout-card").count();
+    assert_eq!(cards(), 1);
+    app.set_beside_at(0.9);
+    assert_eq!(cards(), 0, "the divider past it hides it");
+    app.set_beside_at(0.5);
+    assert_eq!(cards(), 1, "and back shows it");
+    HOVER_PICTURE.with(|p| p.borrow_mut().take());
+}
+
 /// The pointer leaving while the state is borrowed still takes the
 /// color under it off the scope, a frame's time later.
 #[test]
@@ -1982,6 +3132,10 @@ fn a_sheet_or_a_tool_asked_for_is_on_screen() {
     assert_eq!(Shown::sheet("pasted"), Ok(Shown::Pasted));
     assert!(Shown::sheet("guide").is_err());
     assert!(Shown::tool("export").is_err());
+    assert_eq!(Shown::tool("effects"), Ok(Shown::Effects));
+    Shown::Effects.open(&app);
+    assert_eq!(app.get_panel_tab(), "Effects");
+    app.set_panel_tab("Develop".into());
 
     Shown::Export.open(&app);
     assert!(app.get_export_open());
@@ -2095,12 +3249,21 @@ fn tab_puts_the_panels_away_and_brings_them_back() {
     assert_eq!(hidden(&app), (false, false, true), "the strip stays away");
     app.set_strip_hidden(false);
 
-    // All three put away by hand: Tab brings all three back.
+    // All three put away by hand: the bars still show, so Tab puts
+    // them away too, and Tab again brings back the bars alone.
     for key in [Key::F6, Key::F7, Key::F8] {
         crate::testing::press(&app, key);
     }
     crate::testing::press(&app, tab);
-    assert_eq!(hidden(&app), (false, false, false), "never a dead key");
+    assert_eq!(hidden(&app), (true, true, true));
+    assert!(app.get_top_hidden(), "the bars go too");
+    crate::testing::press(&app, tab);
+    assert_eq!(hidden(&app), (true, true, true), "the hand stands");
+    assert!(!app.get_top_hidden(), "the bars back");
+    for key in [Key::F6, Key::F7, Key::F8] {
+        crate::testing::press(&app, key);
+    }
+    assert_eq!(hidden(&app), (false, false, false));
 
     // Put away by Tab, then by hand the right panel shown and put
     // away again: Tab leaves it away and brings back the rest.
@@ -2128,53 +3291,47 @@ fn tab_puts_the_panels_away_and_brings_them_back() {
     crate::testing::press(&app, tab);
     assert_eq!(hidden(&app), (false, false, false), "a glance at the strip");
 
-    // Tab in the loupe, the grid's Tab bringing the left pane out,
-    // a frame opened, Tab twice: all three back, nothing having
-    // been put away by hand.
+    // Tab in the loupe, then Library (which keeps its own sidebars and
+    // Tab state, and the grid its own strip): its Tab puts the left
+    // pane and the grid's strip away, and back in Develop its panes are
+    // as Tab left them, so the next Tab brings all three back.
     crate::testing::press(&app, tab);
     app.set_grid_open(true);
+    crate::testing::settle(&app);
+    assert_eq!(hidden(&app), (false, true, false), "Library's own");
     crate::testing::press(&app, tab);
+    assert_eq!(hidden(&app), (true, true, true), "Library's Tab");
     app.set_grid_open(false);
-    assert_eq!(hidden(&app), (false, true, true));
-    crate::testing::press(&app, tab);
-    crate::testing::press(&app, tab);
-    assert_eq!(hidden(&app), (false, false, false), "the grid's left pane");
-
-    // The strip's arrow, a hand like F6: shown and put away again
-    // while Tab has all three away, it stays away.
-    crate::testing::press(&app, tab);
-    let arrow_click = |app: &App| {
-        let (at, arrow) = crate::testing::by_id(app, "App::strip-arrow");
-        crate::testing::click(app, at.x + arrow.width / 2.0, at.y + arrow.height / 2.0);
-    };
-    arrow_click(&app);
-    assert_eq!(hidden(&app), (true, true, false), "the arrow shows it");
-    arrow_click(&app);
+    crate::testing::settle(&app);
     assert_eq!(hidden(&app), (true, true, true));
     crate::testing::press(&app, tab);
-    assert_eq!(hidden(&app), (false, false, true), "the arrow's hand kept");
-    crate::testing::press(&app, Key::F6);
+    assert_eq!(hidden(&app), (false, false, false), "Develop's Tab");
 
-    // Grid and loupe: the strip away, Tab in the loupe, the grid's
-    // Tab twice (the left pane out and away again, the hand's last
-    // word), then Tab in the loupe: the panel back, the strip and
-    // the left pane away.
-    crate::testing::press(&app, Key::F6);
+    // The bottom strip handle and StripBar's hide button, a hand like F6:
+    // shown and put away again while Tab has all three away, it stays away.
     crate::testing::press(&app, tab);
-    app.set_grid_open(true);
-    crate::testing::press(&app, tab);
-    crate::testing::press(&app, tab);
-    app.set_grid_open(false);
+    crate::testing::click_id(&app, "App::bottom-strip");
+    assert_eq!(hidden(&app), (true, true, false), "the handle shows it");
+    crate::testing::click_id(&app, "StripBar::strip-collapse");
     assert_eq!(hidden(&app), (true, true, true));
     crate::testing::press(&app, tab);
-    assert_eq!(hidden(&app), (true, false, true), "the grid's Tab a hand");
-    crate::testing::press(&app, Key::F7);
-    // Without the grid's Tab, the loupe's memory holds across.
+    assert_eq!(hidden(&app), (false, false, true), "the handle's hand kept");
+    crate::testing::press(&app, Key::F6);
+
+    // The loupe's Tab memory holds across a visit to Library, whatever
+    // Library's own Tab does there.
+    crate::testing::press(&app, Key::F6);
     crate::testing::press(&app, tab);
+    assert_eq!(hidden(&app), (true, true, true));
     app.set_grid_open(true);
-    app.set_grid_open(false);
+    crate::testing::settle(&app);
     crate::testing::press(&app, tab);
-    assert_eq!(hidden(&app), (false, false, true), "kept across the grid");
+    crate::testing::press(&app, tab);
+    app.set_grid_open(false);
+    crate::testing::settle(&app);
+    assert_eq!(hidden(&app), (true, true, true));
+    crate::testing::press(&app, tab);
+    assert_eq!(hidden(&app), (false, false, true), "kept across Library");
     crate::testing::press(&app, Key::F6);
     assert_eq!(hidden(&app), (false, false, false));
 
@@ -2185,16 +3342,17 @@ fn tab_puts_the_panels_away_and_brings_them_back() {
     assert_eq!(hidden(&app), (false, false, false), "not under a sheet");
     app.set_export_open(false);
 
-    // Over the grid, which has the window already, Tab is the
-    // left pane's alone, and F6 nobody's.
+    // In Library's grid the strip stays under the sheet, and F6 and
+    // Tab reach it there as in the Loupe. The grid's own strip is as
+    // Library's Tab left it above: away.
     app.set_grid_open(true);
-    crate::testing::press(&app, tab);
+    crate::testing::settle(&app);
+    let before = hidden(&app);
+    assert!(before.2, "the grid's strip, as its Tab left it");
     crate::testing::press(&app, Key::F6);
-    assert_eq!(
-        hidden(&app),
-        (true, false, false),
-        "over the grid Tab is the left pane's alone"
-    );
+    assert_eq!(hidden(&app), (before.0, before.1, false), "F6 in the grid");
+    crate::testing::press(&app, Key::F6);
+    assert_eq!(hidden(&app), before);
 }
 
 #[test]
@@ -3093,9 +4251,9 @@ fn autos_menu_holds_the_presets_on_a_raw_alone() {
 }
 
 /// Each of the presets' six has its icon drawn beside its words, in
-/// the column Slint's menu keeps for one, in either theme; Fit's
-/// zooms, which have none, leave that column bare, so the
-/// words of every menu stand at the same place.
+/// the column a menu's row keeps for one, in either theme. Fit's
+/// zooms, which have none, leave that column bare, so the words of
+/// every menu stand at the same place.
 #[test]
 fn each_white_balance_preset_has_its_icon_beside_it() {
     use i_slint_backend_testing::ElementHandle;
@@ -3111,9 +4269,8 @@ fn each_white_balance_preset_has_its_icon_beside_it() {
     settle();
     // The ink in each open menu entry's icon column, top to bottom:
     // the pixels that differ from the entry's own ground, read at its
-    // left padding. The column is the Fluent style's: 11 px of
-    // padding, then 12 px. An entry's place is the menu's own, so
-    // the menu's place in the window is added to it.
+    // left padding. An entry's place is the menu's own, so the menu's
+    // place in the window is added to it.
     let inks = |app: &App| {
         use i_slint_core::window::PopupWindowLocation;
         use slint::private_unstable_api::re_exports::WindowInner;
@@ -3134,7 +4291,7 @@ fn each_white_balance_preset_has_its_icon_beside_it() {
         };
         let shot = app.window().take_snapshot().expect("a drawing backend");
         let px = |x: f32, y: f32| shot.as_slice()[y as usize * shot.width() as usize + x as usize];
-        let mut entries: Vec<_> = ElementHandle::find_by_element_type_name(app, "MenuItemBase")
+        let mut entries: Vec<_> = ElementHandle::find_by_element_type_name(app, "PopItem")
             .map(|e| (e.absolute_position(), e.size()))
             .collect();
         entries.sort_by(|a, b| a.0.y.total_cmp(&b.0.y));
@@ -3145,7 +4302,8 @@ fn each_white_balance_preset_has_its_icon_beside_it() {
                 let ground = px(x0 + 3.0, y0 + size.height / 2.0);
                 let mut ink = 0;
                 for y in y0 as u32 + 2..(y0 + size.height) as u32 - 2 {
-                    for x in x0 as u32 + 11..x0 as u32 + 23 {
+                    // The icon's column, `PopItem`'s first, 14 px in from 4.
+                    for x in x0 as u32 + 5..x0 as u32 + 17 {
                         let p = px(x as f32, y as f32);
                         let far = |a: u8, b: u8| a.abs_diff(b) > 40;
                         if far(p.r, ground.r) || far(p.g, ground.g) || far(p.b, ground.b) {
@@ -3179,7 +4337,7 @@ fn each_white_balance_preset_has_its_icon_beside_it() {
     }
 }
 
-/// The presets' menu keeps the keys as Fit's does: the click that
+/// The presets' menu keeps the keys as the zooms' does: the click that
 /// closes it, on the strip or on the picture with the dropper in
 /// hand, is no click; and after a pick Return and Space are the
 /// window's, not Auto's.
@@ -3529,15 +4687,15 @@ fn auto_light_sets_the_sliders_in_one_step() {
     assert_eq!(app.get_exposure(), light.exposure);
 }
 
-/// Auto is a button under the Light section's sliders, there for
-/// the picture and not for a mask, whose light it does not set.
+/// Auto is a button in the Light section's header, 12 px after the
+/// title, there for the picture and not for a mask, whose light it
+/// does not set: shown only while the section is open, and a click on
+/// it folds nothing, dimmed on a picture that is no raw or not.
 #[test]
-fn auto_light_is_a_button_under_the_light_sliders() {
+fn auto_light_is_a_button_in_the_light_header() {
     use greycard_edit::auto::MIDDLE;
     use i_slint_backend_testing::ElementHandle;
     let app = window(1);
-    // Tall enough that Auto, under the Light section's last slider
-    // and its highlight fill's switch, is in the panel's view.
     app.window()
         .set_size(slint::LogicalSize::new(1500.0, 950.0));
     let (state, _worker) = crate::testing::state_for(&app, crate::testing::folder(1));
@@ -3556,10 +4714,48 @@ fn auto_light_is_a_button_under_the_light_sliders() {
     let light = state.borrow().sidecars[0].current().light;
 
     // The white balance has an Auto of its own above: the Light
-    // section's is under its last slider.
-    let (blacks, _) = crate::testing::by_id(&app, "LightSection::blacks-slider");
-    let (at, size) = crate::testing::by_id(&app, "LightSection::auto-button");
-    assert!(at.y > blacks.y, "the Auto under the Blacks slider");
+    // section's is in its header, within the header's row, 12 px after
+    // the title and clear of the reset's room and the switch.
+    app.set_collapsed_light(false);
+    let auto_id = "Section::action-button";
+    // The slider first: each lookup scrolls the panel as it needs, and
+    // the header's two last, so the click below lands where they are.
+    let (exposure, _) = crate::testing::by_id(&app, "LightSection::exposure");
+    let (head, head_size) = crate::testing::header(&app, "LightSection");
+    let (at, size) = crate::testing::section_bounds(&app, "LightSection", auto_id);
+    assert!(
+        at.y >= head.y && at.y + size.height <= head.y + head_size.height,
+        "the Auto within the header"
+    );
+    assert!(head.y + head_size.height <= exposure.y, "above the sliders");
+    let switch = crate::testing::section_part(&app, "LightSection", "Section::header-switch")
+        .expect("the Light section's switch")
+        .absolute_position();
+    assert!(
+        at.x + size.width + 24.0 <= switch.x,
+        "the reset's room between Auto and the switch"
+    );
+    let title = crate::testing::section_part(&app, "LightSection", "Section::title-words")
+        .expect("the Light section's title");
+    let title_end = title.absolute_position().x + title.size().width;
+    assert!(
+        (at.x - title_end - 12.0).abs() < 1.0,
+        "12 px after the title: {title_end} {at:?}"
+    );
+    // Folded, the section has no Auto: it would change sliders out of
+    // sight. Each look brings the header into the panel's view first,
+    // as a lookup after a settle may not find the section otherwise.
+    app.set_collapsed_light(true);
+    crate::testing::settle(&app);
+    crate::testing::header(&app, "LightSection");
+    assert!(
+        crate::testing::section_part(&app, "LightSection", auto_id).is_none(),
+        "no Auto with Light folded"
+    );
+    app.set_collapsed_light(false);
+    crate::testing::settle(&app);
+    crate::testing::header(&app, "LightSection");
+    let (at, size) = crate::testing::section_bounds(&app, "LightSection", auto_id);
     let grid: Vec<[f32; 3]> = (0..4000)
         .map(|i| {
             let stops = MIDDLE - 3.0 + 4.0 * (i as f32 + 0.5) / 4000.0;
@@ -3573,6 +4769,19 @@ fn auto_light_is_a_button_under_the_light_sliders() {
     assert_ne!(auto, light, "the click moved the sliders");
     assert!((auto.exposure - 1.0).abs() < 0.05, "{auto:?}");
     assert_eq!(app.get_exposure(), auto.exposure);
+    assert!(!app.get_collapsed_light(), "the click folded nothing");
+
+    // A picture that is no raw: Auto dimmed, and a click on it neither
+    // moves the sliders nor falls through to the header's fold.
+    app.set_raw_input(false);
+    crate::testing::settle(&app);
+    crate::testing::header(&app, "LightSection");
+    let (at, size) = crate::testing::section_bounds(&app, "LightSection", auto_id);
+    let before = state.borrow().sidecars[0].current().light;
+    click(&app, at.x + size.width / 2.0, at.y + size.height / 2.0);
+    wait();
+    assert!(!app.get_collapsed_light(), "the dimmed Auto folded nothing");
+    assert_eq!(state.borrow().sidecars[0].current().light, before);
 
     // A mask's Light section has no Auto, and its white balance
     // none either.
@@ -3587,7 +4796,7 @@ fn auto_light_is_a_button_under_the_light_sliders() {
         .expect("the panel's view")
         .absolute_position();
     assert!(blacks.x >= panel.x);
-    let autos = crate::testing::count_id(&app, "LightSection::auto-button")
+    let autos = crate::testing::count_id(&app, auto_id)
         + crate::testing::count_id(&app, "WhiteBalanceSection::auto-button");
     assert_eq!(autos, 0);
 }
@@ -4488,6 +5697,169 @@ fn the_wheel_sizes_the_brush_and_the_patch_by_the_accumulated_delta() {
     }
 }
 
+/// A key held on the window's keys until the guard goes, a failed
+/// assertion included: the window's modifiers must not outlive a test.
+struct Held<'a>(&'a App, slint::platform::Key);
+
+fn held(app: &App, key: slint::platform::Key) -> Held<'_> {
+    app.window()
+        .dispatch_event(slint::platform::WindowEvent::KeyPressed { text: key.into() });
+    Held(app, key)
+}
+
+impl Drop for Held<'_> {
+    fn drop(&mut self) {
+        let text: slint::SharedString = self.1.into();
+        self.0
+            .window()
+            .dispatch_event(slint::platform::WindowEvent::KeyReleased { text });
+    }
+}
+
+/// With the brush in hand Shift and the wheel feather it a twentieth
+/// for each 60 px of delta, as Shift and a bracket do, held to the
+/// slider's range: a touchpad's small deltas add up, a turn starts
+/// the count over, a sideways delta (a Mac's Shift and wheel) counts
+/// the same, natural scrolling is turned back, and the size stays.
+/// The Masks tab's Feather slider shows each value at once.
+#[test]
+fn shift_and_the_wheel_feather_the_brush() {
+    use i_slint_backend_testing::ElementHandle;
+    use slint::platform::Key;
+    let app = window(3);
+    app.window()
+        .set_size(slint::LogicalSize::new(1500.0, 950.0));
+    let (_state, _worker) = crate::testing::state_for(&app, crate::testing::folder(3));
+    app.invoke_select(0);
+    app.set_brush_size(0.05);
+    app.set_brush_feather(0.5);
+    // A new mask, and the brush in it.
+    app.set_panel_tab("Masks".into());
+    app.invoke_new_mask();
+    app.invoke_add_shape("Brush".into(), "Add".into());
+    assert_eq!(app.get_placing(), "Brush");
+    crate::testing::settle(&app);
+    let feather = || app.get_brush_feather();
+    let near = |a: f32, b: f32| (a - b).abs() < 1e-6;
+    let slider = || {
+        ElementHandle::find_by_element_id(&app, "AdjustmentsSection::brush-feather-slider")
+            .next()
+            .expect("the Feather slider is on screen")
+            .accessible_value()
+            .unwrap_or_default()
+            .to_string()
+    };
+    let shift = held(&app, Key::Shift);
+
+    scroll(&app, 0.0, 60.0);
+    assert!(
+        near(feather(), 0.55),
+        "a click is a twentieth: {}",
+        feather()
+    );
+    assert_eq!(slider(), "55%");
+    scroll(&app, 0.0, -60.0);
+    scroll(&app, 0.0, -60.0);
+    assert!(near(feather(), 0.45), "and down: {}", feather());
+    assert_eq!(slider(), "45%");
+
+    for _ in 0..6 {
+        scroll(&app, 0.0, 10.0);
+    }
+    assert!(near(feather(), 0.5), "six small deltas are one step");
+    for _ in 0..3 {
+        scroll(&app, 0.0, 10.0);
+    }
+    for _ in 0..3 {
+        scroll(&app, 0.0, -10.0);
+    }
+    assert!(near(feather(), 0.5), "a reversal does not step");
+
+    scroll(&app, 60.0, 0.0);
+    assert!(near(feather(), 0.55), "a sideways click counts");
+    for _ in 0..6 {
+        scroll(&app, -10.0, 0.0);
+    }
+    assert!(near(feather(), 0.5), "and sideways small deltas");
+
+    for _ in 0..12 {
+        scroll(&app, 0.0, 60.0);
+    }
+    assert_eq!(feather(), 1.0, "held at the top");
+    for _ in 0..24 {
+        scroll(&app, 0.0, -60.0);
+    }
+    assert_eq!(feather(), 0.0, "held at the bottom");
+    assert_eq!(slider(), "0%");
+
+    // The window's own global, put back before the assertion.
+    app.global::<crate::SliderKeys>().set_natural(true);
+    scroll(&app, 0.0, -60.0);
+    app.global::<crate::SliderKeys>().set_natural(false);
+    assert!(
+        near(feather(), 0.05),
+        "a swipe up feathers under natural scrolling"
+    );
+    assert!(near(app.get_brush_size(), 0.05), "the size stays");
+
+    // Shift let go, the wheel sizes the brush again and leaves the
+    // feather.
+    drop(shift);
+    scroll(&app, 0.0, 60.0);
+    assert!(near(app.get_brush_size(), 0.055), "the plain wheel sizes");
+    assert!(near(feather(), 0.05), "and leaves the feather");
+}
+
+/// Ctrl with Shift still zooms with the brush in hand. With no brush
+/// in hand Shift and the wheel do what the wheel alone does: a click
+/// zooms and a sideways delta pans. The retouch patch, which Shift
+/// and a bracket do not feather, keeps its sizing under Shift.
+#[test]
+fn shift_and_the_wheel_leave_the_rest_as_it_was() {
+    use slint::platform::Key;
+    let near = |a: f32, b: f32| (a - b).abs() < 1e-6;
+
+    let (app, state, _worker) = scrolled_view(1.0);
+    app.set_brush_size(0.05);
+    app.set_placing("Brush".into());
+    {
+        let _ctrl = held(&app, Key::Control);
+        let _shift = held(&app, Key::Shift);
+        scroll(&app, 0.0, 60.0);
+    }
+    assert!(
+        (state.borrow().develop.zoom - 1.25).abs() < 1e-4,
+        "Ctrl zooms"
+    );
+    assert_eq!(app.get_brush_feather(), 0.5);
+    assert!(near(app.get_brush_size(), 0.05));
+
+    let (app, state, _worker) = scrolled_view(1.0);
+    let scale = app.window().scale_factor();
+    let _shift = held(&app, Key::Shift);
+    scroll(&app, 0.0, 60.0);
+    assert_eq!(state.borrow().develop.zoom, 1.25, "a click zooms");
+    i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(1000));
+    let center = state.borrow().develop.center;
+    scroll(&app, 30.0, 0.0);
+    assert_eq!(
+        state.borrow().develop.center,
+        (center.0 - 30.0 * scale / 1.25, center.1),
+        "a sideways delta pans"
+    );
+    assert_eq!(app.get_brush_feather(), 0.5);
+
+    let (app, _state, _worker) = scrolled_view(1.0);
+    app.set_patch_size(0.05);
+    let patch_feather = app.get_patch_feather();
+    app.set_retouch_mode("Heal".into());
+    let _shift = held(&app, Key::Shift);
+    scroll(&app, 0.0, 60.0);
+    assert!(near(app.get_patch_size(), 0.055), "the patch sizes");
+    assert_eq!(app.get_patch_feather(), patch_feather);
+    assert_eq!(app.get_brush_feather(), 0.5);
+}
+
 /// A touchpad's small deltas pan the picture with the fingers and
 /// leave the zoom alone, adding up as they come; deltas on both
 /// axes, or a tilted wheel's sideways click, pan too.
@@ -4633,60 +6005,62 @@ fn ctrl_and_a_touchpad_scroll_zooms() {
     assert_ne!(state.borrow().develop.center, before);
 }
 
-/// Library and Loupe at the left pane's top: the grid and the
-/// one frame, the one on screen pressed, in the same place in
-/// both. The Loupe's modes are `panel::cull`'s tests.
+/// The module strip's Library and Develop icons: the grid and the
+/// one frame, the one on screen checked; G agrees with them; from the
+/// lightbox, each its own way out.
 #[test]
 fn library_and_loupe_switch_the_view_and_the_one_on_screen_is_pressed() {
+    use crate::testing::{click_workspace_tab, workspace_tab_on};
     let app = window(6);
     app.window()
         .set_size(slint::LogicalSize::new(1500.0, 950.0));
     let (_state, _worker) = crate::testing::state_for(&app, crate::testing::folder(6));
     app.invoke_select(0);
-    let pressed = |id: &str| crate::testing::pressed_id(&app, id);
-    let middle = |id: &str| {
-        let (at, size) = crate::testing::by_id(&app, id);
-        (at.x + size.width / 2.0, at.y + size.height / 2.0, at)
-    };
     assert!(!app.get_grid_open());
-    assert_eq!(pressed("App::loupe-view-button"), Some(true));
-    assert_eq!(pressed("App::library-view-button"), Some(false));
-    let (lx, ly, library_at) = middle("App::library-view-button");
-    // The pane's top left, above everything that scrolls.
-    assert!(
-        library_at.x < 240.0 && library_at.y < 40.0,
-        "{library_at:?}"
-    );
-    click(&app, lx, ly);
+    assert_eq!(workspace_tab_on(&app, "develop"), Some(true));
+    assert_eq!(workspace_tab_on(&app, "library"), Some(false));
+    let library_at = crate::testing::workspace_tab(&app, "library")
+        .expect("library tab")
+        .absolute_position();
+    // In the left module strip, near the top.
+    assert!(library_at.x < 48.0 && library_at.y < 60.0, "{library_at:?}");
+    click_workspace_tab(&app, "library");
     assert!(app.get_grid_open());
-    assert_eq!(pressed("App::library-view-button"), Some(true));
-    assert_eq!(pressed("App::loupe-view-button"), Some(false));
-    // Where it was in the loupe.
-    let (_, _, there) = middle("App::library-view-button");
+    assert_eq!(workspace_tab_on(&app, "library"), Some(true));
+    assert_eq!(workspace_tab_on(&app, "develop"), Some(false));
+    // Where it was in Develop.
+    let there = crate::testing::workspace_tab(&app, "library")
+        .expect("library tab")
+        .absolute_position();
     assert_eq!((there.x, there.y), (library_at.x, library_at.y));
     // Library again is still the library; G agrees with the two.
-    click(&app, lx, ly);
+    click_workspace_tab(&app, "library");
     assert!(app.get_grid_open());
-    let (dx, dy, _) = middle("App::loupe-view-button");
-    click(&app, dx, dy);
+    click_workspace_tab(&app, "develop");
     assert!(!app.get_grid_open());
     crate::testing::press(&app, "g");
     assert!(app.get_grid_open());
-    assert_eq!(pressed("App::library-view-button"), Some(true));
-    // From the lightbox with the pane brought back: Loupe leaves
-    // it for the frame, Library for the grid, as its own ways out.
-    for (label, grid) in [
-        ("App::loupe-view-button", false),
-        ("App::library-view-button", true),
-    ] {
-        app.invoke_lightbox_enter();
-        assert!(app.get_lightbox());
-        app.set_left_hidden(false);
-        let (x, y, _) = middle(label);
-        click(&app, x, y);
-        assert!(!app.get_lightbox(), "{label}");
-        assert_eq!(app.get_grid_open(), grid, "{label}");
-    }
+    assert_eq!(workspace_tab_on(&app, "library"), Some(true));
+    // The lightbox has the whole window, the strips away: Ctrl+2
+    // leaves it for the frame in Develop. It is one of Library's
+    // views, so Ctrl+1 keeps it.
+    app.invoke_lightbox_enter();
+    assert!(app.get_lightbox());
+    assert_eq!(app.get_edge_l(), 0.0, "no strip in the lightbox");
+    crate::testing::press_ctrl(&app, "2");
+    assert!(!app.get_lightbox(), "Ctrl+2");
+    assert!(!app.get_grid_open(), "Ctrl+2");
+    app.invoke_lightbox_enter();
+    crate::testing::press_ctrl(&app, "1");
+    assert!(app.get_lightbox(), "Ctrl+1");
+    app.invoke_lightbox_leave();
+    // And between the two, outside it.
+    crate::testing::press_ctrl(&app, "2");
+    assert!(!app.get_grid_open());
+    assert_eq!(app.get_workspace(), "develop");
+    crate::testing::press_ctrl(&app, "1");
+    assert!(app.get_grid_open());
+    assert_eq!(app.get_workspace(), "library");
 }
 
 /// The Help menu's two of its own: the keys sheet, and the guide,
@@ -4697,11 +6071,12 @@ fn help_has_the_keys_and_the_guide_and_a_test_opens_no_browser() {
     app.window()
         .set_size(slint::LogicalSize::new(1500.0, 950.0));
     let (_state, _worker) = crate::testing::state_for(&app, crate::testing::folder(3));
-    assert_eq!(crate::testing::count_id(&app, "App::help-button"), 1);
+    assert_eq!(crate::testing::count_id(&app, "TopBar::help"), 1);
     app.invoke_guide_asked();
     assert_eq!(app.get_status(), "the guide is open in the browser");
     assert_eq!(Shown::sheet("keys"), Ok(Shown::Keys));
     assert_eq!(Shown::sheet("help"), Ok(Shown::Help));
+    assert_eq!(Shown::sheet("export-menu"), Ok(Shown::ExportMenu));
     Shown::Keys.open(&app);
     assert!(app.get_keys_open());
     assert!(app.get_keys_rows().row_count() > 20);
@@ -4710,110 +6085,333 @@ fn help_has_the_keys_and_the_guide_and_a_test_opens_no_browser() {
     // The menu asked for opens it, and the ask is spent.
     slint::platform::update_timers_and_animations();
     Shown::Help.open(&app);
-    crate::testing::count_id(&app, "App::help-button");
+    crate::testing::count_id(&app, "TopBar::help");
     slint::platform::update_timers_and_animations();
     assert!(!app.get_help_menu_shown());
 }
 
-/// The Fit button's menu, opened by a right-click on it: 200%
-/// zooms to 2:1 about the view's center, Fit fits again, and a
-/// plain click on the button still fits.
 #[test]
-fn the_fit_buttons_menu_chooses_a_zoom_and_a_click_still_fits() {
+fn the_navigators_zooms_fit_fill_and_choose_a_level() {
     use slint::platform::{PointerEventButton, WindowEvent};
     let app = window(1);
     app.window()
         .set_size(slint::LogicalSize::new(1500.0, 950.0));
     let (state, _worker) = crate::testing::state_for(&app, crate::testing::folder(1));
+    app.set_left_hidden(false);
+    app.invoke_select(0);
     {
         let mut st = state.borrow_mut();
         st.develop.image_size = (6000, 4000);
         st.develop.center = (3000.0, 2000.0);
     }
+    crate::testing::settle(&app);
     let zoom = || {
         let (vw, vh) = (app.get_view_width() as u32, app.get_view_height() as u32);
         effective_zoom(&state.borrow(), vw, vh)
     };
+    let mode = || {
+        let (vw, vh) = (app.get_view_width() as u32, app.get_view_height() as u32);
+        zoom_mode(&state.borrow(), vw, vh).0
+    };
     let fitted = zoom();
     assert!(fitted < 1.0, "{fitted}");
-    // The open menu's entries titled `title`, data here.
-    let found = |title: &str| -> Vec<(f32, f32)> {
+    assert_eq!(mode(), "fit");
+    crate::testing::click_id(&app, "NavigatorSection::one-button");
+    assert_eq!(zoom(), 1.0);
+    assert_eq!(mode(), "100");
+    // Clicking the chevron beside FIT opens its menu, and the first entry
+    // is Fit, the second Fill.
+    app.set_zoom_menu_shown(false);
+    let chevrons = || {
+        let mut all: Vec<_> = i_slint_backend_testing::ElementHandle::find_by_element_id(
+            &app,
+            "NavChoice::chevron-box",
+        )
+        .collect();
+        all.sort_by(|a, b| a.absolute_position().x.total_cmp(&b.absolute_position().x));
+        all
+    };
+    let click_chevron = |i: usize| {
+        let c = &chevrons()[i];
+        let (at, size) = (c.absolute_position(), c.size());
+        crate::testing::click(&app, at.x + size.width / 2.0, at.y + size.height / 2.0);
+    };
+    click_chevron(0);
+    crate::testing::press(&app, slint::platform::Key::DownArrow);
+    crate::testing::press(&app, slint::platform::Key::DownArrow);
+    crate::testing::press(&app, slint::platform::Key::Return);
+    slint::platform::update_timers_and_animations();
+    let filled = zoom();
+    let (vw, vh) = (app.get_view_width() as f32, app.get_view_height() as f32);
+    assert!(filled > fitted, "{filled} over {fitted}");
+    assert!(6000.0 * filled >= vw - 1.0 && 4000.0 * filled >= vh - 1.0);
+    assert_eq!(mode(), "fill");
+    // Clicking the chevron beside the user zoom opens its menu: 50% is
+    // the fifth entry, 6% being the first.
+    click_chevron(1);
+    for _ in 0..5 {
+        crate::testing::press(&app, slint::platform::Key::DownArrow);
+    }
+    crate::testing::press(&app, slint::platform::Key::Return);
+    slint::platform::update_timers_and_animations();
+    assert_eq!(zoom(), 0.5);
+    assert_eq!(mode(), "custom");
+    // Update the Navigator's custom zoom manually since no render frame runs in this test.
+    app.invoke_zoom_to(2.0, 100.0, 100.0);
+    let shown_mode = || {
+        let (vw, vh) = (app.get_view_width() as u32, app.get_view_height() as u32);
+        show_zoom_mode(&state.borrow(), &app, vw, vh);
+        crate::testing::settle(&app);
+    };
+    shown_mode();
+    assert_eq!(app.get_zoom_mode(), "custom");
+    assert_eq!(
+        crate::testing::label_of(&app, "NavigatorSection::levels-button"),
+        "200%"
+    );
+    // Clicking the text of FILL goes directly to FILL, and clicking the text
+    // of the user zoom (200%) goes directly back to 200%.
+    let click_word = |id: &str| {
+        let e = i_slint_backend_testing::ElementHandle::find_by_element_id(&app, id)
+            .next()
+            .unwrap_or_else(|| panic!("{id}"));
+        let (at, size) = (e.absolute_position(), e.size());
+        crate::testing::click(&app, at.x + 8.0, at.y + size.height / 2.0);
+    };
+    click_word("NavigatorSection::fit-button");
+    crate::testing::settle(&app);
+    assert_eq!(mode(), "fill");
+    click_word("NavigatorSection::levels-button");
+    crate::testing::settle(&app);
+    assert_eq!(zoom(), 2.0);
+    assert_eq!(mode(), "custom");
+    // Back to FILL by its text, then a click on the frame zooms to
+    // the click's level there (50% from the list, not the hand's
+    // 200%), and a double-click goes back.
+    click_word("NavigatorSection::fit-button");
+    crate::testing::settle(&app);
+    assert_eq!(mode(), "fill");
+    shown_mode();
+    // The Navigator's picture, as a develop would send it.
+    app.set_navigator(slint::Image::from_rgba8(slint::SharedPixelBuffer::<
+        slint::Rgba8Pixel,
+    >::new(60, 40)));
+    crate::testing::settle(&app);
+    let shown = crate::testing::all_by_id(&app, "NavigatorSection::shown")
+        .into_iter()
+        .next()
+        .expect("the Navigator's frame");
+    let (p, z) = (shown.absolute_position(), shown.size());
+    let position = slint::LogicalPosition::new(p.x + z.width / 4.0, p.y + z.height / 4.0);
+    let button = PointerEventButton::Left;
+    app.window()
+        .dispatch_event(WindowEvent::PointerMoved { position });
+    app.window()
+        .dispatch_event(WindowEvent::PointerPressed { position, button });
+    app.window()
+        .dispatch_event(WindowEvent::PointerReleased { position, button });
+    // The level picked from the list (50%), not the hand's 200%.
+    assert_eq!(zoom(), 0.5, "the click's zoom");
+    let c = state.borrow().develop.center;
+    assert!(c.0 < 3000.0 && c.1 < 2000.0, "toward the click: {c:?}");
+    // Check the reported mode without advancing time so the next press
+    // acts as a double-click that pans rather than resetting to fit.
+    let shown = || {
+        let (vw, vh) = (app.get_view_width() as u32, app.get_view_height() as u32);
+        show_zoom_mode(&state.borrow(), &app, vw, vh);
+    };
+    shown();
+    let press = |position| {
+        app.window()
+            .dispatch_event(WindowEvent::PointerPressed { position, button });
+        app.window()
+            .dispatch_event(WindowEvent::PointerReleased { position, button });
+    };
+    let further = slint::LogicalPosition::new(p.x + z.width * 0.75, p.y + z.height * 0.75);
+    app.window()
+        .dispatch_event(WindowEvent::PointerMoved { position: further });
+    press(further);
+    assert_eq!(zoom(), 0.5, "still zoomed");
+    let moved = state.borrow().develop.center;
+    assert!(moved.0 > c.0 && moved.1 > c.1, "moved there: {moved:?}");
+    // A double-click made while zoomed goes back.
+    i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_secs(1));
+    shown();
+    press(further);
+    press(further);
+    crate::testing::settle(&app);
+    assert_eq!(mode(), "fill", "the double-click back");
+    // Verify the snapshot flag opens the levels menu, Escape dismisses it,
+    // and Space still triggers 1:1 zoom on the main window.
+    let found = |title: &str| {
         crate::testing::menu_entries(&app)
             .into_iter()
             .filter(|e| e.accessible_label().as_deref() == Some(title))
-            .map(|e| {
-                let (at, size) = (e.absolute_position(), e.size());
-                (at.x + size.width / 2.0, at.y + size.height / 2.0)
-            })
-            .collect()
+            .count()
     };
-    // The footer's Fit.
-    let button = {
-        let (at, size) = crate::testing::by_id(&app, "App::fit-button");
-        (at.x + size.width / 2.0, at.y + size.height / 2.0)
-    };
-    // An entry of the open menu by its place, from the keys: the
-    // menu is a popup of its own, with places of its own. Its
-    // last entry's words are nowhere else.
-    let pick = |nth: usize| {
-        assert_eq!(found("400%").len(), 1, "the menu is up");
-        for _ in 0..nth {
-            crate::testing::press(&app, slint::platform::Key::DownArrow);
-        }
-        crate::testing::press(&app, slint::platform::Key::Return);
-        slint::platform::update_timers_and_animations();
-    };
-    assert!(found("400%").is_empty(), "no menu yet");
-    let right_click = || {
-        let position = slint::LogicalPosition::new(button.0, button.1);
-        let right = PointerEventButton::Right;
-        for event in [
-            WindowEvent::PointerMoved { position },
-            WindowEvent::PointerPressed {
-                position,
-                button: right,
-            },
-            WindowEvent::PointerReleased {
-                position,
-                button: right,
-            },
-        ] {
-            app.window().dispatch_event(event);
-        }
-    };
-    right_click();
-    pick(6);
-    assert_eq!(zoom(), 2.0);
-    assert_eq!(state.borrow().develop.center, (3000.0, 2000.0));
-    // The ask from Rust opens the same menu, and Fit in it fits.
+    assert_eq!(found("1600%"), 0, "no menu yet");
     app.set_zoom_menu_shown(true);
-    pick(1);
-    assert!((zoom() - fitted).abs() < 1e-6);
-    // Back at 2:1, a plain click on the button fits as before.
-    app.set_zoom_menu_shown(true);
-    pick(6);
-    assert_eq!(zoom(), 2.0);
-    crate::testing::click(&app, button.0, button.1);
-    assert!((zoom() - fitted).abs() < 1e-6);
-    // Escape puts the menu away and leaves the window's keys with
-    // the focus, not the button: Space zooms to 1:1 rather than
-    // pressing Fit.
-    right_click();
-    assert_eq!(found("400%").len(), 1, "the menu is up");
+    assert_eq!(found("1600%"), 1, "the menu is up");
     crate::testing::press(&app, slint::platform::Key::Escape);
     slint::platform::update_timers_and_animations();
-    assert!(found("400%").is_empty(), "the menu is away");
+    assert_eq!(found("1600%"), 0, "the menu is away");
     crate::testing::press(&app, " ");
     assert_eq!(zoom(), 1.0);
     assert_eq!(Shown::sheet("zoom"), Ok(Shown::Zoom));
 }
 
-/// The edge arrows and the undo and redo buttons show a picture
-/// and no text: each says its word at the pointer after a rest,
-/// the word names what a press will do, and the press takes it
+#[test]
+fn a_zoom_glides_to_its_level_and_a_wheel_takes_over() {
+    let app = window(1);
+    app.window()
+        .set_size(slint::LogicalSize::new(1500.0, 950.0));
+    let (state, _worker) = crate::testing::state_for(&app, crate::testing::folder(1));
+    app.invoke_select(0);
+    {
+        let mut st = state.borrow_mut();
+        st.develop.image_size = (6000, 4000);
+        st.develop.center = (3000.0, 2000.0);
+    }
+    crate::testing::settle(&app);
+    GLIDES.with(|g| g.set(true));
+    let fitted = view_now(&state.borrow(), &app);
+    let (mx, my) = (
+        app.get_view_width() as f32 / 2.0 / app.window().scale_factor() + 100.0,
+        app.get_view_height() as f32 / 2.0 / app.window().scale_factor(),
+    );
+    app.invoke_zoom_to(1.0, mx, my);
+    let started = {
+        let st = state.borrow();
+        let glide = st.develop.zoom_glide.expect("gliding");
+        assert_eq!((glide.from, glide.asked), (fitted, 1.0));
+        assert_eq!(view_now(&st, &app), fitted, "it starts where the view was");
+        glide.started
+    };
+    // A step part way: between the two, the clicked point held.
+    glide_step_at(
+        &mut state.borrow_mut(),
+        &app,
+        started + std::time::Duration::from_millis(60),
+    );
+    let (z, c) = view_now(&state.borrow(), &app);
+    assert!(z > fitted.0 && z < 1.0, "{z}");
+    let scale = app.window().scale_factor();
+    let off = 100.0 * scale;
+    let clicked = fitted.1.0 + off / fitted.0;
+    assert!(((clicked - c.0) * z - off).abs() < 0.5, "the point held");
+    // Done: the level asked for.
+    glide_step_at(&mut state.borrow_mut(), &app, started + zoom::GLIDE);
+    {
+        let st = state.borrow();
+        assert!(st.develop.zoom_glide.is_none());
+        assert_eq!(st.develop.zoom, 1.0);
+    }
+    // Back to fit, and a wheel part way: the glide ends where the wheel
+    // left it, fit not forced after.
+    app.invoke_reset_view();
+    let started = state.borrow().develop.zoom_glide.expect("gliding").started;
+    state.borrow_mut().develop.zoom *= 1.1;
+    let wheeled = state.borrow().develop.zoom;
+    glide_step_at(&mut state.borrow_mut(), &app, started + zoom::GLIDE);
+    assert!(state.borrow().develop.zoom_glide.is_none());
+    assert_eq!(state.borrow().develop.zoom, wheeled);
+    GLIDES.with(|g| g.set(false));
+}
+
+#[test]
+fn a_navigator_press_during_a_glide_aims_it_and_does_not_end_it() {
+    let app = window(1);
+    app.window()
+        .set_size(slint::LogicalSize::new(1500.0, 950.0));
+    let (state, _worker) = crate::testing::state_for(&app, crate::testing::folder(1));
+    app.invoke_select(0);
+    {
+        let mut st = state.borrow_mut();
+        st.develop.image_size = (6000, 4000);
+        st.develop.center = (3000.0, 2000.0);
+    }
+    crate::testing::settle(&app);
+    // Where the click lands without a glide.
+    app.invoke_zoom_at(0.25, 0.25, 1.0);
+    let landed = state.borrow().develop.center;
+    app.invoke_reset_view();
+    state.borrow_mut().develop.center = (3000.0, 2000.0);
+    crate::testing::settle(&app);
+    GLIDES.with(|g| g.set(true));
+    app.invoke_zoom_at(0.25, 0.25, 1.0);
+    let started = state.borrow().develop.zoom_glide.expect("gliding").started;
+    glide_step_at(
+        &mut state.borrow_mut(),
+        &app,
+        started + std::time::Duration::from_millis(30),
+    );
+    assert!(state.borrow().develop.zoom < 1.0, "part way");
+    app.invoke_navigate(0.25, 0.25);
+    let retargeted = state
+        .borrow()
+        .develop
+        .zoom_glide
+        .expect("still gliding")
+        .started;
+    glide_step_at(&mut state.borrow_mut(), &app, retargeted + zoom::GLIDE);
+    GLIDES.with(|g| g.set(false));
+    let st = state.borrow();
+    assert!(st.develop.zoom_glide.is_none());
+    assert_eq!(st.develop.zoom, 1.0);
+    let c = st.develop.center;
+    assert!(
+        (c.0 - landed.0).abs() < 0.5 && (c.1 - landed.1).abs() < 0.5,
+        "{c:?} against {landed:?}"
+    );
+}
+
+#[test]
+fn a_glide_to_fit_reads_as_fit_all_the_way() {
+    let app = window(1);
+    app.window()
+        .set_size(slint::LogicalSize::new(1500.0, 950.0));
+    let (state, _worker) = crate::testing::state_for(&app, crate::testing::folder(1));
+    app.invoke_select(0);
+    {
+        let mut st = state.borrow_mut();
+        st.develop.image_size = (6000, 4000);
+        st.develop.center = (3000.0, 2000.0);
+    }
+    crate::testing::settle(&app);
+    app.invoke_zoom_at(0.5, 0.5, 0.5);
+    let (vw, vh) = (
+        app.get_view_width().max(1) as u32,
+        app.get_view_height().max(1) as u32,
+    );
+    assert_eq!(zoom_mode(&state.borrow(), vw, vh), ("custom", 0.5));
+    GLIDES.with(|g| g.set(true));
+    app.invoke_reset_view();
+    let started = state.borrow().develop.zoom_glide.expect("gliding").started;
+    glide_step_at(
+        &mut state.borrow_mut(),
+        &app,
+        started + std::time::Duration::from_millis(30),
+    );
+    let (gliding, part_way, read) = {
+        let st = state.borrow();
+        (
+            st.develop.zoom_glide,
+            st.develop.zoom,
+            zoom_mode(&st, vw, vh),
+        )
+    };
+    GLIDES.with(|g| g.set(false));
+    let glide = gliding.expect("still gliding");
+    assert!(part_way > glide.to.0 && part_way < 0.5, "part way");
+    assert_eq!(read, ("fit", glide.to.0));
+}
+
+/// The panels' hide buttons and the undo and redo buttons show a
+/// picture and no text: each says its word at the pointer after a
+/// rest, the word names what a press will do, and the press takes it
 /// down.
 #[test]
-fn the_edge_arrows_and_undo_say_their_words_after_a_rest() {
+fn the_hide_buttons_and_undo_say_their_words_after_a_rest() {
     use crate::testing::rest_on_id;
     let app = window(1);
     app.window()
@@ -4831,8 +6429,8 @@ fn the_edge_arrows_and_undo_say_their_words_after_a_rest() {
     for (label, words) in [
         ("PanelHead::undo-button", "Undo"),
         ("PanelHead::redo-button", "Redo"),
-        ("App::right-arrow", "Hide panel"),
-        ("App::strip-arrow", "Hide filmstrip"),
+        ("App::left-collapse", "Hide panel"),
+        ("StripBar::strip-collapse", "Hide filmstrip"),
     ] {
         assert_eq!(app.get_tip_text(), "", "no word before a rest on {label}");
         rest_on_id(&app, label);
@@ -4861,15 +6459,118 @@ fn the_edge_arrows_and_undo_say_their_words_after_a_rest() {
     crate::testing::press(&app, slint::platform::Key::F8);
     away();
     // The press: the word, then the panel gone and the word with it,
-    // and the arrow's next word is the way back.
-    let (x, y) = crate::testing::rest_on_id(&app, "App::right-arrow");
+    // and the handle left at the edge says the way back.
+    let (x, y) = crate::testing::rest_on_id(&app, "App::left-collapse");
     assert_eq!(app.get_tip_text(), "Hide panel");
     click(&app, x, y);
     assert_eq!(app.get_tip_text(), "", "the press took the word down");
-    assert!(app.get_right_hidden());
+    assert!(app.get_left_hidden());
     away();
-    crate::testing::rest_on_id(&app, "App::right-arrow");
+    crate::testing::rest_on_id(&app, "App::left-handle");
     assert_eq!(app.get_tip_text(), "Show panel");
+}
+
+#[test]
+fn fill_sticks_across_frames_zoom_toggles_resize_and_crop() {
+    let app = window(2);
+    app.window()
+        .set_size(slint::LogicalSize::new(1500.0, 950.0));
+    let (state, _worker) = crate::testing::state_for(&app, crate::testing::folder(2));
+    app.set_left_hidden(false);
+    app.invoke_select(0);
+    {
+        let mut st = state.borrow_mut();
+        st.develop.image_size = (6000, 4000);
+        st.develop.center = (3000.0, 2000.0);
+    }
+    crate::testing::settle(&app);
+
+    let zoom = || {
+        let (vw, vh) = (app.get_view_width() as u32, app.get_view_height() as u32);
+        effective_zoom(&state.borrow(), vw, vh)
+    };
+    let mode = || {
+        let (vw, vh) = (app.get_view_width() as u32, app.get_view_height() as u32);
+        zoom_mode(&state.borrow(), vw, vh).0
+    };
+
+    // Choose Fill: zoom stays 0 (default mode) with fill enabled.
+    let fit_landscape = zoom();
+    app.invoke_zoom_fill();
+    assert_eq!(state.borrow().develop.zoom, 0.0);
+    assert!(state.borrow().develop.fill);
+    assert_eq!(app.get_fit_pref(), "fill");
+    assert_eq!(mode(), "fill");
+    assert_eq!(zoom_label(0.0, fills(&state.borrow())), "Fill");
+    let fill_landscape = zoom();
+    assert!(fill_landscape > fit_landscape);
+
+    // Switching to a portrait photo keeps Fill and recalculates it for the new orientation.
+    app.invoke_select(1);
+    {
+        let mut st = state.borrow_mut();
+        st.develop.image_size = (4000, 6000);
+        st.develop.center = (2000.0, 3000.0);
+    }
+    assert_eq!(mode(), "fill");
+    let fill_portrait = zoom();
+    let (vw, vh) = (app.get_view_width() as f32, app.get_view_height() as f32);
+    assert!(4000.0 * fill_portrait >= vw - 1.0 && 6000.0 * fill_portrait >= vh - 1.0);
+    assert!((fill_portrait - fill_landscape).abs() > 1e-3);
+
+    // Resizing the window recalculates Fill dynamically.
+    app.window()
+        .set_size(slint::LogicalSize::new(1200.0, 950.0));
+    crate::testing::settle(&app);
+    let fill_narrow = zoom();
+    assert!(fill_narrow < fill_portrait);
+    assert_eq!(mode(), "fill");
+
+    // Clicking the image zooms to the click's level, and clicking again returns to Fill.
+    app.set_click_zoom(2.0);
+    let scale = app.window().scale_factor();
+    let (cx, cy) = (
+        app.get_view_width() as f32 / 2.0 / scale,
+        app.get_view_height() as f32 / 2.0 / scale,
+    );
+    app.invoke_toggle_zoom(cx, cy);
+    assert_eq!(zoom(), 2.0);
+    assert_eq!(mode(), "custom");
+    app.invoke_toggle_zoom(cx, cy);
+    assert_eq!(state.borrow().develop.zoom, 0.0);
+    assert_eq!(mode(), "fill");
+
+    // Space (100%) and Z (300%) toggle back to Fill.
+    app.invoke_zoom_key(1.0);
+    assert_eq!(zoom(), 1.0);
+    assert_eq!(mode(), "100");
+    app.invoke_zoom_key(1.0);
+    assert_eq!(mode(), "fill");
+
+    app.invoke_zoom_key(3.0);
+    assert_eq!(zoom(), 3.0);
+    app.invoke_zoom_key(3.0);
+    assert_eq!(mode(), "fill");
+
+    // Middle-click (200%) toggles back to Fill.
+    app.invoke_toggle_zoom_200(cx, cy);
+    assert_eq!(zoom(), 2.0);
+    app.invoke_toggle_zoom_200(cx, cy);
+    assert_eq!(mode(), "fill");
+
+    // Crop mode temporarily uses Fit, and leaving Crop mode returns to Fill.
+    app.set_crop_mode(true);
+    app.invoke_crop_toggled();
+    assert_eq!(mode(), "fit");
+    app.set_crop_mode(false);
+    app.invoke_crop_toggled();
+    assert_eq!(mode(), "fill");
+
+    // Switching back to Fit clears Fill preference.
+    app.invoke_reset_view();
+    assert!(!state.borrow().develop.fill);
+    assert_eq!(app.get_fit_pref(), "fit");
+    assert_eq!(mode(), "fit");
 }
 
 /// NAVIGATOR is one height, its header and a box the width inside
@@ -4877,8 +6578,9 @@ fn the_edge_arrows_and_undo_say_their_words_after_a_rest() {
 /// chosen frame whose picture is on its way: nothing below it
 /// moves. The frame sits centered in the box at its own shape,
 /// and a press on it navigates by where it fell on the frame, not
-/// on the box; on the empty box a press navigates nowhere. With
-/// nothing chosen, the header alone.
+/// on the box, or on the crop's part of it while cropping. On the
+/// empty box a press navigates nowhere. With nothing chosen, the
+/// header and its zooms alone.
 #[test]
 fn the_navigator_keeps_one_height_whatever_the_frame() {
     use crate::testing::{click, settle};
@@ -4906,6 +6608,8 @@ fn the_navigator_keeps_one_height_whatever_the_frame() {
     };
     app.set_selected(0);
     let mut heights = Vec::new();
+    // Zoomed, so a press moves the view (at fit it zooms there).
+    app.set_zoom_mode("custom".into());
     for (w, h) in [(300, 200), (320, 180), (200, 300)] {
         show(picture(w, h));
         let (section_at, section) = find("App::navigator-section");
@@ -4915,7 +6619,7 @@ fn the_navigator_keeps_one_height_whatever_the_frame() {
             (held.height - held.width / 1.5).abs() < 0.5,
             "the box at 3:2: {held:?}"
         );
-        // Inside the section's box: 8 px of padding under it.
+        // Inside the section's body: 8 px of padding under it.
         assert!(
             held_at.y > section_at.y
                 && (held_at.y + held.height + 8.0 - section_at.y - section.height).abs() < 0.5,
@@ -4941,6 +6645,29 @@ fn the_navigator_keeps_one_height_whatever_the_frame() {
             "{x} {y} at {w}x{h}"
         );
     }
+    // Cropping, the crop's part shown (the right half): a press at
+    // its middle is three quarters across the frame, not halfway.
+    show(picture(300, 200));
+    app.set_nav_crop_x(0.5);
+    app.set_nav_crop_y(0.0);
+    app.set_nav_crop_w(0.5);
+    app.set_nav_crop_h(1.0);
+    app.set_crop_mode(true);
+    settle(&app);
+    let (at, shown) = find("NavigatorSection::shown");
+    assert!(
+        (shown.width / shown.height - 0.75).abs() < 0.02,
+        "the crop's shape: {shown:?}"
+    );
+    asked.set((-1.0, -1.0));
+    click(&app, at.x + shown.width / 2.0, at.y + shown.height / 2.0);
+    let (x, y) = asked.get();
+    assert!(
+        (x - 0.75).abs() < 0.02 && (y - 0.5).abs() < 0.02,
+        "{x} {y} through the crop"
+    );
+    app.set_crop_mode(false);
+    settle(&app);
     // Chosen, its picture on its way: the box holds its place and
     // a press on it navigates nowhere.
     show(slint::Image::default());
@@ -4999,13 +6726,13 @@ fn the_navigator_grows_no_taller_at_a_wide_pane() {
         settle(&app);
         settle(&app);
     };
-    // The cap: a 3:2 box 260 px wide.
-    let tallest = 260.0 / 1.5;
+    // The cap: a 3:2 box 300 px wide.
+    let tallest = 300.0 / 1.5;
     show(1000, 200);
     let section = find("App::navigator-section").1;
     let (_, held) = find("NavigatorSection::held");
     let (_, shown) = find("NavigatorSection::shown");
-    // The section's box, less its 6 px sides.
+    // The section's body, less its 6 px sides.
     assert!(
         held.width > 400.0 && (held.width + 12.0 - section.width).abs() < 0.5,
         "the box the pane's width: {held:?} in {section:?}"
@@ -5081,13 +6808,15 @@ fn a_one_and_a_half_ui_scale_at_100_is_not_past_1_to_1() {
 
 /// The source pixel under a point of the leveled plane, in f64 and
 /// written from the geometry's own description rather than its code:
-/// the stretch and the shear about the plane's center, the keystone,
-/// then the fine turn, the quarter turns, and the mirror, about the
-/// source's center.
+/// the stretch and the shear about the plane's center, the keystone at
+/// its strength, then the fine turn, the quarter turns, and the
+/// mirror, about the source's center.
 fn plane_to_source(g: &Geometry, (w, h): (f64, f64), r: (f64, f64)) -> (f64, f64) {
     let (pw, ph) = if g.turns % 2 == 1 { (h, w) } else { (w, h) };
-    let kh = f64::from(g.horizontal).to_radians().tan() / (pw / 2.0);
-    let kv = -f64::from(g.vertical).to_radians().tan() / (ph / 2.0);
+    // The tilts' row, scaled by the strength.
+    let shown = f64::from(g.strength) / 100.0;
+    let kh = shown * f64::from(g.horizontal).to_radians().tan() / (pw / 2.0);
+    let kv = -shown * f64::from(g.vertical).to_radians().tan() / (ph / 2.0);
     let (dx, dy) = (r.0 - pw / 2.0, r.1 - ph / 2.0);
     // The stretched axis reads that much less of the source; the
     // shear is its tangent off the diagonal.
@@ -5141,6 +6870,7 @@ fn a_carried_center_stays_over_the_same_source_pixel() {
             horizontal: rnd(-20.0, 20.0),
             stretch: rnd(-30.0, 30.0),
             shear: rnd(-10.0, 10.0),
+            strength: rnd(0.0, 100.0),
             crop: (rnd(0.0, 1.0) < 0.5).then(|| Crop {
                 x: rnd(0.0, 1.0 - w),
                 y: rnd(0.0, 1.0 - h),
@@ -5623,13 +7353,23 @@ fn in_hand(app: &App) -> Vec<String> {
 /// the global look. A tool off its button's panel goes down.
 #[test]
 fn a_droppers_button_is_where_its_section_is() {
-    let tabs = ["Develop", "Crop", "Masks", "Retouch", "Cull"];
-    for kind in ["White", "Curve", "Mixer", "Defringe", "Range", "Other"] {
+    let tabs = [
+        "Develop", "Crop", "Masks", "Retouch", "Effects", "Film", "Cull",
+    ];
+    for kind in [
+        "White", "Curve", "Mixer", "Defringe", "Negative", "Range", "Focus", "Vignette", "Other",
+    ] {
         for tab in tabs {
             for masked in [false, true] {
                 let want = match (kind, tab) {
                     ("White" | "Curve" | "Mixer" | "Defringe", "Develop") => true,
                     ("White" | "Curve" | "Mixer" | "Range", "Masks") => masked,
+                    // The lens blur's Pick focus, on the Effects tab.
+                    ("Focus", "Effects") => true,
+                    // The vignette's Pick center, beside it.
+                    ("Vignette", "Effects") => true,
+                    // The film base's Sample film base, with NEGATIVE.
+                    ("Negative", "Film") => true,
                     _ => false,
                 };
                 assert_eq!(
@@ -5649,8 +7389,11 @@ fn a_droppers_button_is_where_its_section_is() {
 fn the_curves_dropper_is_one_button_on_either_tab() {
     let (app, state, _worker) = a_frame_with_a_mask();
     for tab in ["Masks", "Develop"] {
-        crate::testing::click_panel_tab(&app, tab);
-        if tab == "Masks" {
+        // Clicking the already-active tool icon collapses the sidebar.
+        if app.get_shown_tab() != tab {
+            crate::testing::click_panel_tab(&app, tab);
+        }
+        if tab == "Masks" && state.borrow().develop.target.is_none() {
             app.invoke_target_changed(1);
         }
         // Scrolled into the panel's view first: the panel builds only
@@ -5876,4 +7619,301 @@ fn the_output_sharpens_show_mask_reaches_the_view() {
     assert!(app.get_show_output_sharpen_mask(), "the toggle kept");
     app.set_output_sharpen_enabled(true);
     assert!(view(&app));
+}
+
+/// A pointer over a view pixel maps to the source position the
+/// renderer draws there, so a pick near a pixel's edge takes that pixel
+/// and not its neighbor: the hit testing goes through the center the
+/// picture is drawn about (`magnify::aligned_center`), not the one a
+/// drag left between pixels. At 1:1, 1.5x, 2x, and the fit, frames of
+/// an even and an odd size, a center a drag left at a fraction,
+/// uncropped and under a crop whose origin falls between pixels, where
+/// the source position, the center plus the crop's origin, is what is
+/// put on the grid.
+#[test]
+fn a_pointer_maps_to_the_frame_pixel_drawn_under_it() {
+    use greycard_viewport::render::{View, magnify};
+    let (app, state, _worker) = hover_frame(1.0);
+    let (vw, vh) = (
+        app.get_view_width().max(1) as u32,
+        app.get_view_height().max(1) as u32,
+    );
+    let crops = [None, Some((0.1234567f32, 0.2345678f32, 0.6f32, 0.5f32))];
+    for crop in crops {
+        app.set_geo_has_crop(crop.is_some());
+        if let Some((x, y, w, h)) = crop {
+            app.set_geo_crop_x(x);
+            app.set_geo_crop_y(y);
+            app.set_geo_crop_w(w);
+            app.set_geo_crop_h(h);
+        }
+        for size in [(6000u32, 4000u32), (6001, 4001)] {
+            let (sw, sh) = (size.0 as f32, size.1 as f32);
+            let geometry = crate::panel::crop::read_geometry(&app);
+            assert_eq!(
+                geometry.crop.is_some(),
+                crop.is_some(),
+                "{crop:?}: the crop is read"
+            );
+            let frame = geometry.frame(sw, sh, None);
+            if crop.is_some() {
+                assert!(
+                    frame.origin.0.fract() != 0.0 && frame.origin.1.fract() != 0.0,
+                    "{size:?}: the crop's origin {:?} is between pixels",
+                    frame.origin
+                );
+            }
+            for zoom in [1.0f32, 1.5, 2.0, 0.0] {
+                {
+                    let mut st = state.borrow_mut();
+                    st.develop.shown_size = size;
+                    st.develop.source_size = size;
+                    st.develop.image_size = (frame.size.0 as u32, frame.size.1 as u32);
+                    st.develop.zoom = zoom;
+                    st.develop.center = (2345.37, 1777.71);
+                    st.develop.laid = Some(crate::owners::Laid {
+                        of: None,
+                        geometry: geometry.clone(),
+                        source: (sw, sh),
+                        turn: 0,
+                        frame,
+                    });
+                }
+                let st = state.borrow();
+                let z = effective_zoom(&st, vw, vh);
+                let view = View {
+                    zoom: z,
+                    center: st.develop.center,
+                    frame_origin: frame.origin,
+                    on_grid: true,
+                    ..View::blank()
+                };
+                let drawn = magnify::aligned_center(&view, (0, 0, vw, vh));
+                let mut checked = 0;
+                for k in 0..97u32 {
+                    let (i, j) = ((k * 37) % vw, (k * 53) % vh);
+                    let (x, y) = (i as f32 + 0.5, j as f32 + 0.5);
+                    // The shader's source position at that pixel's
+                    // center.
+                    let want = (
+                        (x - vw as f32 / 2.0) / z + drawn.0 + frame.origin.0,
+                        (y - vh as f32 / 2.0) / z + drawn.1 + frame.origin.1,
+                    );
+                    if want.0 < 0.0 || want.1 < 0.0 {
+                        continue;
+                    }
+                    let got = view_to_source(&st, &app, x, y);
+                    let got = (got.0 * sw, got.1 * sw);
+                    assert!(
+                        (got.0 - want.0).abs() < 2e-3 && (got.1 - want.1).abs() < 2e-3,
+                        "{crop:?} {size:?} at {zoom}: pixel ({i}, {j}) maps to {got:?}, drawn {want:?}"
+                    );
+                    // The source pixel, but on a pixel's very edge,
+                    // which the bilinear reads both sides of.
+                    let edge = |v: f32| (v - v.round()).abs() < 1e-2;
+                    if !edge(want.0) && !edge(want.1) {
+                        assert_eq!(
+                            (got.0.floor(), got.1.floor()),
+                            (want.0.floor(), want.1.floor()),
+                            "{crop:?} {size:?} at {zoom}: pixel ({i}, {j})"
+                        );
+                    }
+                    checked += 1;
+                }
+                assert!(checked > 50, "{crop:?} {size:?} at {zoom}");
+                // At 1:1 every pixel's center reads a source pixel's
+                // center: the source's own pixels, cropped or not.
+                if zoom == 1.0 {
+                    let at = view_to_source(&st, &app, 100.5, 70.5);
+                    for v in [at.0 * sw, at.1 * sw] {
+                        assert!(
+                            (v - 0.5 - (v - 0.5).round()).abs() < 2e-3,
+                            "{crop:?} {size:?}: 1:1 reads {v}, between pixels"
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// A click within half a pixel of the picture's edge, on the picture as
+/// drawn but off it where the center a drag left would put it, zooms as
+/// a press there pans (`picture_at`): a click to fit and a middle click
+/// to 200% test the drawn center too.
+#[test]
+fn a_click_at_the_drawn_edge_zooms_as_a_press_there_pans() {
+    let (app, state, _worker) = hover_frame(1.0);
+    let (vw, vh) = (
+        app.get_view_width().max(1) as u32,
+        app.get_view_height().max(1) as u32,
+    );
+    // At 1.5x the frame's left edge falls at 10.4 by the center as it
+    // is, and at 10 drawn: a click at 10.2 is on the drawn picture.
+    let zoom = 1.5f32;
+    let center = ((vw as f32 / 2.0 - 10.4) / zoom, 2000.0);
+    let (x, y) = (10.2f32, vh as f32 / 2.0);
+    let set = || {
+        let mut st = state.borrow_mut();
+        st.develop.zoom = zoom;
+        st.develop.zoom_back = None;
+        st.develop.center = center;
+    };
+    set();
+    {
+        let st = state.borrow();
+        assert!(picture_at(&st, &app, x, y), "a press there pans");
+        assert!(
+            !zoom::on_picture((x, y), (vw, vh), zoom, center, st.develop.image_size),
+            "off the picture by the center as it is"
+        );
+    }
+    app.invoke_toggle_zoom(x, y);
+    assert_eq!(state.borrow().develop.zoom, 0.0, "a click goes to fit");
+    set();
+    app.invoke_toggle_zoom_200(x, y);
+    assert_eq!(state.borrow().develop.zoom, 2.0, "a middle click to 200%");
+}
+
+/// A zoom about the pointer keeps the frame pixel drawn under it under
+/// it, to within half a view pixel: a click from the fit to 1:1, then a
+/// wheel from 1:1 to twice. The view is drawn about its center put on
+/// the grid, up to half a view pixel from the center a drag left, which
+/// at a fit of a fifth is two and a half frame pixels; anchored on the
+/// center as it is, a click to 1:1 landed that far off.
+#[test]
+fn a_zoom_about_the_pointer_keeps_the_pixel_drawn_under_it() {
+    let (app, state, _worker) = hover_frame(1.0);
+    let (vw, vh) = (
+        app.get_view_width().max(1) as u32,
+        app.get_view_height().max(1) as u32,
+    );
+    // The frame position drawn under view point `p`, and the zoom.
+    let under = |p: (f32, f32)| {
+        let st = state.borrow();
+        let z = effective_zoom(&st, vw, vh);
+        let c = drawn_center(&st, vw, vh);
+        (
+            (
+                (p.0 - vw as f32 / 2.0) / z + c.0,
+                (p.1 - vh as f32 / 2.0) / z + c.1,
+            ),
+            z,
+        )
+    };
+    let fit = {
+        let mut st = state.borrow_mut();
+        st.develop.zoom = 0.0;
+        effective_zoom(&st, vw, vh)
+    };
+    assert!(fit < 0.5, "a fit of {fit}");
+    // A center a drag left 0.45 of a view pixel off the grid.
+    let off = |t: u32, c: f32| {
+        let k = (t as f32 / 2.0 - c * fit).round();
+        (t as f32 / 2.0 - (k + 0.45)) / fit
+    };
+    state.borrow_mut().develop.center = (off(vw, 3000.0), off(vh, 2000.0));
+    let p = (vw as f32 * 0.3 + 0.37, vh as f32 * 0.6 + 0.21);
+    for (what, go) in [
+        ("a click from the fit to 1:1", 0usize),
+        ("a wheel from 1:1 to twice", 1),
+    ] {
+        let (before, _) = under(p);
+        match go {
+            0 => app.invoke_zoom_to(1.0, p.0, p.1),
+            _ => app.invoke_zoom(2.0, p.0, p.1),
+        }
+        let (after, z) = under(p);
+        assert!(z > fit, "{what}: zoomed to {z}");
+        let moved = ((after.0 - before.0) * z, (after.1 - before.1) * z);
+        assert!(
+            moved.0.abs() <= 0.5 + 1e-3 && moved.1.abs() <= 0.5 + 1e-3,
+            "{what}: the pixel under the pointer moved {moved:?} view pixels"
+        );
+    }
+    assert_eq!(state.borrow().develop.zoom, 2.0);
+}
+
+/// Light's Exposure is the shader's alone, but under the film (which
+/// spends it on the negative, the finish putting none on the print)
+/// or a Bloom (whose threshold reads it) the develop reads it: a move
+/// asks for a develop there, and nowhere else (it did nothing under
+/// the film). With `raw` a decoded frame behind it, so the engine's own
+/// test decides.
+fn exposure_develops(change: impl Fn(&mut Edit), raw: bool) -> bool {
+    moving_develops(change, raw, |app| app.set_exposure(1.0))
+}
+
+/// Whether `act` on the panel, a change the shader draws, asks for a
+/// develop of the open frame under the edit `change` makes.
+fn moving_develops(change: impl Fn(&mut Edit), raw: bool, act: impl Fn(&App)) -> bool {
+    use greycard_core::color::profile_from_frame;
+    let app = window(1);
+    let (state, worker) = crate::testing::state_for(&app, crate::testing::folder(1));
+    app.invoke_select(0);
+    if raw {
+        let frame = daylight_frame();
+        let profile = profile_from_frame(&frame).unwrap();
+        state.borrow_mut().develop.frame = Some((Arc::new(frame), Box::new(profile)));
+    }
+    {
+        let mut st = state.borrow_mut();
+        let mut edit = st.develop.edit.clone();
+        change(&mut edit);
+        st.line_mut(0).expect("the open frame's line").record(edit);
+        crate::panel::history::take_current_settled(&mut st, &app, &worker);
+        st.develop.debounce.stop();
+    }
+    let before = state.borrow().develop.edit.light;
+    act(&app);
+    app.invoke_view_changed();
+    let st = state.borrow();
+    let asked = st.develop.debounce.running();
+    assert_eq!(
+        st.develop.edit.light != before,
+        asked,
+        "the develop's edit takes the move it develops"
+    );
+    drop(st);
+    crate::STATE.with(|s| *s.borrow_mut() = None);
+    asked
+}
+
+#[test]
+fn lights_exposure_develops_under_the_film_or_a_bloom() {
+    let film = |e: &mut Edit| {
+        e.film.enabled = true;
+        e.film.negative = "kodak_portra_400".into();
+        e.film.paper = "kodak_portra_endura".into();
+    };
+    let bloom = |e: &mut Edit| {
+        e.effects.bloom.enabled = true;
+        e.effects.bloom.amount = 0.5;
+    };
+    // The film by the window's test only: on a raw the engine's list
+    // decides, and whether the film is in it turns on the process's
+    // film data, which other tests set.
+    assert!(exposure_develops(film, false), "the film");
+    for raw in [false, true] {
+        assert!(exposure_develops(bloom, raw), "a Bloom, raw {raw}");
+        assert!(!exposure_develops(|_| {}, raw), "neither, raw {raw}");
+    }
+}
+
+/// Light's switch off takes the Exposure off the negative too: under
+/// the film it asks for a develop, and without it it does not.
+#[test]
+fn lights_switch_develops_under_the_film() {
+    let film = |e: &mut Edit| {
+        e.light.exposure = 1.5;
+        e.film.enabled = true;
+        e.film.negative = "kodak_portra_400".into();
+        e.film.paper = "kodak_portra_endura".into();
+    };
+    let off = |app: &App| app.set_light_enabled(false);
+    assert!(moving_develops(film, false, off), "the film");
+    assert!(
+        !moving_develops(|e| e.light.exposure = 1.5, false, off),
+        "no film"
+    );
 }

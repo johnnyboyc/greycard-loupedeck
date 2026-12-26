@@ -9,18 +9,24 @@ greycard's colors don't match another app.
 ## The histogram and the scopes
 
 The scopes sit at the top of the right panel, under the file's name,
-and stay there while the sections scroll. They are hidden while you
-cull. Pick one from the row under it:
+and stay there while the sections scroll. Pick one from the row under
+it:
 
 | Scope | Shows |
 |---|---|
 | **RGB** | the histogram: how many pixels at each level, dark at the left, bright at the right |
 | **Wave** | a waveform: brightness up the scope against the picture's columns across it, so you can see where in the frame the bright and dark parts are |
 | **Parade** | the same as Wave, with red, green and blue side by side |
-| **Vector** | the colors on a wheel: grey in the middle, stronger color further out, with a line where skin tones fall |
+| **Vector** | the colors on a wheel: grey in the middle, stronger color further out, with a line where skin tones fall and 75% saturation targets for the six Rec.709 hues (**R**, **Mg**, **B**, **Cy**, **G**, **Yl**); the **1× / 2×** button in the corner zooms in on the weaker colors, hiding the targets and leaving out colors too strong to fit |
 
 The scope you pick is remembered. The histogram also shows behind the
-curve in **CURVES**, on the Develop tab and in a mask.
+curve in **CURVES**, on the Edit tab and in a mask.
+
+In the Loupe on the **Camera JPEG**, the scopes read the picture on
+screen, not a develop: the camera's JPEG, or a version's own picture
+when you compare versions. In Compare they read the selected frame. The
+pointer's readout, the clipping squares, and **Selection** are the
+develop's, and are not there.
 
 Point at the picture and the scope shows that spot. Its levels, 0 to
 255, appear at the top of the scope: **R**, **G** and **B**, and **L**
@@ -37,9 +43,27 @@ pointer on the background with a skin mask chosen to see where it
 falls against the skin.
 
 The scopes read the picture as it will be written, in the color space
-set in the export sheet, not the camera's raw data. For Adobe RGB
+set in the Export menu, not the camera's raw data. For Adobe RGB
 they read the value on the sRGB curve, not the file's own gamma, so
 the clipping ends are the same and the shadows read differently.
+
+### Pinned RGB readouts
+
+Right-click the picture in Develop and choose **Add RGB readout** to
+keep a spot's R, G, B and L levels on the picture. Add as many as you
+need; they update as the edit changes. Drag a readout or its crosshair
+to measure a new spot. Right-click either to switch all readouts
+between **Show L only** and **Show RGB and L**, remove it, or remove
+them all. The display choice also applies to new readouts and lasts
+until you quit the app. A tool's handles come first where they overlap a readout, and in the
+split view a readout hides while it is on the Original half. Readouts are temporary and go away when you
+open another frame.
+
+The values use the same small area of the scopes' reduced analysis
+picture as the pointer readout, including **Selection** when it is on.
+They are approximate, not measurements of individual full-resolution
+pixels. They use the export color space and the same L (Rec.709 luma)
+as the scopes, even when that color space is not Rec.709.
 
 ### Reading one mask: Selection
 
@@ -75,18 +99,24 @@ covers the whole frame, even with **Selection** on.
 
 ## Focus peaking
 
-Press **Shift+J** in the Loupe, in Cull or Develop, to paint the
+Press **Shift+J** in Library's Loupe or in Develop, to paint the
 sharpest parts of the picture green, and again to take the paint off.
-The measure is the picture's own, so a frame sharp in one place paints
-there and a frame sharp throughout paints most of itself. It is taken
-on the picture as shown, so at 1:1 it finds a missed focus that Fit
-hides. The choice is remembered.
+What paints at a spot depends on the picture there and the zoom, not
+on what else is in view, so it stays put as you pan: a frame sharp in
+one place paints there, a frame sharp throughout paints most of
+itself, and a frame with nothing sharp, grain and all, paints little
+or nothing. It looks for crisp edges, so a sharp frame of very low
+contrast, a soft-lit face, paints only its crispest details, its eyes
+and hair. It is taken on the picture as shown, so at 1:1 it finds a
+missed focus that Fit hides, and at 200% and above, with **Show actual
+pixels at 200% and above** on, it paints along the edges of the sharp
+parts' pixels. The choice is remembered.
 
 ## Soft proofing
 
 A soft proof shows how the picture will look in a narrower color
 space, or on a printer, before you export. Press **S**, or use the
-switch on **SOFT PROOF** at the end of the **Develop** tab.
+switch on **SOFT PROOF**, near the end of the **Edit** tab.
 
 - **sRGB**, **Display P3**, **Rec.2020**, **Adobe RGB** or **File**: the space to
   proof against. **File** takes an ICC profile, such as a printer's,
@@ -114,20 +144,28 @@ profile changes.
 
 | Choice | Use it when |
 |---|---|
-| **System** | on Linux and macOS, to use the profile your desktop has for the monitor; with several monitors, pick yours below |
+| **System** | to use the profile your system has for the monitor; with several monitors, pick yours below |
 | **sRGB** | your monitor is an ordinary sRGB screen |
 | **Adobe RGB**, **Display P3** | your monitor is set to emulate that space in its own menu |
 | **File** | you have an ICC profile for the monitor, from a calibrator or its maker; pick it with **Choose...** |
 
-On Windows, greycard cannot read the system's monitor profile yet,
-so **System** shows colors as sRGB. On a wide-gamut screen colors
-then look too saturated. Pick the monitor's ICC profile with **File**
-(Windows keeps them in `C:\Windows\System32\spool\drivers\color`),
-or one of the named spaces if the monitor is set to it.
+On Windows, **System** uses the profile set for the monitor in
+Windows' Color Management. When HDR or Auto color management is on,
+Windows converts the colors for the monitor itself, so greycard sends
+sRGB and lists no profile for that monitor.
 
 **Canvas** sets the color around the picture: black, one of three
 greys, or white. **F** gives the fitted picture a mat of it on every
 side.
+
+The keys reach the same choice without the panel, in the Loupe,
+Develop, Compare, and the lightbox: **Shift+L** steps to the next
+shade, round from black to white; **Ctrl+B** turns the canvas white
+to judge a picture meant for a white page or screen, and **Ctrl+B**
+again brings back the shade you had; **Ctrl+Shift+B** does the same
+with black. With no shade to go back to (white chosen in the panel,
+say), the key goes to mid grey. All three can be moved in
+**Settings › Keys**.
 
 The monitor choice is remembered. It changes only what you see; an
 export is never affected.

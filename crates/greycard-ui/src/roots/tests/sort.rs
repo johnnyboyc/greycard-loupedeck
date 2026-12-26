@@ -11,7 +11,7 @@ use slint::platform::Key;
 /// Two bodies' frames in two folders of one root, their letter prefixes
 /// apart and their capture times interleaved: `b/_DSC0001` at 10:00:00,
 /// `a/IMG_0001` at :01, `b/_DSC0002` at :02, `a/IMG_0002` at :03.
-fn two_bodies(what: &str) -> (PathBuf, PathBuf, greycard_library::Library) {
+fn two_bodies(what: &str) -> (crate::testing::Scratch, PathBuf, greycard_library::Library) {
     let dir = scratch(what);
     let root = dir.join("root");
     let (a, b) = (root.join("a"), root.join("b"));
@@ -143,7 +143,7 @@ fn every_root_reads_by_capture_time_and_a_sort_keeps_the_frame_on_screen() {
 
     // Culling's arrows walk the list in the order chosen, and Home and
     // End go to its ends.
-    app.invoke_cull_toggled();
+    crate::testing::cull_toggled(&app);
     assert!(state.borrow().culling.cull.is_some());
     crate::testing::press(&app, Key::RightArrow);
     assert_eq!(on_screen(&state.borrow()).as_deref(), Some("IMG_0002.tif"));
@@ -524,14 +524,17 @@ fn a_time_shift_reorders_a_list_by_capture_time_once_the_index_has_it() {
 
     // A day on, typed: the second body's frames after the first's, and
     // the Day chips count them on the next day.
-    let days = |st: &State| -> Vec<(String, usize)> {
-        crate::library::facet_counts(st)
+    // The index's counts are read off the window's thread: asked for
+    // and landed first, as the pause after a landing would.
+    let days = |state: &Rc<Shared>| -> Vec<(String, usize)> {
+        crate::library::land_narrowed_now(state, &app);
+        crate::library::facet_counts(&state.borrow())
             .into_iter()
             .find(|(f, _)| *f == greycard_library::Facet::Date)
             .map(|(_, chips)| chips.into_iter().map(|c| (c.value, c.count)).collect())
             .unwrap_or_default()
     };
-    assert_eq!(days(&state.borrow()), [("2026-05-01".to_string(), 4)]);
+    assert_eq!(days(&state), [("2026-05-01".to_string(), 4)]);
     let dsc: Vec<usize> = {
         let st = state.borrow();
         (0..st.files.len())
@@ -558,7 +561,7 @@ fn a_time_shift_reorders_a_list_by_capture_time_once_the_index_has_it() {
         ]
     );
     assert_eq!(
-        days(&state.borrow()),
+        days(&state),
         [("2026-05-01".to_string(), 2), ("2026-05-02".to_string(), 2)]
     );
     teardown(&dir, state, writer);

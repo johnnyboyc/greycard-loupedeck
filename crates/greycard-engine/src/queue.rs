@@ -40,6 +40,13 @@ pub struct Frame {
     /// Metadata. Boxed: a set's job carries its frame, and most frames
     /// say nothing.
     pub said: Box<greycard_render::export::Rights>,
+    /// Whether the position a geotagger put in the XMP beside `source`
+    /// is read into [`Self::said`] ([`Frame::take_position`]), on the
+    /// worker before the fingerprint: set where the frame's sidecars
+    /// are read (sidecars on, its root online). The window builds a set
+    /// without reading it, so a large set on a share does not hold the
+    /// window up.
+    pub read_position: bool,
     /// A raw with no sidecar yet: its learned-denoiser blend is seeded
     /// from its ISO, as its first open would.
     pub seed_blend: bool,
@@ -56,6 +63,18 @@ pub struct Frame {
     /// so, as the policy does for a name taken at the moment of
     /// writing.
     pub moved_from: Option<PathBuf>,
+}
+
+impl Frame {
+    /// The position beside the frame's source into its words, when the
+    /// frame asks for it ([`Self::read_position`]) and its own words say
+    /// nothing of where (no position set here, none withheld); a frame
+    /// that does not keeps whatever its words hold.
+    pub fn take_position(&mut self) {
+        if self.read_position && !self.said.says_where() {
+            self.said.position = greycard_edit_io::xmp::position_beside(&self.source);
+        }
+    }
 }
 
 /// A version of a file, as the export needs it: the id the sidecar
@@ -1056,7 +1075,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let set = Set::new(
             1,
-            Some(dir.clone()),
+            Some(dir.to_path_buf()),
             Settings::default(),
             OnExists::Increment,
         );
@@ -1067,6 +1086,7 @@ mod tests {
             turn: 0,
             time_shift: 0,
             said: Default::default(),
+            read_position: false,
             seed_blend: false,
             ours: None,
             out: dir.join("X-1.jpg"),
@@ -1300,6 +1320,7 @@ mod tests {
             turn: 0,
             time_shift: 0,
             said: Default::default(),
+            read_position: false,
             seed_blend: false,
             ours,
             out: out.to_path_buf(),
@@ -1331,7 +1352,7 @@ mod tests {
         s.record_export(&edit, record(&out, 200, "current"));
         let set = Set::new(
             1,
-            Some(dir.clone()),
+            Some(dir.to_path_buf()),
             Settings::default(),
             OnExists::OverwriteIfChanged,
         );
@@ -1414,7 +1435,7 @@ mod tests {
         s.record_export(&edit, record(&out, 200, "laptop"));
         let set = Set::new(
             1,
-            Some(dir.clone()),
+            Some(dir.to_path_buf()),
             Settings::default(),
             OnExists::OverwriteIfChanged,
         );
@@ -1444,7 +1465,7 @@ mod tests {
         s.record_export(&edit, record(&mine, 200, "current"));
         let set = Set::new(
             2,
-            Some(dir.clone()),
+            Some(dir.to_path_buf()),
             Settings::default(),
             OnExists::OverwriteIfChanged,
         )
@@ -1484,7 +1505,7 @@ mod tests {
         s.record_export(&edit, theirs);
         let set = Set::new(
             1,
-            Some(dir.clone()),
+            Some(dir.to_path_buf()),
             Settings::default(),
             OnExists::OverwriteIfChanged,
         );

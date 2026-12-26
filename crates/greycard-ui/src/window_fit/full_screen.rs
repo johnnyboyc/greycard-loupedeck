@@ -1,5 +1,4 @@
-//! Full screen, from F11 or the zoom menu, and back to the window as
-//! it was.
+//! Full screen, from F11, and back to the window as it was.
 //!
 //! Slint hands the toggle to winit, which on leaving puts the window
 //! back where and how large it was: on Windows the placement saved on
@@ -39,6 +38,7 @@ thread_local! {
 /// toggle.
 pub(crate) fn install(app: &App) {
     BEFORE.with(|b| b.set(None));
+    app.set_menu_bar_leaves_full_screen(!cfg!(target_os = "macos"));
     let app_weak = app.as_weak();
     app.on_full_screen_toggled(move || {
         if let Some(app) = app_weak.upgrade() {
@@ -128,11 +128,12 @@ mod tests {
     fn f11_goes_full_screen_and_back_in_every_view() {
         let (app, _state, _worker) = develop_window();
         type InView = dyn Fn(&App) -> bool;
-        let views: [(&str, &InView); 6] = [
+        let views: [(&str, &InView); 5] = [
             ("g", &|a| a.get_grid_open()),
             ("l", &|a| a.get_lightbox()),
-            ("e", &|a| !a.get_grid_open() && !a.get_lightbox()),
-            ("c", &|a| a.get_cull_mode()),
+            ("e", &|a| {
+                a.get_cull_mode() && !a.get_grid_open() && !a.get_lightbox()
+            }),
             ("d", &|a| !a.get_cull_mode() && !a.get_grid_open()),
             ("r", &|a| a.get_crop_mode()),
         ];
@@ -214,15 +215,21 @@ mod tests {
     /// panes' keys do not.
     #[test]
     fn a_held_f11_toggles_once_and_a_sheet_keeps_it() {
+        use crate::keys::menu_repeat;
         let (app, _state, _worker) = develop_window();
+        // The menu takes F11 ahead of the key handler, and asks after
+        // a repeat by what the window heard, as winit reports it.
+        menu_repeat::key_pressed(false);
         app.window().dispatch_event(WindowEvent::KeyPressed {
             text: Key::F11.into(),
         });
         for _ in 0..3 {
+            menu_repeat::key_pressed(true);
             app.window().dispatch_event(WindowEvent::KeyPressRepeated {
                 text: Key::F11.into(),
             });
         }
+        menu_repeat::key_released(false);
         app.window().dispatch_event(WindowEvent::KeyReleased {
             text: Key::F11.into(),
         });
@@ -267,6 +274,9 @@ mod tests {
     #[test]
     fn f11_in_a_field_is_as_the_panes_keys_are() {
         let (app, _state, _worker) = develop_window();
+        // The title is on the Info tab.
+        app.set_panel_tab("Info".into());
+        crate::testing::settle(&app);
         let (at, size) = crate::testing::by_id(&app, "MetaSection::title-field");
         click(&app, at.x + size.width / 2.0, at.y + size.height / 2.0);
         type_text(&app, "Du");

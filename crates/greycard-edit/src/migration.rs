@@ -205,6 +205,23 @@ pub fn migrate(mut value: serde_json::Value) -> Result<serde_json::Value> {
                 detail.insert("dehaze".into(), amount.into());
             }
         }
+        // The effects had one switch for all three, `effects.enabled`,
+        // for a day of master before each had its own; a sidecar from
+        // then reads with all three as that switch was. Within version
+        // 10: it never shipped.
+        if let Some(effects) = obj.get_mut("effects").and_then(|e| e.as_object_mut())
+            && let Some(on) = effects.remove("enabled")
+            && on.as_bool() == Some(false)
+        {
+            for name in ["bloom", "halation", "diffusion"] {
+                let one = effects
+                    .entry(name)
+                    .or_insert_with(|| serde_json::Value::Object(Default::default()));
+                if let Some(one) = one.as_object_mut() {
+                    one.insert("enabled".into(), false.into());
+                }
+            }
+        }
         // Version 6 gave each body a baseline of its own
         // (`baseline::for_body`). An edit written before was made
         // against one number for every body and keeps it, so a picture
@@ -407,7 +424,7 @@ fn develops_nothing(obj: &serde_json::Map<String, serde_json::Value>) -> bool {
     // sharpen's iterations at twenty, and a picture's with its lens
     // corrections on.
     let [.., picture_then] = Edit::picture_defaults();
-    let raw_then = Edit::default().with_iterations_left_out();
+    let raw_then = Edit::default().with_left_out();
     [raw_then, picture_then].into_iter().any(|d| {
         edit.noise.learned_strength = d.noise.learned_strength;
         edit.develops_as(&d)
@@ -725,6 +742,36 @@ mod tests {
         assert_eq!(edit.detail.texture, 0.2);
     }
 
+    /// A sidecar from the day the effects had one switch reads with
+    /// each effect as it was: off, all three off and their settings
+    /// kept; on or not written, all three on. The old switch is not
+    /// written back.
+    #[test]
+    fn the_effects_one_switch_becomes_each_effects() {
+        let edit = Edit::from_json(
+            r#"{"version": 10, "effects": {"enabled": false,
+                "bloom": {"amount": 0.4}, "halation": {"hue": 20.0}}}"#,
+        )
+        .unwrap();
+        let fx = edit.effects;
+        assert!(!fx.bloom.enabled && !fx.halation.enabled && !fx.diffusion.enabled);
+        assert_eq!((fx.bloom.amount, fx.halation.hue), (0.4, 20.0));
+        assert_eq!(fx.diffusion.amount, 0.0);
+        assert!(fx.is_off() && fx.has_amount());
+        let json = edit.to_json();
+        assert!(!json.contains("\"effects\":{\"enabled\""), "{json}");
+        assert_eq!(Edit::from_json(&json).unwrap().effects, fx);
+        for on in [
+            r#"{"version": 10, "effects": {"enabled": true, "bloom": {"amount": 0.4}}}"#,
+            r#"{"version": 10, "effects": {"bloom": {"amount": 0.4}}}"#,
+        ] {
+            let fx = Edit::from_json(on).unwrap().effects;
+            assert!(fx.bloom.enabled && fx.halation.enabled && fx.diffusion.enabled);
+            assert_eq!(fx.bloom.amount, 0.4);
+            assert!(!fx.is_off());
+        }
+    }
+
     /// A sidecar from the days the dehaze sat at the top level of the
     /// edit keeps its amount, in the Detail section now, whether or
     /// not the sidecar had a Detail section of its own.
@@ -916,7 +963,7 @@ mod baselines {
         assert_eq!(seeded.light.baseline, None);
         assert_eq!(seeded.noise.learned_strength, 0.6);
         // A picture's default then had its lens corrections on.
-        let picture = serde_json::to_value(&Edit::picture_defaults()[3]).unwrap();
+        let picture = serde_json::to_value(&Edit::picture_defaults()[5]).unwrap();
         assert_eq!(written_before(&picture).light.baseline, None);
     }
 

@@ -10,7 +10,7 @@ use crate::{App, Shared, State, Thumb, grid, install_callbacks};
 mod by_label;
 
 // The helpers the render crate's tests share with these.
-pub(crate) use greycard_engine::testing::{linear_dng, monochrome_dng, scratch_dir};
+pub(crate) use greycard_engine::testing::{Scratch, linear_dng, monochrome_dng, scratch_dir};
 pub(crate) use greycard_render::testing::{bar_png, remove_dir_retry};
 
 thread_local! {
@@ -114,6 +114,29 @@ pub(crate) fn drawing_backend() {
     });
 }
 
+/// Enter Cull, or leave it to Develop when already active. From the grid,
+/// switches to Library's Cull loupe just as `cull-asked` does.
+pub(crate) fn cull_toggled(app: &App) {
+    let library = app.get_grid_open() && !app.get_lightbox();
+    if !library && app.get_cull_mode() {
+        app.invoke_cull_leave();
+        return;
+    }
+    if library && app.get_selected() >= 0 {
+        app.set_grid_open(false);
+    }
+    app.invoke_cull_asked();
+}
+
+/// Height of the top bar above the window body.
+pub(crate) const TOP_BAR: f32 = 40.0;
+
+/// Height of Library's toolbar with no filter section open.
+pub(crate) const LIBRARY_BAR: f32 = 40.0;
+
+/// Height of the filmstrip header bar.
+pub(crate) const STRIP_BAR: f32 = 34.0;
+
 /// An App with a folder of eleven frames on it, shown and
 /// focused, on a backend that opens no window.
 pub(crate) fn window(count: usize) -> App {
@@ -123,6 +146,13 @@ pub(crate) fn window(count: usize) -> App {
         format!("../../target/scratch/profiles-{}", std::process::id()),
     ));
     let app = App::new().expect("the window builds");
+    // The window's menus shut as the app's do, a test with no state
+    // of its own among them.
+    crate::panel::pop_menu::install(&app);
+    crate::panel::wire_globals(&app);
+    // Hide the drawn menu bar in tests so layout coordinates match macOS/Windows.
+    // Menu shortcuts are still matched by Slint.
+    app.set_menu_bar_drawn(false);
     // English, whatever the machine's locale, which Slint would pick
     // for its bundled catalogs on its own. `GREYCARD_TEST_LANG` names a
     // catalog to run the suite in instead: what fails then is a test
@@ -136,6 +166,8 @@ pub(crate) fn window(count: usize) -> App {
     let thumbs: Vec<Thumb> = (0..count)
         .map(|i| Thumb {
             name: format!("f{i:02}.CR3").into(),
+            stem: format!("f{i:02}").into(),
+            kind: "CR3".into(),
             image: slint::Image::default(),
             ..Default::default()
         })
@@ -149,10 +181,14 @@ pub(crate) fn window(count: usize) -> App {
     crate::panel::browser::strip_layout(&app);
     app.on_grid_tiles_top(grid::tiles_top);
     app.on_grid_common_pitch(grid::common_pitch);
+    app.on_elide_name(|name, avail, full| {
+        crate::panel::browser::middle_elide_name(name.as_str(), avail, full).into()
+    });
     app.on_lightbox_cell(crate::lightbox::cell);
     crate::panel::browser::tile_size(&app);
     // The sections in their first order, as a fresh install has them.
     crate::panel::order::show(&app, &Default::default());
+    crate::sidebars::show(&app);
     app.on_tab_panes(crate::panes::tab);
     app.on_bar_length(grid::bar_length);
     app.on_bar_offset(grid::bar_offset);
@@ -244,6 +280,25 @@ pub(crate) fn press(app: &App, key: impl Into<slint::SharedString>) {
         .dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
     app.window()
         .dispatch_event(WindowEvent::KeyReleased { text });
+    // Flush Slint `changed` handlers (used by menu keyboard navigation)
+    // without advancing mock time so timers do not fire early.
+    slint::platform::update_timers_and_animations();
+}
+
+/// A new mask with a Linear in hand on the Masks tab, the next drag
+/// placing it, as Shift+M makes one with a Radial.
+pub(crate) fn linear_in_hand(app: &App) {
+    app.invoke_mask_with("Linear".into());
+}
+
+/// `key` pressed with Ctrl held (Cmd on a Mac).
+pub(crate) fn press_ctrl(app: &App, key: impl Into<slint::SharedString>) {
+    let control = || slint::SharedString::from(slint::platform::Key::Control);
+    app.window()
+        .dispatch_event(WindowEvent::KeyPressed { text: control() });
+    press(app, key);
+    app.window()
+        .dispatch_event(WindowEvent::KeyReleased { text: control() });
 }
 
 /// `key` pressed with Shift held.
@@ -617,14 +672,30 @@ pub(crate) fn spoken_bounds(
     })
 }
 
-/// The entries of the menus up, top first: Slint draws a menu's
-/// entries itself, from the `MenuItem`s' titles, and gives them no
-/// id of ours, so an entry is known by its title in the window's
-/// language.
+/// The entries of the menus up, top first: the rows of the window's
+/// menus (`PopItem`, `PopSub`), each known by its words in the
+/// window's language.
 pub(crate) fn menu_entries(app: &App) -> Vec<i_slint_backend_testing::ElementHandle> {
-    let mut found = all_by_id(app, "MenuItemBase::label");
+    use i_slint_backend_testing::ElementHandle;
+    // Flush pending `changed` handlers without moving the pointer or clock.
+    slint::platform::update_timers_and_animations();
+    let mut found: Vec<ElementHandle> = ElementHandle::find_by_element_type_name(app, "PopItem")
+        .chain(ElementHandle::find_by_element_type_name(app, "PopSub"))
+        .collect();
     found.sort_by(|a, b| a.absolute_position().y.total_cmp(&b.absolute_position().y));
     found
+}
+
+pub(crate) fn downs_to(app: &App, title: &str, what: &str) -> usize {
+    let entries = menu_entries(app);
+    let at = entries
+        .iter()
+        .position(|e| e.accessible_label().as_deref() == Some(title))
+        .unwrap_or_else(|| panic!("no {title:?} in {what}"));
+    entries[..=at]
+        .iter()
+        .filter(|e| e.accessible_enabled().unwrap_or(true))
+        .count()
 }
 
 /// The device's texture limit, in physical pixels, that a menu's
@@ -638,16 +709,70 @@ pub(crate) const TEXTURE_LIMIT: f32 = 16_384.0;
 /// menu's entries in the popup's own coordinates, where a pointer
 /// would miss them.
 pub(crate) fn open_submenu(app: &App, title: &str) {
+    use i_slint_backend_testing::ElementHandle;
     use slint::platform::Key;
-    let downs = menu_entries(app)
-        .iter()
-        .position(|e| e.accessible_label().as_deref() == Some(title))
-        .unwrap_or_else(|| panic!("no {title:?} in the menu"))
-        + 1;
+    let row = |app: &App| {
+        menu_entries(app)
+            .into_iter()
+            .find(|e| e.accessible_label().as_deref() == Some(title))
+    };
+    if row(app).is_some() {
+        for _ in 0..downs_to(app, title, "the menu") {
+            press(app, Key::DownArrow);
+        }
+    } else {
+        // Row starts below the scrollable viewport: step Down until it scrolls fully in.
+        let flick = ElementHandle::find_by_element_id(app, "PopMenu::flick")
+            .next()
+            .expect("a menu up");
+        let foot = flick.absolute_position().y + flick.size().height;
+        let reached = |app: &App| {
+            row(app).is_some_and(|r| r.absolute_position().y + r.size().height <= foot + 0.5)
+        };
+        for _ in 0..200 {
+            press(app, Key::DownArrow);
+            if reached(app) {
+                break;
+            }
+        }
+        assert!(reached(app), "no {title:?} in the menu");
+    }
+    press(app, Key::RightArrow);
+}
+
+/// The foot of a menu entry from the top of its menu's card: the
+/// menus' popups cover the window, so its place in the window less the
+/// card's.
+pub(crate) fn menu_entry_foot(app: &App, e: &i_slint_backend_testing::ElementHandle) -> f32 {
+    let y = e.absolute_position().y;
+    let top = i_slint_backend_testing::ElementHandle::find_by_element_id(app, "PopMenu::card")
+        .map(|c| {
+            (
+                c.absolute_position().y,
+                c.absolute_position().y + c.size().height,
+            )
+        })
+        .filter(|(top, foot)| *top <= y && y < *foot)
+        .map(|(top, _)| top)
+        .fold(f32::MIN, f32::max);
+    y + e.size().height - top
+}
+
+/// Open `section`'s `+` menu by clicking its button and activate `msgid`
+/// with keyboard navigation (the testing backend positions popup items
+/// outside normal pointer hit coordinates).
+pub(crate) fn choose_add(app: &App, section: &str, msgid: &str) {
+    use slint::platform::Key;
+    let (at, size) = section_bounds(app, section, "Section::add-button");
+    click(app, at.x + size.width / 2.0, at.y + size.height / 2.0);
+    settle(app);
+    let title = crate::i18n::text(msgid);
+    let downs = downs_to(app, &title, &format!("{section}'s + menu"));
     for _ in 0..downs {
         press(app, Key::DownArrow);
     }
-    press(app, Key::RightArrow);
+    press(app, Key::Return);
+    settle(app);
 }
 
 /// How many entries of the menus up have a title starting `prefix`:
@@ -660,7 +785,7 @@ pub(crate) fn menu_entries_starting(app: &App, prefix: &str) -> usize {
 }
 
 /// The height of a menu of `named` names from a list and `own` rows of
-/// its own, in physical pixels at the window's scale: its rows, fluent's
+/// its own, in physical pixels at the window's scale: its rows
 /// (`MenuFit.row`), and two more for its frame's margins and its
 /// shadow, all of which go into the shadow's texture.
 pub(crate) fn menu_surface(app: &App, named: usize, own: usize) -> f32 {
@@ -730,7 +855,8 @@ fn in_panel_view(
     // a view at a time from the top until the control is there, then
     // to where it is well inside the view.
     scroll_to(0.0);
-    for _ in 0..40 {
+    // Steps enough for every section open in the shortest window.
+    for _ in 0..80 {
         if let Some(element) = find() {
             let (at, size) = (element.absolute_position(), element.size());
             // Above the view (the tab bar, the pinned list): there
@@ -874,10 +1000,9 @@ pub(crate) fn strip_cell(app: &App, i: usize) -> (f32, f32) {
         .height;
     (
         left + width / 2.0 - app.get_strip_scroll(),
-        height - app.get_strip_h()
-            + crate::strip::PAD
-            + crate::strip::RING
-            + app.get_strip_photo() / 2.0,
+        // The room over the cells, a cell's top line and its gap, then
+        // the ring.
+        height - app.get_strip_h() + 6.0 + 18.0 + crate::strip::RING + app.get_strip_photo() / 2.0,
     )
 }
 
@@ -1063,6 +1188,27 @@ pub(crate) fn slider_field(app: &App, id: &str) -> (slint::LogicalPosition, slin
         .unwrap_or_else(|| panic!("{id} has its value field"))
 }
 
+/// One end's handle of the panel range slider `id` (as
+/// `AdjustmentsSection::depth-slider`), `low` or `high`, scrolled
+/// into the panel's view: what a screen reader meets as a slider of
+/// its own, and where a press grabs that end.
+pub(crate) fn range_end(app: &App, id: &str, end: &str) -> i_slint_backend_testing::ElementHandle {
+    by_id(app, id);
+    i_slint_backend_testing::ElementHandle::find_by_element_id(app, id)
+        .find_map(|e| {
+            e.query_descendants()
+                .match_id(format!("RangeSlider::{end}-handle"))
+                .find_first()
+        })
+        .unwrap_or_else(|| panic!("{id} has its {end} handle"))
+}
+
+/// The middle of [`range_end`]'s handle.
+pub(crate) fn range_end_at(app: &App, id: &str, end: &str) -> (f32, f32) {
+    let (at, size) = bounds_of(&range_end(app, id, end));
+    (at.x + size.width / 2.0, at.y + size.height / 2.0)
+}
+
 /// A point on the label of the panel slider `id`, scrolled into the
 /// panel's view: a press there focuses it and moves nothing.
 pub(crate) fn slider_label(app: &App, id: &str) -> (f32, f32) {
@@ -1086,7 +1232,47 @@ pub(crate) fn click_id(app: &App, id: &str) {
 }
 
 /// The panel's tabs, as the row `App::panel-tabs` lists its options.
-pub(crate) const PANEL_TABS: [&str; 4] = ["Develop", "Crop", "Masks", "Retouch"];
+pub(crate) const PANEL_TABS: [&str; 5] = ["Develop", "Crop", "Masks", "Retouch", "Effects"];
+
+/// The module strip's button for workspace `name` ("library", "develop"),
+/// if it is drawn.
+pub(crate) fn workspace_tab(
+    app: &App,
+    name: &str,
+) -> Option<i_slint_backend_testing::ElementHandle> {
+    all_by_id(app, "StripIcon::root")
+        .into_iter()
+        .find(|t| key_of(t).as_deref() == Some(name))
+}
+
+/// The workspace tab `name` clicked at its middle.
+pub(crate) fn click_workspace_tab(app: &App, name: &str) {
+    let t = workspace_tab(app, name).unwrap_or_else(|| panic!("a {name} tab"));
+    let (at, size) = (t.absolute_position(), t.size());
+    click(app, at.x + size.width / 2.0, at.y + size.height / 2.0);
+}
+
+/// Library's loupe (culling), opened by `E` from Library's grid, or
+/// Library as it was left in its Loupe or Compare, with Library's right
+/// sidebar open (the test window folds it by default for grid tests).
+pub(crate) fn open_loupe(app: &App) {
+    if !app.get_grid_open() && !app.get_cull_mode() {
+        app.invoke_workspace_asked("library".into());
+        settle(app);
+    }
+    // E in Compare is the Loupe on one frame: Compare stays.
+    if app.get_grid_open() || !app.get_cull_mode() {
+        press(app, "e");
+        settle(app);
+    }
+    app.set_right_hidden(false);
+    settle(app);
+}
+
+/// Whether the workspace tab `name` is the one checked.
+pub(crate) fn workspace_tab_on(app: &App, name: &str) -> Option<bool> {
+    workspace_tab(app, name).and_then(|t| t.accessible_checked())
+}
 
 /// The option `option` of the `Segmented` row `id`, by the option
 /// itself (its code, not its words), which is the key of its segment:
@@ -1099,6 +1285,21 @@ pub(crate) fn segment(
     app.window().dispatch_event(WindowEvent::PointerMoved {
         position: slint::LogicalPosition::new(0.0, 0.0),
     });
+    if id == "App::panel-tabs" {
+        let key = match option {
+            "Develop" => "edit",
+            "Crop" => "crop",
+            "Masks" => "masks",
+            "Retouch" => "remove",
+            "Effects" => "effects",
+            "Film" => "film",
+            "Info" => "info",
+            other => other,
+        };
+        let e = keyed(app, "StripIcon::root", key)
+            .unwrap_or_else(|| panic!("StripIcon::root has its tool {key:?} (for {option:?})"));
+        return bounds_of(&e);
+    }
     let mut found: Vec<_> = i_slint_backend_testing::ElementHandle::find_by_element_id(app, id)
         .flat_map(|row| {
             row.query_descendants()
@@ -1143,15 +1344,6 @@ pub(crate) fn click_panel_tab(app: &App, tab: &str) {
     click(app, at.x + size.width / 2.0, at.y + size.height / 2.0);
 }
 
-/// Whether the control `id` is pressed, as a screen reader is told;
-/// `None` when there is no such control.
-pub(crate) fn pressed_id(app: &App, id: &str) -> Option<bool> {
-    count_id(app, id);
-    i_slint_backend_testing::ElementHandle::find_by_element_id(app, id)
-        .next()
-        .and_then(|e| e.accessible_checked())
-}
-
 /// How many elements anywhere in the window have the id `id`, as
 /// [`count_labeled`] counts by a label: whether a control the layout
 /// means to show is there.
@@ -1160,4 +1352,23 @@ pub(crate) fn count_id(app: &App, id: &str) -> usize {
         position: slint::LogicalPosition::new(0.0, 0.0),
     });
     i_slint_backend_testing::ElementHandle::find_by_element_id(app, id).count()
+}
+
+/// The newest toast's words, empty with none up: where a finished
+/// action's words are said (`panel::plate`).
+pub(crate) fn toast(app: &App) -> String {
+    use slint::Model;
+    let items = app.global::<crate::ToastState>().get_items();
+    let last = items.row_count().checked_sub(1);
+    last.and_then(|row| items.row_data(row))
+        .map(|t| t.text.to_string())
+        .unwrap_or_default()
+}
+
+/// The newest toast's kind, None with none up.
+pub(crate) fn toast_kind(app: &App) -> Option<crate::ToastKind> {
+    use slint::Model;
+    let items = app.global::<crate::ToastState>().get_items();
+    let last = items.row_count().checked_sub(1)?;
+    items.row_data(last).map(|t| t.kind)
 }

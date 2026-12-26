@@ -47,6 +47,9 @@ fn a_picture_the_card_has_no_room_for_goes_up_reduced() {
     let (w, h) = (2560usize, 1600usize);
     let halves = Halves::from_image(&marked(w, h, (1200, 700)), None);
     let mut renderer = Renderer::new(&device, &queue);
+    // The shortage's while is wall clock: held until expired below, so
+    // a slow draw between does not outlast it.
+    renderer.shortage.hold();
     renderer.refuse_upload_from = (w * h) as u64;
     assert!(renderer.upload(&halves));
     let texture = renderer.developed().expect("a picture up");
@@ -328,6 +331,7 @@ fn a_picture_past_the_devices_textures_draws_reduced_in_its_own_geometry() {
             }],
             ..Default::default()
         },
+        aspect: 1.0,
         enabled: true,
         rasters: Vec::new(),
         refined: None,
@@ -471,6 +475,7 @@ fn a_tall_frames_raster_goes_up_within_every_devices_textures() {
             }],
             ..Default::default()
         },
+        aspect: 1.0,
         enabled: true,
         rasters: vec![Some(raster)],
         refined: None,
@@ -621,6 +626,7 @@ fn a_picture_that_fits_draws_byte_for_byte_as_before() {
                         .collect(),
                     ..Default::default()
                 },
+                aspect: 1.0,
                 enabled: true,
                 rasters: Vec::new(),
                 refined: None,
@@ -775,6 +781,9 @@ fn a_reduced_picture_draws_each_box_where_the_whole_picture_has_it() {
     let Some((big, big_queue)) = device("the whole picture for the drift") else {
         return;
     };
+    // One renderer a device, put to every case: building one compiles
+    // the shader, seconds on a software GPU.
+    let mut big = Renderer::new(&big, &big_queue);
     for (w, h, k) in [
         (701usize, 233usize, 3usize),
         (700, 311, 3),
@@ -796,6 +805,7 @@ fn a_reduced_picture_draws_each_box_where_the_whole_picture_has_it() {
         else {
             return;
         };
+        let mut small = Renderer::new(&small, &small_queue);
         // Boxes: near the near edge, the middle, and near the far one
         // (the measure's window of two boxes each side inside the
         // picture), each way.
@@ -832,8 +842,7 @@ fn a_reduced_picture_draws_each_box_where_the_whole_picture_has_it() {
                 (w as f32 / 2.0, mid)
             };
             for zoom in [1.0f32, 3.0] {
-                let centroid = |d: &gpu::Device, q: &gpu::Queue| {
-                    let mut r = Renderer::new(d, q);
+                let centroid = |r: &mut Renderer| {
                     r.upload(&halves);
                     let v = view_of(w, h, zoom, center);
                     let n = 64u32;
@@ -859,8 +868,8 @@ fn a_reduced_picture_draws_each_box_where_the_whole_picture_has_it() {
                     // In the picture's pixels from the box's center.
                     ((s / m) - f64::from(n) / 2.0) / f64::from(zoom)
                 };
-                let whole = centroid(&big, &big_queue);
-                let reduced = centroid(&small, &small_queue);
+                let whole = centroid(&mut big);
+                let reduced = centroid(&mut small);
                 let what = format!(
                     "{w}x{h} k {k}, {} box {at}, zoom {zoom}",
                     if vertical { "column" } else { "row" }
@@ -876,8 +885,7 @@ fn a_reduced_picture_draws_each_box_where_the_whole_picture_has_it() {
             }
             // The pick at the box's middle reads it bright, and just
             // past it dark.
-            let mut r = Renderer::new(&small, &small_queue);
-            r.upload(&halves);
+            small.upload(&halves);
             let (inside, past) = if vertical {
                 (
                     (lo as i64 + k as i64 / 2, h as i64 / 2),
@@ -889,9 +897,131 @@ fn a_reduced_picture_draws_each_box_where_the_whole_picture_has_it() {
                     (w as i64 / 2, lo as i64 + k as i64),
                 )
             };
-            let read = |(x, y): (i64, i64)| r.sample(x, y, 0).unwrap().expect("on it")[0];
+            let read = |(x, y): (i64, i64)| small.sample(x, y, 0).unwrap().expect("on it")[0];
             assert!(read(inside) > 0.8, "{w}x{h} box {at}: the pick inside");
             assert!(read(past) < 0.1, "{w}x{h} box {at}: the pick past it");
+        }
+    }
+}
+
+/// Peaking's floor on a picture gone up reduced: each texel covers
+/// twice the zoom's display pixels, so at 1:1 the floor is the one for
+/// twice (its lowest) and not 1:1's, and the device paints what the
+/// CPU reference paints at that zoom. A soft wave the 1:1 floor would
+/// leave bare paints.
+#[test]
+fn peaking_on_a_reduced_picture_takes_the_texels_spread() {
+    let Some((device, queue)) = small_device("peaking on a reduced picture", 256) else {
+        return;
+    };
+    let (w, h) = (512usize, 320usize);
+    let mut data = Vec::with_capacity(w * h * 3);
+    for y in 0..h {
+        for x in 0..w {
+            let v = 0.2 + 0.08 * (x as f32 * 0.5).sin() * (y as f32 * 0.5).sin();
+            data.extend_from_slice(&[v, v, v]);
+        }
+    }
+    let image = WorkingImage {
+        width: w,
+        height: h,
+        data,
+    };
+    let mut renderer = Renderer::new(&device, &queue);
+    assert!(renderer.upload(&Halves::from_image(&image, None)));
+    assert_eq!(renderer.reduced_by(), 2);
+    let (vw, vh) = (240u32, 150u32);
+    let mut view = view_of(w, h, 1.0, (w as f32 / 2.0, h as f32 / 2.0));
+    let off = renderer.render(vw, vh, &view).0;
+    let off = renderer.read_back(&off).unwrap();
+    view.peaking = Some([1.0, 0.0, 1.0]);
+    let on = renderer.render(vw, vh, &view).0;
+    let on = renderer.read_back(&on).unwrap();
+    let base: Vec<[u8; 4]> = off.pixels().map(|p| p.0).collect();
+    let rect = shown_rect(&view, (0, 0, vw, vh)).expect("the picture is shown");
+    let spread = crate::peaking::reference(&base, vw, vh, &[rect], &[2.0]);
+    let at_one = crate::peaking::reference(&base, vw, vh, &[rect], &[1.0]);
+    let got: Vec<bool> = on
+        .pixels()
+        .zip(off.pixels())
+        .map(|(a, b)| a != b && a.0 == [255, 0, 255, 255])
+        .collect();
+    let painted = got.iter().filter(|&&g| g).count();
+    assert!(painted > 0, "nothing painted");
+    assert!(spread != at_one, "the two floors paint alike here");
+    assert_eq!(
+        spread.iter().zip(&got).filter(|(a, b)| a != b).count(),
+        0,
+        "the device against the CPU at the texels' spread"
+    );
+
+    // The same of the loupe's tile, an encoded picture gone up reduced.
+    let bytes: Vec<u8> = image
+        .data
+        .chunks(3)
+        .flat_map(|c| {
+            let v = (greycard_core::color::srgb_encode(c[0]) * 255.0).round() as u8;
+            [v, v, v, 255]
+        })
+        .collect();
+    let texture = renderer.encoded_texture(w as u32, h as u32, &bytes);
+    assert_eq!(texture.width(), w as u32 / 2);
+    let tile = |view: &View| Tile {
+        texture: &texture,
+        full: (w as u32, h as u32),
+        view: view.clone(),
+        rect: (0, 0, vw, vh),
+    };
+    let view = view_of(w, h, 1.0, (w as f32 / 2.0, h as f32 / 2.0));
+    let off = renderer.render_encoded(vw, vh, [0.0; 3], &[tile(&view)], None);
+    let off = renderer.read_back(&off).unwrap();
+    let on = renderer.render_encoded(vw, vh, [0.0; 3], &[tile(&view)], Some([1.0, 0.0, 1.0]));
+    let on = renderer.read_back(&on).unwrap();
+    let base: Vec<[u8; 4]> = off.pixels().map(|p| p.0).collect();
+    let rect = shown_rect(&view, (0, 0, vw, vh)).expect("the picture is shown");
+    let spread = crate::peaking::reference(&base, vw, vh, &[rect], &[2.0]);
+    let at_one = crate::peaking::reference(&base, vw, vh, &[rect], &[1.0]);
+    let got: Vec<bool> = on
+        .pixels()
+        .zip(off.pixels())
+        .map(|(a, b)| a != b && a.0 == [255, 0, 255, 255])
+        .collect();
+    assert!(got.iter().any(|&g| g), "the tile: nothing painted");
+    assert!(
+        spread != at_one,
+        "the tile: the two floors paint alike here"
+    );
+    assert_eq!(
+        spread.iter().zip(&got).filter(|(a, b)| a != b).count(),
+        0,
+        "the tile: the device against the CPU at the texels' spread"
+    );
+}
+
+/// The engine's reduce of a held slider's picture
+/// (`greycard_render::reduce::reduce_to_cover`) is the viewport's own of
+/// a picture past the device ([`reduce::plane`]), to the rounding of the
+/// sums, at sides the factor divides and at ones it does not: so its
+/// texture is read at the factor it was made by, each texel where its
+/// block is.
+#[test]
+fn the_engine_s_held_reduce_is_the_viewport_s() {
+    for (w, h) in [(60usize, 40usize), (61, 43), (47, 64)] {
+        let image = WorkingImage {
+            width: w,
+            height: h,
+            data: (0..w * h * 3)
+                .map(|i| (i * 37 % 101) as f32 / 101.0)
+                .collect(),
+        };
+        for k in [2usize, 3, 5] {
+            let got = greycard_render::reduce::reduce_to_cover(&image, k);
+            let want = reduce::plane::<f32, 3>(&image.data, w, h, k, |v| v, |v| v);
+            let size = reduce::reduced_size(w as u32, h as u32, k as u32);
+            assert_eq!((got.width as u32, got.height as u32), size);
+            for (a, b) in got.data.iter().zip(&want) {
+                assert!((a - b).abs() < 1e-6, "{w}x{h} by {k}: {a}, {b}");
+            }
         }
     }
 }

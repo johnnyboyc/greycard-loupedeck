@@ -29,8 +29,15 @@ struct Tones {
     hover: color,
     hover-veil: color,
     pressed: color,
+    head: color,
+    head-hover: color,
+    head-control: color,
+    head-control-pressed: color,
+    section-body: color,
+    section-divider: color,
     border: color,
     border-strong: color,
+    border-on-tint: color,
     sheet: color,
     text: color,
     text-secondary: color,
@@ -98,20 +105,21 @@ export global LabelColumn {
         clamp(least + panel-width - 320px, least, most));
 }
 
-// How many of a list's names a menu shows. Slint's menus (1.19)
-// neither scroll nor stop at the window's edge, and femtovg draws a
-// menu's shadow into a texture the whole menu's size: a menu of
+// How many of a list's names a menu shows. femtovg draws a menu's
+// (`PopMenu`) shadow into a texture the whole menu's size: a menu of
 // hundreds of names asked the device for a texture taller than its
 // limit, and the window ended. A menu fed from a list shows as many
 // as the window's height holds beside the menu's own rows, so its
 // shadow's texture is no taller than the window, whose own surface the
 // device already holds under that limit. The window sets
-// `window-height` as it changes.
+// `window-height` and `window-width` as they change.
 export global MenuFit {
     in-out property <length> window-height: 800px;
-    /// A row of the style's menus, fluent's; a separator (9 px) is
+    /// For a submenu to open to the left when it does not fit.
+    in-out property <length> window-width: 1280px;
+    /// A row of the window's menus (`PopItem`). A separator (9 px) is
     /// counted as one.
-    out property <length> row: 32px;
+    out property <length> row: 24px;
     /// The names a menu shows beside `others` rows of its own: two
     /// rows' room kept for the frame's margins and its shadow, and one
     /// name at the least.
@@ -130,7 +138,9 @@ export global Theme {
     property <Tones> charcoal: {
         canvas: #0f0f0f, base: #171717, surface: #1e1e1e, raised: #262626,
         hover: #2e2e2e, hover-veil: #ffffff0d, pressed: #353535,
-        border: #303030, border-strong: #3d3d3d, sheet: #232323,
+        head: #2b2b2b, head-hover: #333333, head-control: #3d3d3d, head-control-pressed: #464646,
+        section-body: #232323, section-divider: #121212,
+        border: #303030, border-strong: #3d3d3d, border-on-tint: #5e5e5e, sheet: #232323,
         text: #ececec, text-secondary: #a9a9a9, text-muted: #737373,
         text-strong: #ffffff,
         accent: #6ea8ff, accent-hover: #8dbbff, accent-pressed: #5b95ec,
@@ -145,7 +155,9 @@ export global Theme {
     property <Tones> grey: {
         canvas: #2a2a2a, base: #333333, surface: #3b3b3b, raised: #444444,
         hover: #4c4c4c, hover-veil: #ffffff10, pressed: #555555,
-        border: #4e4e4e, border-strong: #5c5c5c, sheet: #404040,
+        head: #4a4a4a, head-hover: #525252, head-control: #5c5c5c, head-control-pressed: #656565,
+        section-body: #404040, section-divider: #2a2a2a,
+        border: #4e4e4e, border-strong: #5c5c5c, border-on-tint: #7c7c7c, sheet: #404040,
         text: #f2f2f2, text-secondary: #c2c2c2, text-muted: #909090,
         text-strong: #ffffff,
         accent: #6ea8ff, accent-hover: #8dbbff, accent-pressed: #5b95ec,
@@ -153,14 +165,16 @@ export global Theme {
         accent-dark-muted: #174a9666, selection-ring: #6ea8ff99,
         fill: #6ea8ff, accent-text: #6ea8ff,
         selection: #6ea8ff26, focus-ring: #6ea8ff99,
-        warn-red: #e0645c, warn-yellow: #dcb63c, ok-green: #55b46e,
+        warn-red: #f29a93, warn-yellow: #dcb63c, ok-green: #55b46e,
         scrollbar-thumb: #b0b0b0, scrollbar-thumb-hover: #d4d4d4,
         scrollbar-track: #474747, scrollbar-track-rest: #474747,
     };
     property <Tones> light-palette: {
         canvas: #b0b0b0, base: #c4c4c4, surface: #d4d4d4, raised: #e2e2e2,
         hover: #c8c8c8, hover-veil: #00000010, pressed: #bcbcbc,
-        border: #bababa, border-strong: #a4a4a4, sheet: #cbcbcb,
+        head: #ececec, head-hover: #f5f5f5, head-control: #d4d4d4, head-control-pressed: #c6c6c6,
+        section-body: #dcdcdc, section-divider: #b4b4b4,
+        border: #bababa, border-strong: #a4a4a4, border-on-tint: #8a8a8a, sheet: #cbcbcb,
         text: #161616, text-secondary: #444444, text-muted: #666666,
         text-strong: #000000,
         accent: #6ea8ff, accent-hover: #8dbbff, accent-pressed: #5b95ec,
@@ -178,7 +192,9 @@ export global Theme {
     property <Tones> lambda: {
         canvas: #0f0f0f, base: #171717, surface: #1e1e1e, raised: #262626,
         hover: #2e2e2e, hover-veil: #ffffff0d, pressed: #353535,
-        border: #303030, border-strong: #3d3d3d, sheet: #232323,
+        head: #2b2b2b, head-hover: #333333, head-control: #3d3d3d, head-control-pressed: #464646,
+        section-body: #232323, section-divider: #121212,
+        border: #303030, border-strong: #3d3d3d, border-on-tint: #5e5e5e, sheet: #232323,
         text: #ececec, text-secondary: #a9a9a9, text-muted: #737373,
         text-strong: #ffffff,
         accent: #fb7e14, accent-hover: #fc9a48, accent-pressed: #e86b01,
@@ -207,8 +223,25 @@ export global Theme {
     // where `hover` itself (opaque) would hide it. Grid cells only.
     out property <color> hover-veil: now.hover-veil;
     out property <color> pressed: now.pressed;
+    // A section's header: a band two steps above the panel, a step
+    // lighter again under the pointer, and the fills of the buttons on
+    // it, which must show on the lit band too.
+    out property <color> head: now.head;
+    out property <color> head-hover: now.head-hover;
+    out property <color> head-control: now.head-control;
+    out property <color> head-control-pressed: now.head-control-pressed;
+    /// An open section's body: half a step over the panel, under its
+    /// header's band, so the open section reads as one raised region
+    /// with no box drawn round it.
+    out property <color> section-body: now.section-body;
+    /// The line under every section, open or folded: darker than the
+    /// panel, a groove between the bands, not another edge.
+    out property <color> section-divider: now.section-divider;
     out property <color> border: now.border;
     out property <color> border-strong: now.border-strong;
+    /// A ring on a tinted surface, such as a banner's buttons: a step
+    /// past border-strong, so it holds over the tint.
+    out property <color> border-on-tint: now.border-on-tint;
     // The grid's sheet, behind the thumbnails: a grey between the
     // panels and a control, so the contact sheet reads as part of the
     // window rather than a hole in it, and still quiet enough that a
@@ -223,7 +256,7 @@ export global Theme {
     // A step past `text`: a slider's handle held down.
     out property <color> text-strong: now.text-strong;
     // Words, and a bar's track, on a dark plate over the picture (the
-    // status, a thumbnail's badges, and the viewport's edge arrows):
+    // status and a thumbnail's badges):
     // the plate is the same in every theme, so they are too.
     out property <color> over-text: #ececec;
     out property <color> over-text-secondary: #a9a9a9;
@@ -294,20 +327,35 @@ export global Theme {
     out property <color> label-green: #55b46e;
     // Red, yellow, and green as words (a warning, a missing file, a
     // match): the labels' colors on the dark themes, darker on Light
-    // to read on its surfaces.
+    // to read on its surfaces. Grey's red is lighter, 4.6:1 on a
+    // button's ground and 5.2:1 on its panel, where the label's red
+    // was 2.9:1 and 3.3:1.
     out property <color> warn-red: now.warn-red;
+    // A button filled with red, and the ink over it: the label's red
+    // under dark ink on the dark themes (5.6:1), Light's darker red
+    // under white (7.3:1), where the dark ink was 2.6:1.
+    out property <color> warn-fill: root.light ? now.warn-red : root.label-red;
+    out property <color> on-warn: root.light ? #ffffff : root.on-accent;
+    // Excluded-item background tint and resting reject-icon tint derived from
+    // `warn-red` so contrast adapts to both dark and Light themes.
+    out property <color> danger-surface: now.warn-red.with-alpha(0.16);
+    out property <color> danger-muted: now.warn-red.with-alpha(0.73);
     out property <color> warn-yellow: now.warn-yellow;
     out property <color> ok-green: now.ok-green;
     out property <color> label-blue: #5b9ce6;
     out property <color> label-purple: #a179dd;
 
-    // How far a labeled grid cell's plate tints toward its color
-    // label: a quarter of the way, so five labels are tellable apart
-    // without the grid becoming a quilt. The selection's and the
-    // hover's ground go over the tint, not through a stronger mix of
-    // it, so a chosen or hovered labeled tile still carries the same
-    // cue an unlabeled one does.
-    out property <float> plate-tint-mix: 0.25;
+    // The shadow under a floating menu.
+    out property <color> shadow-md: #00000060;
+
+    // How far a labeled cell's plate, the grid's and the strip's, tints
+    // toward its color label: 15% of the way, so five labels are
+    // tellable apart without the grid becoming a quilt or the frame
+    // round a picture shifting how its colors read. The hover's ground
+    // goes over the tint, not through a stronger mix of it, so a
+    // hovered labeled cell still carries the same cue an unlabeled one
+    // does.
+    out property <float> plate-tint-mix: 0.15;
 
     /// The color label's color (1 to 5), or transparent for none.
     public pure function label-color(label: int) -> color {
@@ -345,12 +393,27 @@ export global Theme {
     out property <length> space-4: 16px;
     out property <length> space-5: 24px;
     out property <length> space-6: 32px;
+    /// A section's header band.
+    out property <length> section-head: 28px;
 
     // Radii and control sizes.
+    /// The face a folder or file path is set in, so it reads as one
+    /// and not as a sentence. Set at the start to the system's own fixed face.
+    in-out property <string> path-font: "Menlo";
     out property <length> radius-sm: 4px;
     out property <length> radius-md: 6px;
     out property <length> radius-lg: 10px;
     out property <length> control-height: 28px;
+    /// The height every input shares: a field, a list, a row of options
+    /// (one of several rows takes this each, less the row's own edge).
+    out property <length> input-height: 32px;
+    /// An input's in a panel's row, as tall as the choices there.
+    out property <length> input-height-compact: 26px;
+    /// The size an input's own words are set in, and the room it keeps
+    /// each side of them.
+    out property <length> input-font: 14px;
+    out property <length> input-side: 12px;
+    out property <length> control-height-sm: 22px;
     out property <length> icon: 16px;
     out property <duration> quick: 80ms;
     // The scroll bar's band over a list's right edge, whether or not
@@ -370,4 +433,28 @@ export global Theme {
     out property <color> scrollbar-thumb-hover: now.scrollbar-thumb-hover;
     out property <color> scrollbar-track: now.scrollbar-track;
     out property <color> scrollbar-track-rest: now.scrollbar-track-rest;
+    /// Width of the left and right strips, and height of the top bar.
+    out property <length> sidebar-strip: 48px;
+    /// The top bar's height: a little under the strips' width, its
+    /// buttons the strips' size with less room over and under them.
+    out property <length> top-bar: 40px;
+    /// Library's toolbar's row, its foot's line included: the top
+    /// bar's height, its controls with less room over and under them.
+    out property <length> library-bar: 40px;
+    /// Button and icon sizes shared by the strips and top bar.
+    out property <length> strip-button: 36px;
+    out property <length> strip-icon: 20px;
+    /// Collapsed panel expand handle thickness.
+    out property <length> edge-handle: 14px;
+    /// A banner over the picture: the top bar's height, its buttons
+    /// the toolbar's size.
+    out property <length> banner: 40px;
+}
+
+/// Animation easings. Separate from `Theme` because Rust binds `Theme` and
+/// Slint easings cannot cross the FFI boundary.
+export global Motion {
+    out property <easing> glide: ease-out-quad;
+    /// How long a rule or a control takes to fade in or out.
+    out property <duration> fade: 300ms;
 }

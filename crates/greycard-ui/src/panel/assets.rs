@@ -42,7 +42,9 @@ pub(crate) fn offer_lenses_once(st: &mut State, app: &App) {
 
 /// The first line of the lens profiles' unprompted offer.
 pub(crate) fn lenses_why() -> String {
-    tr!("No lens profiles installed; lenses aren't corrected.")
+    tr!(
+        "Lens profiles correct distortion, dark corners, and color fringes. None are installed yet."
+    )
 }
 
 /// Open the download sheet for the lens database: `unprompted` when
@@ -51,10 +53,12 @@ pub(crate) fn offer_lenses(st: &mut State, app: &App, unprompted: bool) {
     st.sheets.fetch = Some(Fetch::Lenses);
     app.set_fetch_title(tr!("Download the lens profiles?").into());
     let details = tr!(
-        "The lensfun database, about {size} KB from {host}.
+        "The lensfun database: about {size} KB from {host}.
 License: {license} ({url}).
 Kept in {kept_in}.",
         size = greycard_lens::store::APPROX_BYTES / 1000,
+        // Where the download comes from, by its host; the link under
+        // it is the database's own page.
         host = greycard_lens::store::SOURCES[0]
             .split('/')
             .nth(2)
@@ -63,7 +67,7 @@ Kept in {kept_in}.",
         license = greycard_lens::store::LICENSE.0,
         url = greycard_lens::store::LICENSE.1,
         kept_in = greycard_lens::Store::user().map_or_else(
-            |_| tr!("no cache directory"),
+            |_| tr!("no cache folder"),
             |s| s.root().display().to_string()
         ),
     );
@@ -77,12 +81,23 @@ Kept in {kept_in}.",
     app.set_fetch_text(text.into());
     app.set_fetch_note(
         if unprompted {
-            tr!("Their own license. Not now won't ask again; it's also in LENS.")
+            tr!("They can also be downloaded later, in the Lens section.")
         } else {
-            tr!("Their own license.")
+            String::new()
         }
         .into(),
     );
+    // Unasked, declining is for good, and the button says so.
+    app.set_fetch_no(
+        if unprompted {
+            tr!("Do not ask again")
+        } else {
+            tr!("Not now")
+        }
+        .into(),
+    );
+    // The database's own site, to read about it before saying yes.
+    app.set_fetch_link(greycard_lens::store::HOME.into());
     app.set_fetch_open(true);
 }
 
@@ -157,7 +172,7 @@ pub(crate) fn offered(
     app.set_fetch_note(
         if falls_back {
             tr!(
-                "Your Subject model runs on the CPU here; a GPU version is {size} MB. {note}",
+                "The Subject model runs on the CPU here; a GPU version is {size} MB. {note}",
                 size = mb(model.bytes()),
                 note = note
             )
@@ -167,6 +182,8 @@ pub(crate) fn offered(
         .into(),
     );
     app.set_fetch_title(tr!("Download {name}?", name = model.name).into());
+    app.set_fetch_no(tr!("Not now").into());
+    app.set_fetch_link("".into());
     app.set_fetch_text(
         tr!(
             "{size} MB from {host}.
@@ -182,7 +199,7 @@ Kept in {kept_in}.",
             license = model.license.name,
             url = model.license.url,
             kept_in = st.develop.store.as_ref().map_or_else(
-                || tr!("no cache directory"),
+                || tr!("no cache folder"),
                 |s| s.root().display().to_string()
             ),
         )
@@ -276,6 +293,8 @@ pub(crate) fn offer_runtime(
     };
     st.sheets.fetch = Some(Fetch::Runtime(why, next));
     app.set_fetch_title(runtime_title().into());
+    app.set_fetch_no(tr!("Not now").into());
+    app.set_fetch_link("".into());
     let reason = why.reason();
     let mut chars = reason.chars();
     let reason = chars
@@ -302,7 +321,7 @@ Kept in {kept_in}.",
             license = runtime.license.name,
             url = runtime.license.url,
             kept_in = st.develop.store.as_ref().map_or_else(
-                || tr!("no cache directory"),
+                || tr!("no cache folder"),
                 |s| s.root().display().to_string()
             ),
         )
@@ -421,7 +440,7 @@ pub(crate) fn show_presets_missing(st: &State, app: &App) {
 /// The settings' words for the shipped presets not in the store.
 pub(crate) fn presets_missing_words(store: bool, missing: &[String]) -> String {
     if !store {
-        return tr!("No configuration directory to keep presets in.");
+        return tr!("No configuration folder to keep presets in.");
     }
     match missing {
         [] => tr!("Every default preset is in the list."),
@@ -458,7 +477,8 @@ pub(crate) enum Report {
         title: String,
         refusals: Vec<String>,
         lines: Vec<String>,
-        note: String,
+        /// Presets that came in part: each, and what was left out.
+        part: Vec<(String, String)>,
     },
 }
 
@@ -472,7 +492,7 @@ const STATUS_ROOM: usize = 80;
 pub(crate) fn import_presets(st: &mut State, app: &App, paths: &[PathBuf]) {
     let Some(store) = st.develop.preset_store.as_ref() else {
         tracing::warn!("preset import: no configuration directory to save into");
-        app.set_status(tr!("no configuration directory to keep presets in").into());
+        app.set_status(tr!("no configuration folder to keep presets in").into());
         return;
     };
     // A folder is its preset files, each with the group it gives them
@@ -544,13 +564,11 @@ pub(crate) fn refusal_words(file: &str, e: &greycard_edit_io::preset::ImportErro
 
 /// What an import's report says, and where.
 pub(crate) fn import_report(brought: &[Brought]) -> Report {
+    // On the status line: one line, the settings left out named in it.
     let line = |name: &str, carried: &str, passed: &[String]| {
         let mut line = format!("{name} ({carried})");
         if !passed.is_empty() {
-            line.push_str(&tr!(
-                "; no place here for {names}",
-                names = passed.join(", ")
-            ));
+            line.push_str(&tr!("; not supported: {names}", names = passed.join(", ")));
         }
         line
     };
@@ -568,9 +586,12 @@ pub(crate) fn import_report(brought: &[Brought]) -> Report {
         }
     }
     let mut refusals = Vec::new();
+    // On the sheet the presets that came in whole stand first, then
+    // each that came in part with what of it was left out, a bullet a
+    // setting.
     let mut lines = Vec::new();
+    let mut part = Vec::new();
     let mut names = Vec::new();
-    let mut passed_any = false;
     for b in brought {
         match b {
             Brought::In {
@@ -578,9 +599,15 @@ pub(crate) fn import_report(brought: &[Brought]) -> Report {
                 carried,
                 passed,
             } => {
-                lines.push(line(name, carried, passed));
+                let preset = format!("{name} ({carried})");
+                if passed.is_empty() {
+                    lines.push(preset);
+                } else {
+                    let left: Vec<String> =
+                        passed.iter().map(|p| format!("\u{2022} {p}")).collect();
+                    part.push((preset, left.join("\n")));
+                }
                 names.push(name.as_str());
-                passed_any |= !passed.is_empty();
             }
             Brought::Refused(why) => refusals.push(why.clone()),
         }
@@ -595,19 +622,11 @@ pub(crate) fn import_report(brought: &[Brought]) -> Report {
             done = names.len()
         ),
     };
-    let note = if passed_any {
-        tr!(
-            "What had no place here is named as Lightroom names it; set it by hand where a \
-             picture wants it."
-        )
-    } else {
-        String::new()
-    };
     Report::Sheet {
         title,
         refusals,
         lines,
-        note,
+        part,
     }
 }
 
@@ -619,7 +638,7 @@ pub(crate) fn show_import_report(app: &App, report: Report) {
             title,
             refusals,
             lines,
-            note,
+            part,
         } => {
             let model = |v: Vec<String>| {
                 ModelRc::new(VecModel::from(
@@ -639,7 +658,14 @@ pub(crate) fn show_import_report(app: &App, report: Report) {
             app.set_preset_report_title(title.into());
             app.set_preset_report_refusals(model(refusals));
             app.set_preset_report_lines(model(lines));
-            app.set_preset_report_note(note.into());
+            app.set_preset_report_part(ModelRc::new(VecModel::from(
+                part.into_iter()
+                    .map(|(text, left)| crate::PartLine {
+                        text: text.into(),
+                        left: left.into(),
+                    })
+                    .collect::<Vec<_>>(),
+            )));
             app.set_preset_report_open(true);
         }
     }
@@ -1102,6 +1128,21 @@ pub(crate) fn lens_frame_shown(st: &mut State, app: &App) {
     }
 }
 
+/// The picker under the lens in force, open for a frame with no
+/// profile and shut for one with, set once the frame's lens is read
+/// (`follow` when it is another frame); a click on it after that keeps
+/// what it chose for the frame.
+fn show_lens_picker(app: &App, follow: bool, report: &LensReport, profiled: bool) {
+    if follow {
+        app.set_lens_picker_set(false);
+    }
+    if app.get_lens_picker_set() || matches!(report, LensReport::Unread) {
+        return;
+    }
+    app.set_lens_picker_open(!profiled);
+    app.set_lens_picker_set(true);
+}
+
 /// [`show_lens`] for a frame just opened, `opened` when it is another
 /// frame than the last: the filter is cleared, and the Maker row shows
 /// the maker of the lens the edit chose.
@@ -1194,6 +1235,7 @@ fn show_lens_as(
     app.set_lens_has_ca(has.chromatic_aberration);
     app.set_lens_has_vignetting(has.vignetting);
     app.set_lens_available(carries.is_some());
+    show_lens_picker(app, follow, report, carries.is_some());
     app.set_lens_source(lens_source(report, chosen).unwrap_or_default().into());
     if !chosen.is_from_file() {
         app.set_lens_profile(label.into());
@@ -1284,11 +1326,12 @@ fn chosen_lacks_curve(st: &State) -> bool {
 
 /// What the tone curve's switch shows for `edit`: on the file's own
 /// profile, whether the edit asks for the frame's own render
-/// (`Edit::wants_own_render`); on a DCP, whether it asks for the DCP's
-/// curve.
+/// (`Edit::wants_own_render`) or its embedded curve
+/// (`Edit::wants_own_tone_curve`); on a DCP, whether it asks for the
+/// DCP's curve.
 pub(crate) fn tone_switch(edit: &greycard_edit::Edit) -> bool {
     if edit.camera.profile.is_embedded() {
-        edit.wants_own_render()
+        edit.wants_own_render() || edit.wants_own_tone_curve()
     } else {
         edit.camera.tone_curve
     }
@@ -1302,6 +1345,16 @@ pub(crate) fn own_render_offered(st: &State) -> bool {
         .frame
         .as_ref()
         .is_some_and(|(f, _)| f.own_render())
+}
+
+/// Whether the open frame carries an embedded `ProfileToneCurve`
+/// (`RawFrame::own_tone_curve`), offered behind the **Profile tone
+/// curve** switch on the Embedded profile.
+pub(crate) fn own_curve_offered(st: &State) -> bool {
+    st.develop
+        .frame
+        .as_ref()
+        .is_some_and(|(f, _)| f.own_tone_curve().is_some())
 }
 
 /// What the CAMERA PROFILE section lists for the open file: the
@@ -1389,10 +1442,13 @@ pub(crate) fn show_profiles(st: &State, edit: &greycard_edit::camera::Camera, ap
     // and as the edit has it for a file not there, so a step of the
     // edit does not take the switch off (`read_edit` reads it only
     // where shown).
-    // On the file's own profile, the switch is the file's own render,
-    // for a frame that carries one.
+    // On the file's own profile, the switch is the file's own render
+    // (when the frame carries a gain table map, with or without a
+    // curve) or the file's own `ProfileToneCurve` (when it carries a
+    // curve alone).
+    app.set_camera_profile_own_render(embedded && own_render_offered(st));
     app.set_camera_profile_has_curve(if embedded {
-        own_render_offered(st)
+        own_render_offered(st) || own_curve_offered(st)
     } else {
         match st.develop.profiles.iter().find(|e| e.name == chosen) {
             Some(e) => e.tone_curve,
@@ -1406,10 +1462,10 @@ pub(crate) fn show_profiles(st: &State, edit: &greycard_edit::camera::Camera, ap
             (0, _) if pending => String::new(),
             (0, _) => match greycard_edit_io::profiles::store_dir() {
                 Some(dir) => tr!(
-                    "No profiles yet: put DCP files in {folder}.",
-                    folder = dir.display()
+                    "No profiles yet. Put DCP files in this folder: {folder}",
+                    folder = super::name_mark(dir.display())
                 ),
-                None => tr!("No profile directory on this machine."),
+                None => tr!("No profile folder on this machine."),
             },
             (_, 0) => String::new(),
             (_, n) => {
@@ -1922,6 +1978,7 @@ pub(crate) fn show_looks(st: &State, chosen: &greycard_edit::look::LookLut, app:
         chosen_name,
     ));
     app.set_look_strength(chosen.strength);
+    app.set_look_enabled(chosen.enabled);
     // The chosen look's table for the picture's curve, or its first.
     let shown =
         greycard_edit::look::table_for(&st.develop.looks, chosen_name, curve).or_else(|| {
@@ -1935,16 +1992,31 @@ pub(crate) fn show_looks(st: &State, chosen: &greycard_edit::look::LookLut, app:
         Some(entry) => entry.described(),
         None if st.develop.looks.is_empty() => match greycard_edit_io::looks::store_dir() {
             Some(dir) => tr!(
-                "No looks yet. Add .cube or HaldCLUT .png files to {folder}.",
-                folder = dir.display()
+                "No looks yet. Add .cube or HaldCLUT .png files to this folder: {folder}",
+                folder = super::name_mark(dir.display())
             ),
-            None => tr!("No look directory on this machine."),
+            None => tr!("No look folder on this machine."),
         },
         None => String::new(),
     };
     app.set_look_note(note.into());
     app.set_look_warning(greycard_edit::look::warning(&st.develop.looks, chosen_name).into());
     app.set_look_fitted(fitted_note(st, shown).into());
+}
+
+/// [`show_looks`] for the look the panel has already: its list, its
+/// table or the picture's curve changed, not the choice. The switch and
+/// the strength are the panel's, which the state's edit has only once
+/// the panel has rested (`edit::schedule_save`), so one just moved is
+/// not put back; the name is the edit's, which a pick and a rename
+/// write at once.
+pub(crate) fn show_looks_again(st: &State, app: &App) {
+    let look = greycard_edit::look::LookLut {
+        enabled: app.get_look_enabled(),
+        lut: st.develop.edit.look_lut.lut.clone(),
+        strength: app.get_look_strength(),
+    };
+    show_looks(st, &look, app);
 }
 
 /// A row's depth in the look list as the panel draws it.
@@ -2063,6 +2135,11 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
     // The model sheet answered.
     {
         let (state, app_weak, worker) = (state.clone(), app.as_weak(), worker.clone());
+        app.on_fetch_link_opened(|url| {
+            if let Err(e) = crate::web::open_url(&url) {
+                tracing::warn!("the page {url} was not opened: {e}");
+            }
+        });
         app.on_fetch_answered(move |yes| {
             let Some(app) = app_weak.upgrade() else {
                 return;
@@ -2091,7 +2168,7 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             }
             match (fetch, yes) {
                 (Fetch::Model(model) | Fetch::Edge(model), true) => {
-                    crate::panel::models::sheet_fetch(&mut st, model);
+                    crate::panel::models::sheet_fetch(&mut st, &app, model);
                 }
                 (Fetch::Every, yes) => crate::panel::models::answered(&mut st, &app, yes),
                 (Fetch::Edge(_), false) => {
@@ -2317,7 +2394,7 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             let mut st = state.borrow_mut();
             st.develop.looks = greycard_edit_io::looks::list();
             st.develop.look_for = None;
-            show_looks(&st, &st.develop.edit.look_lut, &app);
+            show_looks_again(&st, &app);
             // A table put there or replaced by hand is the edits' that
             // name it.
             crate::edited::looks_moved(&mut st);
@@ -2360,7 +2437,7 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                 return;
             };
             st.develop.look_groups_open.insert(key, folded);
-            show_looks(&st, &st.develop.edit.look_lut, &app);
+            show_looks_again(&st, &app);
         });
     }
     // The display curve changed: which tables are off for the picture
@@ -2372,7 +2449,7 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                 return;
             };
             let st = state.borrow();
-            show_looks(&st, &st.develop.edit.look_lut, &app);
+            show_looks_again(&st, &app);
         });
     }
     // The refit the section offers for a table fitted under another
@@ -2570,7 +2647,7 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                         "preset {}: no configuration directory to save into",
                         preset.name
                     );
-                    app.set_status(tr!("no configuration directory to save into").into());
+                    app.set_status(tr!("no configuration folder to save into").into());
                 }
             }
             refresh_presets(&mut st, &app);
@@ -2655,7 +2732,7 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                     app.set_status(tr!("restoring the default presets: {why}", why = e).into());
                 }
                 None => {
-                    app.set_status(tr!("no configuration directory to restore into").into());
+                    app.set_status(tr!("no configuration folder to restore into").into());
                 }
             }
             refresh_presets(&mut st, &app);

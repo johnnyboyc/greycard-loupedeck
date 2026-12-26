@@ -827,7 +827,9 @@ pub struct Settings {
     /// enlarges.
     pub long_edge: Option<u32>,
     pub space: Output,
-    /// Write the space's ICC profile into the file.
+    /// Write the space's ICC profile into the file. Only an sRGB file
+    /// may go without one: any other space writes it whatever this
+    /// says ([`Settings::embeds_profile`]).
     pub embed_profile: bool,
     /// Sharpening after the resize; nothing without one.
     pub sharpen: Sharpen,
@@ -1238,7 +1240,8 @@ fn finish_framed<T: Copy + Default + Send, const N: usize>(
         .take(finish::MAX_LOCALS)
         .map(|a| {
             let rasters = finish::rasterize(&a.mask, sh / sw, |i| learned.get(&(a.id, i)).cloned());
-            let mut local = finish::Local::of(a, rasters, white).with_depth(learned.depth.as_ref());
+            let mut local =
+                finish::Local::of(a, sh / sw, rasters, white).with_depth(learned.depth.as_ref());
             if local.enabled
                 && let Some(p) = guide.and_then(|g| g.picture.as_ref())
             {
@@ -1274,7 +1277,8 @@ fn finish_framed<T: Copy + Default + Send, const N: usize>(
     // or at its Size and kind for the masks alone where only a mask's
     // share lays it on; the finish scales it by the masks' shares at
     // each pixel (`finish::grain_share`).
-    let grain = finish::grain_drawn(&edit.grain, &locals).map(|(g, _)| g);
+    let grain =
+        finish::grain_drawn(&finish::picture_grain(edit, global.source), &locals).map(|(g, _)| g);
     let frame_at = |x: usize, y: usize| {
         let noise = grain.map(|g| g.at((x as f32 + 0.5) / iw, (y as f32 + 0.5) / ih, iw / ih));
         (stops(x, y), noise)
@@ -1288,9 +1292,11 @@ fn finish_framed<T: Copy + Default + Send, const N: usize>(
     // it is none in the viewport (`LookLut::look_under`).
     // A table of ours is not laid over a camera profile's own curve
     // (`look::over_profile_curve`), as the viewport does not lay it.
+    // A film's print takes the look's place, as it takes the curve's.
     let look = edit
         .look_lut
         .look_under(loader, edit.display_curve)
+        .filter(|_| !global.source.is_film())
         .filter(|l| !l.is_off())
         .filter(|l| global.profile_curve().is_none() || greycard_edit::look::over_profile_curve(l));
     // The plane is only read where a shift asks for it; the pixel's
@@ -1539,7 +1545,7 @@ pub fn reads_guide(edit: &greycard_edit::Edit) -> bool {
 
 /// The image no larger than `long_edge` on its long side, in linear
 /// light, Lanczos; none when it already fits.
-pub(crate) fn fit(image: &WorkingImage, long_edge: Option<u32>) -> Option<WorkingImage> {
+pub fn fit(image: &WorkingImage, long_edge: Option<u32>) -> Option<WorkingImage> {
     let (w, h) = fit_size(image.width, image.height, long_edge)?;
     fit_exact(image, w, h)
 }
@@ -1665,24 +1671,44 @@ pub struct Origin {
 
 /// What a frame's meta says for its exports: its title, its caption,
 /// and its location, as [`Rights::with_frame`] reads them, its
-/// keywords ([`Rights::with_keywords`]), and its
-/// stars and its label's name as the sidecar's XMP writes them
-/// ([`Rights::with_marks`]). A reject is not said, nor written as the
-/// sidecar's `-1`: as with Lightroom, a flag stays with the catalog.
+/// keywords as flat words ([`Rights::with_keywords`], every part of a
+/// path, as Lightroom exports its parents) with their paths beside
+/// them in Lightroom's form ([`Rights::with_hierarchy`]), its stars and
+/// its label's name as the sidecar's XMP writes them
+/// ([`Rights::with_marks`]), and its position, for the GPS directory
+/// ([`Rights::with_position`]), or its position withheld, which leaves
+/// the camera's out ([`Rights::with_position_withheld`]). A reject is
+/// not said, nor written as the sidecar's `-1`: as with Lightroom, a
+/// flag stays with the catalog. With nothing said of the position here,
+/// the worker reads another tool's from the XMP beside the frame
+/// (`queue::Frame::take_position`).
 /// The author and the copyright are the settings'.
 pub fn said_of(meta: &greycard_edit::Meta) -> Rights {
     let label = match meta.label {
         greycard_edit::meta::Label::None => "",
         l => l.name(),
     };
-    Rights::default()
+    let said = Rights::default()
         .with_frame(
             &meta.title,
             &meta.caption,
             [&meta.sublocation, &meta.city, &meta.state, &meta.country],
         )
-        .with_keywords(meta.keywords.iter().map(String::as_str))
-        .with_marks(meta.rating, label)
+        .with_keywords(
+            greycard_edit::meta::flat_words(&meta.keywords)
+                .iter()
+                .map(String::as_str),
+        )
+        .with_hierarchy(
+            greycard_edit::meta::lightroom_paths(&meta.keywords)
+                .iter()
+                .map(String::as_str),
+        )
+        .with_marks(meta.rating, label);
+    match meta.position {
+        Some(greycard_edit::meta::Place::Withheld) => said.with_position_withheld(),
+        place => said.with_position(place.and_then(|p| p.at()).map(Into::into)),
+    }
 }
 
 impl Settings {
@@ -1717,6 +1743,16 @@ impl Settings {
         }
     }
 
+    /// Whether the file carries its profile: always but in sRGB, where
+    /// the switch decides. A file in any other space without its
+    /// profile is read as sRGB by every viewer, flat and washed out,
+    /// so the switch's off is taken only where nothing is lost. The
+    /// space is the file's ([`Settings::file_space`]): a grey WebP is
+    /// sRGB's.
+    pub fn embeds_profile(&self) -> bool {
+        self.embed_profile || self.file_space() != Space::Srgb
+    }
+
     /// What the sheet asked for, in words, for the export's XMP.
     pub fn describe(&self) -> String {
         let mut s = self.format.name().to_string();
@@ -1728,7 +1764,7 @@ impl Settings {
             None => s.push_str(", full size"),
         }
         s.push_str(&format!(", {}", self.space.name()));
-        if !self.embed_profile {
+        if !self.embeds_profile() {
             s.push_str(" without its profile");
         }
         if self.sharpen != Sharpen::Off && self.long_edge.is_some() {
@@ -1780,7 +1816,10 @@ pub fn write_seen(
     origin: &Origin,
     seen: impl FnOnce(&[u8]),
 ) -> Result<()> {
-    use image::codecs::{jpeg::JpegEncoder, png::PngEncoder};
+    use image::codecs::{
+        jpeg::{JpegEncoder, PixelDensity},
+        png::PngEncoder,
+    };
     use image::{ExtendedColorType, ImageEncoder};
     // A grey space's picture is one channel and a color space's three;
     // anything else was not rendered for these settings.
@@ -1808,7 +1847,7 @@ pub fn write_seen(
     } else {
         ExtendedColorType::Rgb8
     };
-    let icc = if settings.embed_profile {
+    let icc = if settings.embeds_profile() {
         Some(settings.space.icc()?)
     } else {
         None
@@ -1856,6 +1895,7 @@ pub fn write_seen(
     match (&rendered.pixels, settings.format) {
         (Pixels::Eight(p), Format::Jpeg) => {
             let mut enc = JpegEncoder::new_with_quality(&mut bytes, settings.quality.clamp(1, 100));
+            enc.set_pixel_density(PixelDensity::dpi(exif::EXPORT_PPI));
             if let Some(icc) = icc {
                 enc.set_icc_profile(icc).context("a profile in a JPEG")?;
             }
@@ -1873,6 +1913,7 @@ pub fn write_seen(
                 enc.set_exif_metadata(exif).context("EXIF in a PNG")?;
             }
             enc.write_image(p, w, h, eight)?;
+            bytes = exif::with_png_resolution(bytes);
         }
         (Pixels::Sixteen(p), Format::Tiff) => {
             let mut cursor = std::io::Cursor::new(&mut bytes);
@@ -1937,7 +1978,6 @@ pub const SOFTWARE: &str = concat!("greycard ", env!("CARGO_PKG_VERSION"));
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::PathBuf;
 
     /// A frame too large to hold is cut at twice the export's size, or
     /// as near it as the limit allows, always larger than the export
@@ -2047,6 +2087,7 @@ mod tests {
                     tone_curve: curve,
                 },
                 look_lut: LookLut {
+                    enabled: true,
                     lut: look.map_or(LutChoice::None, |n| LutChoice::Named(n.into())),
                     strength: 1.0,
                 },
@@ -2393,6 +2434,82 @@ mod tests {
             t.transform_pixels(&[[finish::encode(0.18); 3]], &mut out);
             assert!((out[0][1] - 0.18).abs() < 1.0 / 4096.0, "{space:?} {out:?}");
         }
+    }
+
+    /// The profile a written file carries, read as the format allows:
+    /// the image crate reads none out of a TIFF, whose bytes hold it
+    /// whole, so there it is looked for among them.
+    pub(super) fn embedded(path: &Path, format: Format, want: &[u8]) -> Option<Vec<u8>> {
+        match format {
+            Format::Tiff | Format::Tiff8 => {
+                let bytes = std::fs::read(path).unwrap();
+                bytes
+                    .windows(want.len())
+                    .any(|b| b == want)
+                    .then(|| want.to_vec())
+            }
+            _ => {
+                let mut decoder = image::ImageReader::open(path)
+                    .unwrap()
+                    .into_decoder()
+                    .unwrap();
+                image::ImageDecoder::icc_profile(&mut decoder).unwrap()
+            }
+        }
+    }
+
+    /// With the switch off, a file in any space but sRGB still carries
+    /// its profile, in every format: without it every viewer reads the
+    /// values as sRGB's. An sRGB file goes without.
+    #[test]
+    fn only_an_srgb_file_goes_without_its_profile() {
+        let (w, h) = (8usize, 6usize);
+        let image = WorkingImage {
+            width: w,
+            height: h,
+            data: vec![0.2; w * h * 3],
+        };
+        let dir = scratch("embed-off");
+        for space in Space::ALL.into_iter().chain(Space::GREY) {
+            for format in Format::ALL {
+                let settings = Settings {
+                    format,
+                    space: space.into(),
+                    embed_profile: false,
+                    ..Settings::default()
+                };
+                let rendered = render(
+                    &image,
+                    &greycard_edit::Edit::default(),
+                    &greycard_edit::NoStores,
+                    (w as u32, h as u32),
+                    &settings,
+                    &Default::default(),
+                    1.0,
+                    None,
+                    finish::Source::SCENE,
+                    None,
+                    None,
+                );
+                let path = dir.join(format!("off.{}", format.extension()));
+                write(&rendered, &settings, &path, None, &Origin::default()).unwrap();
+                let wrote = settings.file_space();
+                let icc = wrote.icc().unwrap();
+                let what = format!("{} {}", space.name(), format.name());
+                if wrote == Space::Srgb {
+                    assert!(!settings.embeds_profile(), "{what}");
+                    assert_eq!(embedded(&path, format, &icc), None, "{what}");
+                    assert!(settings.describe().contains("without its profile"));
+                } else {
+                    assert!(settings.embeds_profile(), "{what}");
+                    assert_eq!(embedded(&path, format, &icc), Some(icc), "{what}");
+                    assert!(!settings.describe().contains("without its profile"));
+                }
+                // The stored switch is not rewritten.
+                assert!(!settings.embed_profile);
+            }
+        }
+        crate::testing::remove_dir_retry(&dir);
     }
 
     #[test]
@@ -2896,6 +3013,7 @@ mod tests {
                     shape: Shape::Linear {
                         from: [0.2, 0.0],
                         to: [0.6, 0.0],
+                        curvature: 0.0,
                     },
                     ..Component::default()
                 }],
@@ -3061,7 +3179,7 @@ mod tests {
         let mut after = before.clone();
         greycard_core::develop::dehaze::dehaze(
             &mut after,
-            &greycard_core::develop::dehaze::DehazeOptions { amount: 0.6 },
+            &greycard_core::develop::dehaze::DehazeOptions::new(0.6),
         );
         let (low, high) = (0.55, 0.75);
         let mut edit = greycard_edit::Edit::default();
@@ -3514,7 +3632,7 @@ mod tests {
                 Metadata::NoEdit => assert!(camera && source && !recipe, "{what}"),
                 Metadata::None => assert!(!camera && !source && !recipe, "{what}"),
             }
-            // The profile is the embed toggle's, whatever the policy.
+            // The profile is written whatever the policy.
             // A PNG's is compressed, so the decoder reads it; the image
             // crate reads none out of a TIFF, whose bytes hold it whole.
             let icc = settings.space.icc().unwrap();
@@ -3778,6 +3896,141 @@ mod tests {
         crate::testing::remove_dir_retry(&dir);
     }
 
+    /// A sidecar's position over the camera's in every format that
+    /// carries EXIF, with a source and with none; and under Metadata
+    /// None neither, the camera's nor the sidecar's.
+    #[test]
+    fn a_sidecar_position_is_carried_over_the_cameras_and_stripped_with_the_rest() {
+        use ::rawler::exif::ExifGPS;
+        use ::rawler::formats::tiff::Rational;
+        let (w, h) = (24usize, 16usize);
+        let image = WorkingImage {
+            width: w,
+            height: h,
+            data: vec![0.2; w * h * 3],
+        };
+        let mut metadata = RawMetadata {
+            exif: Default::default(),
+            model: "EOS R6m2".into(),
+            make: "Canon".into(),
+            lens: None,
+            unique_image_id: None,
+            rating: None,
+        };
+        let whole = |d: u32| {
+            [
+                Rational::new(d, 1),
+                Rational::new(0, 1),
+                Rational::new(0, 1),
+            ]
+        };
+        metadata.exif.gps = Some(ExifGPS {
+            gps_latitude_ref: Some("N".into()),
+            gps_latitude: Some(whole(10)),
+            gps_longitude_ref: Some("E".into()),
+            gps_longitude: Some(whole(20)),
+            ..Default::default()
+        });
+        let edit = greycard_edit::Edit::default();
+        let dir = scratch("sidecar-position");
+        let origin = Origin {
+            said: Rights::default().with_position(greycard_core::exif::Position::new(
+                -41.2865,
+                174.7762,
+                Some(17.5),
+            )),
+            ..Origin::default()
+        };
+        let number = |r: Rational| f64::from(r.n) / f64::from(r.d);
+        let degrees = |c: [Rational; 3]| number(c[0]) + number(c[1]) / 60.0 + number(c[2]) / 3600.0;
+        for format in [
+            Format::Jpeg,
+            Format::Png,
+            Format::Tiff,
+            Format::Tiff8,
+            Format::WebP,
+        ] {
+            for policy in Metadata::ALL {
+                let settings = Settings {
+                    format,
+                    metadata: policy,
+                    ..Settings::default()
+                };
+                let rendered = render(
+                    &image,
+                    &edit,
+                    &greycard_edit::NoStores,
+                    (w as u32, h as u32),
+                    &settings,
+                    &Default::default(),
+                    1.0,
+                    None,
+                    finish::Source::SCENE,
+                    None,
+                    None,
+                );
+                for (i, source) in [Some(&metadata), None].into_iter().enumerate() {
+                    let what = format!("{} {} source {}", format.name(), policy.name(), i == 0);
+                    let path = dir.join(format!("p-{}-{i}.{}", policy.name(), format.extension()));
+                    write(&rendered, &settings, &path, source, &origin).unwrap();
+                    let gps = greycard_core::picture::decode_picture_path(&path)
+                        .unwrap_or_else(|e| panic!("{what}: {e}"))
+                        .metadata
+                        .exif
+                        .gps;
+                    if policy == Metadata::None {
+                        assert_eq!(gps, None, "{what}");
+                        continue;
+                    }
+                    let gps = gps.unwrap_or_else(|| panic!("{what}: no GPS"));
+                    assert_eq!(gps.gps_latitude_ref.as_deref(), Some("S"), "{what}");
+                    assert_eq!(gps.gps_longitude_ref.as_deref(), Some("E"), "{what}");
+                    let lat = degrees(gps.gps_latitude.unwrap());
+                    let lon = degrees(gps.gps_longitude.unwrap());
+                    assert!((lat - 41.2865).abs() < 1e-6, "{what}: {lat}");
+                    assert!((lon - 174.7762).abs() < 1e-6, "{what}: {lon}");
+                    assert_eq!(gps.gps_altitude.map(number), Some(17.5), "{what}");
+                    assert_eq!(gps.gps_altitude_ref, Some(0), "{what}");
+                }
+            }
+        }
+        // With no sidecar position the camera's stands, as before.
+        let settings = Settings {
+            format: Format::Jpeg,
+            ..Settings::default()
+        };
+        let rendered = render(
+            &image,
+            &edit,
+            &greycard_edit::NoStores,
+            (w as u32, h as u32),
+            &settings,
+            &Default::default(),
+            1.0,
+            None,
+            finish::Source::SCENE,
+            None,
+            None,
+        );
+        let path = dir.join("camera.jpg");
+        write(
+            &rendered,
+            &settings,
+            &path,
+            Some(&metadata),
+            &Origin::default(),
+        )
+        .unwrap();
+        let gps = greycard_core::picture::decode_picture_path(&path)
+            .unwrap()
+            .metadata
+            .exif
+            .gps
+            .expect("the camera's GPS");
+        assert_eq!(gps.gps_latitude.map(degrees), Some(10.0));
+        crate::testing::remove_dir_retry(&dir);
+    }
+
     /// A frame's words as hard as they come: XML's specials, quotes,
     /// non-Latin text, and a long caption of several lines.
     fn framed() -> Rights {
@@ -3880,6 +4133,57 @@ mod tests {
 
         let (packet, _) = packet_of(meta(&[]), "none.jpg");
         assert!(!packet.contains("subject"), "{packet}");
+
+        // A path goes in as its flat words, every part, with
+        // Lightroom's paths beside them in the XMP.
+        let items_of = |packet: &str, prop: &str| -> Vec<String> {
+            let (open, close) = (format!("<{prop}>"), format!("</{prop}>"));
+            let inner = packet
+                .split_once(open.as_str())
+                .and_then(|(_, rest)| rest.split_once(close.as_str()))
+                .map(|(s, _)| s)
+                .unwrap_or_else(|| panic!("no {prop}: {packet}"));
+            inner
+                .split("<rdf:li>")
+                .skip(1)
+                .map(|li| li.split_once("</rdf:li>").unwrap().0.to_string())
+                .collect()
+        };
+        let paths = meta(&["Places/Scotland/Skye", "Sea"]);
+        let (packet, exif) = packet_of(paths.clone(), "paths.jpg");
+        assert_eq!(
+            items_of(&packet, "dc:subject"),
+            ["Places", "Scotland", "Skye", "Sea"]
+        );
+        assert_eq!(
+            items_of(&packet, "lr:hierarchicalSubject"),
+            ["Places|Scotland|Skye", "Sea"]
+        );
+        assert!(packet.contains(r#"xmlns:lr="http://ns.adobe.com/lightroom/1.0/""#));
+        let xp: Vec<u8> = "Places;Scotland;Skye;Sea\0"
+            .encode_utf16()
+            .flat_map(u16::to_le_bytes)
+            .collect();
+        assert!(exif.windows(xp.len()).any(|w| w == xp), "XPKeywords");
+        // Plain words make no paths.
+        let (packet, _) = packet_of(meta(&["Sea", "Rocks"]), "plain.jpg");
+        assert!(!packet.contains("hierarchicalSubject"), "{packet}");
+
+        // And under no metadata, none of them.
+        let bare = Settings {
+            metadata: Metadata::None,
+            ..settings.clone()
+        };
+        let path = dir.join("bare.jpg");
+        let origin = Origin {
+            said: paths,
+            ..Default::default()
+        };
+        write(&rendered, &bare, &path, Some(&metadata), &origin).unwrap();
+        let bytes = std::fs::read(&path).unwrap();
+        for word in [&b"hierarchicalSubject"[..], b"Scotland"] {
+            assert!(!bytes.windows(word.len()).any(|w| w == word));
+        }
         crate::testing::remove_dir_retry(&dir);
     }
 
@@ -3914,6 +4218,28 @@ mod tests {
                 assert_eq!(name, label.name());
             }
         }
+    }
+
+    /// A frame's position is said for its GPS directory; withheld, none
+    /// is said and the camera's is left out; with neither, nothing is
+    /// said of where.
+    #[test]
+    fn a_frames_position_is_said_or_withheld() {
+        use greycard_edit::meta::{Place, Position};
+        let here = Position::new(50.829612, -0.857104, Some(3.2));
+        let placed = greycard_edit::Meta {
+            position: here.map(Place::At),
+            ..Default::default()
+        };
+        assert_eq!(said_of(&placed).position, here.map(Into::into));
+        assert!(said_of(&placed).says_where());
+        let withheld = said_of(&greycard_edit::Meta {
+            position: Some(Place::Withheld),
+            ..Default::default()
+        });
+        assert!(withheld.position.is_none() && withheld.position_withheld);
+        assert!(withheld.says_where());
+        assert!(!said_of(&greycard_edit::Meta::default()).says_where());
     }
 
     /// A frame's title, caption, and location in every format, under
@@ -4433,12 +4759,9 @@ mod tests {
 
     use greycard_core::output::Resolved;
 
-    /// A directory of this test's own, emptied first.
-    fn scratch(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("greycard-{name}-{}", std::process::id()));
-        crate::testing::remove_dir_retry(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
+    /// A directory of this test's own, removed when the guard drops.
+    fn scratch(name: &str) -> greycard_core::testing::Scratch {
+        greycard_core::testing::Scratch::new(name)
     }
 
     fn touch(path: &Path) {
@@ -4650,6 +4973,8 @@ mod output_sharpen_tests;
 mod past_edge_tests;
 #[cfg(test)]
 mod prophoto_tests;
+#[cfg(test)]
+mod resolution_tests;
 #[cfg(test)]
 mod tiff8_tests;
 #[cfg(test)]

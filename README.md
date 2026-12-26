@@ -44,9 +44,12 @@ complete, battle-tested editor.
   camera and it learns the camera's own JPEG look, such as Canon
   Standard or Fujifilm Provia, as a look you can pick.
   [How well it fits](docs/camera-match.md).
+- **Film, both ways.** Print a raw on simulated film stock and paper,
+  from Portra to Tri-X, or turn a camera scan of a negative into a
+  positive.
 - **Masks that do more.** Absolute white balance on a mask makes mixed
   light easy, and the color mixer works inside a mask.
-- **Scopes for the mask:** parade, waveform and vectorscope, which you
+- **Scopes for the mask:** parade, waveform, and vectorscope, which you
   can limit to the masked area to get skin tones right.
 - **AI denoising on the raw sensor data.** I trained the model myself,
   and it works a treat on Canon, Fujifilm GFX and X-Trans, Nikon,
@@ -58,11 +61,11 @@ complete, battle-tested editor.
   previews, and edit it on a laptop and a desktop: each save goes to
   the NAS's copy, and edits made on both are joined, neither lost
   ([how](docs/guide/archives.md#working-on-two-computers)).
-- **Local AI masks** for subjects, objects, skies and people, down to
-  eyes, lips, hair and clothing. All on your machine, and nothing
-  phones home: the network is used to fetch a model or the lens
-  database when you first ask for one, and for the update check you
-  can turn off.
+- **Local AI masks** for subjects, objects, skies, and people, down to
+  eyes, lips, hair, and clothing. All on your machine, and nothing
+  phones home: the network is used to fetch a model, the lens database,
+  or the film data when you first ask for one, and for the update check
+  you can turn off.
 - **Quick culling** from the camera's embedded previews, so getting
   through a shoot is smooth.
 - **Merges in the editor.** A bracket to HDR, frames to a panorama, a
@@ -74,9 +77,11 @@ complete, battle-tested editor.
   set, and a preset or a long edge as flags
   ([the guide](docs/guide/export.md#from-the-command-line)).
 - **Fast and familiar.** Native Rust, Slint and the GPU, demosaic
-  included, so frames open quickly and sliders update as you drag. The layout will feel at home if you're coming
-  from Lightroom Classic. Lightroom presets load, and a Lightroom
-  catalog comes across with its ratings, edits and collections.
+  included, so frames open quickly and sliders update as you drag. The
+  layout will feel at home if you're coming from Lightroom Classic, and
+  every panel and bar tucks away to leave the picture alone. Lightroom
+  presets load, and a Lightroom catalog comes across with its ratings,
+  edits, and collections.
 - **The best open source algorithms.** greycard is GPL, so parts of the
   pipeline come straight from darktable and RawTherapee, credited in
   each file.
@@ -104,9 +109,9 @@ Hasselblad X2D 100C, and GoPro HERO9 Black raws.
   first time you use one, and I haven't run it on an ARM laptop
   myself yet.
 - There is an ARM64 Linux tarball and AppImage, built on a hosted
-  runner, and a release can go out without them too. Its AI features
-  run on the CPU alone, and I haven't run it on an ARM machine, so
-  how its GPU drawing fares on their drivers is unknown.
+  runner. Its AI features run on the CPU alone, and I haven't run it
+  on an ARM machine myself, so how its GPU drawing fares on every
+  driver is unknown.
 
 ## Install
 
@@ -138,22 +143,28 @@ once the libraries are in, and one script for the AI runtime.
 
 ## Original greycard releases
 
-The [upstream signing policy](https://github.com/jessolmstead/greycard/blob/v0.14.1/README.md#code-signing-policy)
+The [upstream signing policy](https://github.com/jessolmstead/greycard/blob/v0.15.0/README.md#code-signing-policy)
 covers the original greycard releases. For this fork, see the
 [Code signing policy](CODE_SIGNING.md) and [Privacy policy](PRIVACY.md).
 
 ## Feedback
 
 Bugs, feature requests, things you love or hate: please tell me. Use
-**Report a problem...** at the bottom of the left panel, or
+**Report a problem...** in the **Help** (**?**) menu at the right of
+the top bar, or
 [open an issue](https://github.com/jessolmstead/greycard/issues/new/choose).
 A raw that renders wrong, with the camera model, is the most useful
 thing you can send.
 
+For questions and chat there is a
+[Discord](https://discord.gg/ug3eJ5a9Jx). Bugs and requests are best
+as GitHub issues, so they don't get lost.
+
 ## Support
 
 greycard is free and stays free. Donations are helpful but never
-expected: [ko-fi.com/jessolmstead](https://ko-fi.com/jessolmstead).
+expected: [GitHub Sponsors](https://github.com/sponsors/jessolmstead)
+or [ko-fi.com/jessolmstead](https://ko-fi.com/jessolmstead).
 
 ## More
 

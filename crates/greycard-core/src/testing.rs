@@ -5,9 +5,85 @@
 //! which the core's tests run too.
 
 pub mod dcp;
+pub mod exports;
 pub mod heif;
 pub mod own_render;
+pub mod panorama;
 pub mod raf;
+
+/// A test's scratch folder, removed when it drops: the scratch helpers
+/// return one so a passing test leaves nothing in the temporary
+/// directory. It reads as the folder's path (`dir.join(..)`, `&dir`).
+///
+/// The removal is [`remove_dir_retry`], so it waits for and then names
+/// what Windows would refuse, as a removal at the test's end does: let
+/// it drop after the index, the library, and the workers under it are
+/// closed (declare it before them, or close them first). A test that
+/// fails keeps its folder, named on stderr, for a look afterward.
+#[derive(Debug)]
+#[must_use = "the folder is removed when the guard drops"]
+pub struct Scratch(std::path::PathBuf);
+
+impl Scratch {
+    /// A new folder `greycard-{name}-{pid}-{nanos}` under the system's
+    /// temporary directory, made.
+    pub fn new(name: &str) -> Self {
+        let dir = std::env::temp_dir().join(format!(
+            "greycard-{name}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        Self(dir)
+    }
+
+    /// A folder already made at `dir`, removed with the guard.
+    pub fn at(dir: std::path::PathBuf) -> Self {
+        Self(dir)
+    }
+
+    pub fn path(&self) -> &std::path::Path {
+        &self.0
+    }
+
+    /// The folder's path, the guard let go of: nothing removes it.
+    pub fn keep(self) -> std::path::PathBuf {
+        let this = std::mem::ManuallyDrop::new(self);
+        this.0.clone()
+    }
+}
+
+impl std::ops::Deref for Scratch {
+    type Target = std::path::Path;
+    fn deref(&self) -> &std::path::Path {
+        &self.0
+    }
+}
+
+impl AsRef<std::path::Path> for Scratch {
+    fn as_ref(&self) -> &std::path::Path {
+        &self.0
+    }
+}
+
+impl From<&Scratch> for std::path::PathBuf {
+    fn from(dir: &Scratch) -> Self {
+        dir.0.clone()
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        if std::thread::panicking() {
+            eprintln!("kept for the failed test: {}", self.0.display());
+            return;
+        }
+        remove_dir_retry(&self.0);
+    }
+}
 
 /// A test's folder removed, tried again for a while when the system
 /// refuses: on Windows a file a thread has just let go of can still be
@@ -171,6 +247,19 @@ pub fn three_two_frame(orientation: crate::raw::Orientation) -> crate::raw::Came
 /// (x0, y0, x1, y1, inclusive, in the area). No image data: a file the
 /// index reads the maker's tags of, and the decoder will not open.
 pub fn olympus_head(orientation: u16, area: [u32; 4], frame: [u16; 4]) -> Vec<u8> {
+    olympus_head_with(orientation, area, frame, None)
+}
+
+/// [`olympus_head`] with a Camera Settings sub-IFD (0x2020) in its
+/// note when `drive_mode` is given: holding DriveMode (0x0600), SHORTs,
+/// with these elements, or no entry at all for an empty list. ExifTool
+/// reads `5 n 64 0 4 39` as shot `n` of a focus bracket.
+pub fn olympus_head_with(
+    orientation: u16,
+    area: [u32; 4],
+    frame: [u16; 4],
+    drive_mode: Option<&[u16]>,
+) -> Vec<u8> {
     fn entry(out: &mut Vec<u8>, tag: u16, typ: u16, count: u32, value: [u8; 4]) {
         out.extend_from_slice(&tag.to_le_bytes());
         out.extend_from_slice(&typ.to_le_bytes());
@@ -189,12 +278,18 @@ pub fn olympus_head(orientation: u16, area: [u32; 4], frame: [u16; 4]) -> Vec<u8
     let exif_at = make_at + make.len() + make.len() % 2;
     let note_at = exif_at + 2 + 12 + 4;
     // The note: its header, its main IFD at 16, the Image Processing
-    // IFD at 34, the AspectFrame's eight bytes after it; offsets from
-    // the note's start.
-    let ip = 34u32;
+    // IFD after it (at 34 with no Camera Settings), the AspectFrame's
+    // eight bytes after that, then Camera Settings and its DriveMode;
+    // offsets from the note's start.
+    let subs = 1 + u16::from(drive_mode.is_some());
+    let ip = 16 + 2 + 12 * u32::from(subs) + 4;
     let frame_at = ip + 2 + 5 * 12 + 4;
+    let cs = frame_at + 8;
     let mut note = b"OM SYSTEM\0\0\0II\x04\0".to_vec();
-    note.extend_from_slice(&1u16.to_le_bytes());
+    note.extend_from_slice(&subs.to_le_bytes());
+    if drive_mode.is_some() {
+        entry(&mut note, 0x2020, 4, 1, cs.to_le_bytes());
+    }
     entry(&mut note, 0x2040, 4, 1, ip.to_le_bytes());
     note.extend_from_slice(&0u32.to_le_bytes());
     assert_eq!(note.len() as u32, ip);
@@ -207,6 +302,30 @@ pub fn olympus_head(orientation: u16, area: [u32; 4], frame: [u16; 4]) -> Vec<u8
     note.extend_from_slice(&0u32.to_le_bytes());
     for v in frame {
         note.extend_from_slice(&v.to_le_bytes());
+    }
+    if let Some(drive) = drive_mode {
+        assert_eq!(note.len() as u32, cs);
+        let entries = u16::from(!drive.is_empty());
+        note.extend_from_slice(&entries.to_le_bytes());
+        if !drive.is_empty() {
+            let count = drive.len() as u32;
+            let value = if drive.len() <= 2 {
+                let mut v = [0u8; 4];
+                for (i, d) in drive.iter().enumerate() {
+                    v[2 * i..2 * i + 2].copy_from_slice(&d.to_le_bytes());
+                }
+                v
+            } else {
+                (cs + 2 + 12 + 4).to_le_bytes()
+            };
+            entry(&mut note, 0x0600, 3, count, value);
+        }
+        note.extend_from_slice(&0u32.to_le_bytes());
+        if drive.len() > 2 {
+            for d in drive {
+                note.extend_from_slice(&d.to_le_bytes());
+            }
+        }
     }
     let mut out = b"II*\0".to_vec();
     out.extend_from_slice(&8u32.to_le_bytes());

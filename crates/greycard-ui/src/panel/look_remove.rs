@@ -20,7 +20,7 @@ use greycard_edit::look::{self, Entry};
 use slint::{ComponentHandle, ModelRc, VecModel};
 
 use crate::delete::{self, Deleted, Doomed, How, Offer, TRASH_SUPPORTED};
-use crate::panel::assets::show_looks;
+use crate::panel::assets::show_looks_again;
 use crate::{App, Shared, State, tr};
 
 /// The sheet's question while it is up.
@@ -164,12 +164,12 @@ pub(crate) fn named_on_disk(paths: &[PathBuf], name: &str) -> usize {
 /// "in this folder" or "in the library".
 pub(crate) fn uses_line(named: usize, pending: usize, place: &str) -> String {
     let mut out = match (named, pending) {
-        (0, 0) => tr!("No picture {place} uses it.", place = place),
+        (0, 0) => tr!("No frame {place} uses it.", place = place),
         (0, _) => String::new(),
         (n, _) => tr!(
-            "{n} picture {place} uses it; it will show the look as missing and render \
+            "{n} frame {place} uses it; it will show the look as missing and render \
              without it."
-                | "{n} pictures {place} use it; they will show the look as missing and render \
+                | "{n} frames {place} use it; they will show the look as missing and render \
                    without it."
                     % n,
             place = place
@@ -179,10 +179,8 @@ pub(crate) fn uses_line(named: usize, pending: usize, place: &str) -> String {
         if !out.is_empty() {
             out.push(' ');
         }
-        out.push_str(&tr!(
-            "Reading the edits of {n} more picture to count them..."
-                | "Reading the edits of {n} more pictures to count them..." % pending
-        ));
+        out.push_str(&tr!("Reading the edits of {n} more frame to count them..."
+            | "Reading the edits of {n} more frames to count them..." % pending));
     }
     out
 }
@@ -214,16 +212,16 @@ fn offer_note(offer: Offer, files: usize) -> String {
 /// status line why there is nothing to ask.
 pub(crate) fn ask(st: &mut State, app: &App) {
     if st.sheets.look_removing {
-        app.set_status(tr!("a look is still being removed").into());
+        app.set_status(tr!("a look is still being deleted").into());
         return;
     }
     let name = app.get_look_name().to_string();
     if name == "none" {
-        app.set_status(tr!("no look is chosen to remove").into());
+        app.set_status(tr!("no look is chosen to delete").into());
         return;
     }
     let Some(dir) = store() else {
-        app.set_status(tr!("there is no look directory on this machine").into());
+        app.set_status(tr!("there is no look folder on this machine").into());
         return;
     };
     // The directory as it is now, not as it was when the section was
@@ -233,7 +231,7 @@ pub(crate) fn ask(st: &mut State, app: &App) {
     if all.is_empty() {
         app.set_status(
             tr!(
-                "{name} has no file in the look directory to remove",
+                "{name} has no file in the look folder to delete",
                 name = name
             )
             .into(),
@@ -253,8 +251,8 @@ pub(crate) fn ask(st: &mut State, app: &App) {
     if files.is_empty() {
         app.set_status(
             tr!(
-                "{names} is a link and stays; nothing is removed through one"
-                    | "{names} are links and stay; nothing is removed through one"
+                "{names} is a link and stays; nothing is deleted through one"
+                    | "{names} are links and stay; nothing is deleted through one"
                         % link_names.len(),
                 names = link_names.join(", ")
             )
@@ -269,6 +267,9 @@ pub(crate) fn ask(st: &mut State, app: &App) {
         st.sheets.trash_refused.contains(&canonical),
     );
     let counted = uses(st, &name);
+    // The files that go, by name, always: one file alone as well, so
+    // what reaches the trash is read before it is sent. The folder
+    // they are in is the editor's own.
     let names: Vec<slint::SharedString> = files
         .iter()
         .filter_map(|f| f.file_name())
@@ -295,19 +296,22 @@ pub(crate) fn ask(st: &mut State, app: &App) {
         );
         (
             tr!(
-                "Remove {} of {shown}'s {} tables?",
+                "Delete {} of {shown}'s {} tables?",
                 files.len(),
                 files.len() + link_names.len(),
                 shown = shown
             ),
             tr!(
-                "The look stays for pictures through {}, so none of them shows it as missing.",
+                "The look stays for frames through {}, so none of them shows it as missing.",
                 link_names.join(", ")
             ),
         )
     } else {
         (
-            tr!("Remove the look {shown}?", shown = shown),
+            tr!(
+                "Delete the look {shown}?",
+                shown = crate::panel::name_mark(&shown)
+            ),
             uses_line(counted.named, counted.unread.len(), &place),
         )
     };
@@ -437,16 +441,16 @@ pub(crate) fn answered(st: &mut State, app: &App, answer: i32) {
     if !st.window.deletes_allowed {
         tracing::info!("not removed: a capture, an export or a timing run never deletes");
         app.set_status(
-            tr!("not removed: a capture, an export or a timing run never deletes").into(),
+            tr!("not deleted: a capture, an export, or a timing run never deletes").into(),
         );
         return;
     }
     if st.sheets.look_removing {
-        app.set_status(tr!("a look is still being removed").into());
+        app.set_status(tr!("a look is still being deleted").into());
         return;
     }
     st.sheets.look_removing = true;
-    app.set_status(tr!("removing {}...", asked.name).into());
+    app.set_status(tr!("deleting {}...", asked.name).into());
     let job = Job {
         name: asked.name,
         files: asked.files,
@@ -455,7 +459,7 @@ pub(crate) fn answered(st: &mut State, app: &App, answer: i32) {
     };
     if !send_off(app, job) {
         st.sheets.look_removing = false;
-        app.set_status(tr!("the removal could not be started; nothing was removed").into());
+        app.set_status(tr!("the delete could not be started; nothing was deleted").into());
     }
 }
 
@@ -500,7 +504,7 @@ fn send_off(_app: &App, job: Job) -> bool {
 fn summary(done: &Done) -> String {
     if let Some(why) = &done.panicked {
         return tr!(
-            "the removal of {} failed ({why}); {} of {} went before it did",
+            "the delete of {} failed ({why}); {} of {} went before it did",
             done.name,
             done.gone,
             files(done.total),
@@ -513,7 +517,7 @@ fn summary(done: &Done) -> String {
     };
     let mut out = if done.gone == done.total {
         tr!(
-            "removed {}: {} {how}",
+            "deleted {}: {} {how}",
             done.name,
             files(done.total),
             how = how
@@ -542,7 +546,7 @@ fn summary(done: &Done) -> String {
     }
     if let Some((f, why)) = done.deleted.failed.first() {
         out.push_str(&tr!(
-            "; {} not removed: {why}",
+            "; {} not deleted: {why}",
             f.file_name()
                 .map(|n| n.to_string_lossy().into_owned())
                 .unwrap_or_default(),
@@ -575,7 +579,7 @@ pub(crate) fn land(st: &mut State, app: &App, done: Done) {
     st.develop.looks = list_in(store());
     greycard_edit_io::looks::forget();
     st.develop.look_for = None;
-    show_looks(st, &st.develop.edit.look_lut, app);
+    show_looks_again(st, app);
     crate::edited::looks_moved(st);
     app.window().request_redraw();
 }
@@ -614,6 +618,7 @@ mod tests {
     use std::cell::RefCell;
 
     use super::*;
+    use crate::panel::assets::show_looks;
     use crate::testing::{LOOK_STORE, click, press, state_for, window};
     use slint::Model;
     use slint::platform::Key;
@@ -727,7 +732,10 @@ mod tests {
         app.set_look_name("Film/Kodak/Neon".into());
         ask(&mut state.borrow_mut(), &app);
         assert!(app.get_look_remove_open());
-        assert_eq!(app.get_look_remove_title(), "Remove the look Neon?");
+        assert_eq!(
+            crate::panel::unmarked(app.get_look_remove_title()),
+            "Delete the look Neon?"
+        );
         answered(&mut state.borrow_mut(), &app, 1);
         let job = SENT.with(|s| s.borrow_mut().pop()).unwrap();
         let done = job.run_with(|paths| {
@@ -747,6 +755,31 @@ mod tests {
             .map(|e| e.name.clone())
             .collect();
         assert!(left.contains(&"Film/Kodak/Gold".to_string()), "{left:?}");
+        LOOK_STORE.with(|s| *s.borrow_mut() = None);
+        crate::testing::remove_dir_retry(&dir);
+    }
+
+    /// A look of one file names it all the same: what goes to the
+    /// trash is listed before it goes.
+    #[test]
+    fn one_file_alone_is_listed() {
+        let dir = scratch("one");
+        let store = store_of(&dir);
+        table(&store, "Gold.cube", &[]);
+        LOOK_STORE.with(|s| *s.borrow_mut() = Some(store.clone()));
+        let app = window(2);
+        let (state, _worker) = state_for(&app, crate::testing::folder(2));
+        state.borrow_mut().window.deletes_allowed = true;
+        app.set_look_name("Gold".into());
+        ask(&mut state.borrow_mut(), &app);
+        assert!(app.get_look_remove_open());
+        let listed: Vec<String> = app
+            .get_look_remove_files()
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        assert_eq!(listed, ["Gold.cube"]);
+        answered(&mut state.borrow_mut(), &app, 0);
         LOOK_STORE.with(|s| *s.borrow_mut() = None);
         crate::testing::remove_dir_retry(&dir);
     }
@@ -787,24 +820,23 @@ mod tests {
     fn the_line_counts_the_pictures_that_name_the_look() {
         assert_eq!(
             uses_line(0, 0, "in this folder"),
-            "No picture in this folder uses it."
+            "No frame in this folder uses it."
         );
         assert!(
             uses_line(1, 0, "in this folder")
-                .starts_with("1 picture in this folder uses it; it will show")
+                .starts_with("1 frame in this folder uses it; it will show")
         );
         assert!(
-            uses_line(3, 0, "in this folder").starts_with(
-                "3 pictures in this folder use it; they will show the look as missing"
-            )
+            uses_line(3, 0, "in this folder")
+                .starts_with("3 frames in this folder use it; they will show the look as missing")
         );
         let pending = uses_line(2, 4, "in this folder");
         assert!(
-            pending.contains("2 pictures") && pending.contains("4 more"),
+            pending.contains("2 frames") && pending.contains("4 more"),
             "{pending}"
         );
         assert!(
-            uses_line(0, 4, "in this folder").starts_with("Reading the edits of 4 more pictures")
+            uses_line(0, 4, "in this folder").starts_with("Reading the edits of 4 more frames")
         );
     }
 
@@ -817,6 +849,7 @@ mod tests {
         let (state, _worker) = state_for(&app, crate::testing::folder(5));
         let mut st = state.borrow_mut();
         let named = |n: &str| greycard_edit::look::LookLut {
+            enabled: true,
             lut: greycard_edit::look::LutChoice::Named(n.into()),
             strength: 1.0,
         };
@@ -859,6 +892,7 @@ mod tests {
                 let mut e = sidecar.current().clone();
                 {
                     e.look_lut = greycard_edit::look::LookLut {
+                        enabled: true,
                         lut: greycard_edit::look::LutChoice::Named(
                             if i == 1 { "Mono" } else { "Neon" }.into(),
                         ),
@@ -904,7 +938,7 @@ mod tests {
         want.sort();
         assert_eq!(called, want);
         assert_eq!((done.gone, done.total), (2, 2));
-        assert_eq!(summary(&done), "removed Neon: 2 files moved to the trash");
+        assert_eq!(summary(&done), "deleted Neon: 2 files moved to the trash");
         assert_eq!(there(&store), ["Mono.cube", "Neon.agx.cube.keep"]);
 
         // A trash that refuses leaves the files where they were, and the
@@ -970,6 +1004,7 @@ mod tests {
             st.develop.looks = list_in(Some(store.clone()));
             st.current = Some(0);
             st.develop.edit.look_lut = greycard_edit::look::LookLut {
+                enabled: true,
                 lut: greycard_edit::look::LutChoice::Named("Neon".into()),
                 strength: 1.0,
             };
@@ -996,7 +1031,10 @@ mod tests {
             assert!(app.get_look_remove_open());
         };
         remove(&app);
-        assert_eq!(app.get_look_remove_title(), "Remove the look Neon?");
+        assert_eq!(
+            crate::panel::unmarked(app.get_look_remove_title()),
+            "Delete the look Neon?"
+        );
         assert!(app.get_look_remove_uses().contains("in this folder"));
         let listed: Vec<String> = app
             .get_look_remove_files()
@@ -1006,7 +1044,7 @@ mod tests {
         assert_eq!(listed, ["Neon.cube", "Neon.agx.cube"]);
         let uses = app.get_look_remove_uses();
         assert!(
-            uses.starts_with("2 pictures in this folder use it; they will show"),
+            uses.starts_with("2 frames in this folder use it; they will show"),
             "{uses}"
         );
 
@@ -1014,11 +1052,10 @@ mod tests {
         press(&app, Key::Escape);
         assert!(!app.get_look_remove_open());
         assert!(SENT.with(|s| s.borrow().is_empty()));
-        let toggles = Rc::new(RefCell::new(0));
-        let seen = toggles.clone();
-        app.on_cull_toggled(move || *seen.borrow_mut() += 1);
-        press(&app, "c");
-        assert_eq!(*toggles.borrow(), 1);
+        let was_grid = app.get_grid_open();
+        press(&app, "g");
+        assert_ne!(app.get_grid_open(), was_grid);
+        press(&app, "d");
 
         // Return: yes, once; a second Return reaches nothing.
         remove(&app);
@@ -1039,7 +1076,7 @@ mod tests {
         assert_eq!(there(&store), ["Mono.cube", "Neon.agx.cube.keep"]);
         assert!(
             app.get_status()
-                .starts_with("removed Neon: 2 files moved to the trash"),
+                .starts_with("deleted Neon: 2 files moved to the trash"),
             "{}",
             app.get_status()
         );
@@ -1121,10 +1158,10 @@ mod tests {
             .map(|s| s.to_string())
             .collect();
         assert_eq!(listed, ["Neon.agx.cube"]);
-        assert_eq!(app.get_look_remove_title(), "Remove 1 of Neon's 2 tables?");
+        assert_eq!(app.get_look_remove_title(), "Delete 1 of Neon's 2 tables?");
         assert!(
             app.get_look_remove_uses()
-                .starts_with("The look stays for pictures through Neon.cube"),
+                .starts_with("The look stays for frames through Neon.cube"),
             "{}",
             app.get_look_remove_uses()
         );

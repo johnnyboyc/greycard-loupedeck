@@ -89,7 +89,7 @@ fn a_new_section_lands_after_its_first_order_neighbor() {
     let order = reconcile(&later, &saved);
     assert_eq!(order[..3], names_of(&["mask", "detail", "texture"]));
     assert_eq!(order.len(), later.len());
-    assert_eq!(order.last().unwrap(), "metadata", "not at the foot");
+    assert_eq!(order.last().unwrap(), "demosaic", "not at the foot");
 
     // Two new in a row, and one new at the very top.
     let first = ["new-top", "a", "b", "x", "y", "c"];
@@ -98,6 +98,21 @@ fn a_new_section_lands_after_its_first_order_neighbor() {
         reconcile(&first, &saved),
         names_of(&["new-top", "c", "b", "x", "y", "a"])
     );
+}
+
+/// The Negative section heads the Film tab, above the film: a scan is
+/// made a positive before any film look. Develop's order has it no
+/// longer, and a saved Develop order that lists it, from before the
+/// move, drops it there.
+#[test]
+fn negative_heads_the_film_tab_and_leaves_develop() {
+    assert_eq!(first_of("film"), ["negative", "film"]);
+    assert!(!first_of("develop").contains(&"negative"));
+    let saved = names_of(&["look", "negative", "white-balance", "camera"]);
+    let order = reconcile(first_of("develop"), &saved);
+    assert!(!order.iter().any(|n| n == "negative"), "{order:?}");
+    let look = order.iter().position(|n| n == "look").unwrap();
+    assert_eq!(order[look + 1], "white-balance");
 }
 
 /// Every move an order of up to six can have: where the section lands
@@ -164,13 +179,13 @@ fn the_left_pane_holds_both_views_in_one_model() {
             .cloned()
             .collect()
     };
-    let lib = ["roots", "folders", "collections", "queue", "metadata"];
+    let lib = ["roots", "folders", "collections", "queue"];
     let lou = ["folders", "presets", "snapshots", "history"];
     for a in permutations(&lib) {
         for b in permutations(&lou) {
             let (a, b) = (names_of(&a), names_of(&b));
             let model = pane_order(&[a.clone(), b.clone()]);
-            assert_eq!(model.len(), 8);
+            assert_eq!(model.len(), 7);
             assert_eq!(own(&model, &lib), a);
             assert_eq!(own(&model, &lou), b);
         }
@@ -224,6 +239,11 @@ fn only_a_moved_view_is_kept_and_reset_puts_all_back() {
 
     app.invoke_section_moved("develop".into(), 5, 0, 6);
     app.invoke_section_moved("library".into(), 3, 0, 4);
+    // The Effects tab's order is kept as the others are, and reset with
+    // them.
+    app.invoke_section_moved("effects".into(), 5, 0, 6);
+    assert_eq!(order_of(&app, "effects")[0], "lens-blur");
+    assert!(saved().contains_key("effects"));
     let file = || std::fs::read_to_string(_scratch.0.join("settings.json")).unwrap();
     assert!(file().contains("\"section_orders\""));
     reset(&app);
@@ -360,7 +380,8 @@ fn a_header_dragged_down_or_up_moves_its_section() {
     );
     assert!(camera.1 < look.1 && look.1 < light.1);
 
-    // LIGHT up above the first section shown.
+    // LIGHT up to just above WHITE BALANCE, which heads Develop's
+    // order: LIGHT goes first.
     let wb = header(&app, "WhiteBalanceSection");
     let light = header(&app, "LightSection");
     drag_through(
@@ -372,7 +393,7 @@ fn a_header_dragged_down_or_up_moves_its_section() {
         .into_iter()
         .filter(|n| n != "mask")
         .collect();
-    assert_eq!(shown[..3], names_of(&["light", "white-balance", "camera"]));
+    assert_eq!(shown[..2], names_of(&["light", "white-balance"]));
     assert!(app.get_collapsed_light(), "its fold as it was");
     assert_eq!(saved().get("develop"), Some(&order_of(&app, "develop")));
 }
@@ -451,12 +472,19 @@ fn a_drag_past_the_panes_ends_scrolls_it_and_off_its_side_drops_nothing() {
         .next()
         .unwrap();
     let (at, size) = (view.absolute_position(), view.size());
+    // LIGHT's header for the off-the-side release height: NEGATIVE's
+    // folded header above it pushes it past this short window's view,
+    // where the panel does not build it, so scroll it into view to
+    // measure it, then back to the top for the drags below.
+    let (light_at, light_size) = crate::testing::header(&app, "LightSection");
+    let light_y = light_at.y + light_size.height / 2.0;
+    app.set_panel_scroll(0.0);
+    settle(&app);
     let look = header(&app, "LookSection");
-    let light = header(&app, "LightSection");
     drag_through(
         &app,
         look,
-        &[(look.0, look.1 + 12.0), (at.x - 60.0, light.1)],
+        &[(look.0, look.1 + 12.0), (at.x - 60.0, light_y)],
     );
     assert_eq!(order_of(&app, "develop"), names_of(first_of("develop")));
     assert!(app.get_collapsed_look());
@@ -634,7 +662,8 @@ fn develop_and_masks_share_one_order_and_their_six_sections() {
         "the six shared sections are the same ones"
     );
 
-    // A move on one tab is the other's too.
+    // A move on one tab is the other's too: TINT, at 10 now that
+    // NEGATIVE and FILM are the Film tab's, to the front.
     app.invoke_section_moved("develop".into(), 10, 0, 11);
     let order = order_of(&app, "develop");
     assert_eq!(order[0], "tint");
@@ -663,6 +692,9 @@ fn develop_and_masks_share_one_order_and_their_six_sections() {
 fn every_name_in_every_order_is_a_section() {
     let app = develop(1400.0);
     let (_state, _worker) = crate::testing::state_for(&app, Vec::new());
+    // FILM shows only where its data is, on a raw.
+    app.set_film_available(true);
+    app.set_raw_input(true);
     let check = |app: &App, id: &str, view: &str, want: &[&str]| {
         settle(app);
         let held: Vec<String> = slots(app, id)
@@ -675,11 +707,12 @@ fn every_name_in_every_order_is_a_section() {
             .collect();
         assert_eq!(held, names_of(want), "{view} in {id}");
     };
-    // Develop shows all but MASK; the Masks tab its own ten.
+    // Develop shows all but MASK and a mask's Grain; the Masks tab its
+    // own ten.
     let develop: Vec<&str> = first_of("develop")
         .iter()
         .copied()
-        .filter(|n| *n != "mask")
+        .filter(|n| *n != "mask" && *n != "grain")
         .collect();
     check(&app, "develop-stack", "develop", &develop);
     app.set_panel_tab("Masks".into());
@@ -706,14 +739,115 @@ fn every_name_in_every_order_is_a_section() {
         ("Cull", "cull-stack", "cull"),
         ("Crop", "crop-stack", "crop"),
         ("Retouch", "retouch-stack", "retouch"),
+        ("Effects", "effects-stack", "effects"),
+        ("Film", "film-stack", "film"),
     ] {
         app.set_panel_tab(tab.into());
         check(&app, id, view, first_of(view));
     }
+    // Develop's pane has its own three, FOLDERS put away. Library's
+    // loupe and its grid have every one of Library's.
     app.set_folder_tree_shown(true);
     check(&app, "left-stack", "loupe", first_of("loupe"));
+    app.set_culling(true);
+    app.set_panel_tab(crate::panel::cull::CULL_TAB.into());
+    check(&app, "left-stack", "library", first_of("library"));
+    app.set_culling(false);
+    app.set_panel_tab("Develop".into());
     app.set_grid_open(true);
     check(&app, "left-stack", "library", first_of("library"));
+}
+
+/// The Effects tab's six sections, in their first order: Vignette,
+/// Grain, Bloom, Halation, Diffusion, and Lens blur; none of them is on
+/// Develop, and Grain on the Masks tab alone of the two Develop shares.
+#[test]
+fn the_effects_tab_has_its_six_sections_in_their_order() {
+    assert_eq!(
+        first_of("effects"),
+        [
+            "vignette",
+            "grain",
+            "bloom",
+            "halation",
+            "diffusion",
+            "lens-blur"
+        ]
+    );
+    for name in ["vignette", "bloom", "halation", "diffusion", "lens-blur"] {
+        assert!(!first_of("develop").contains(&name), "{name} on Develop");
+    }
+    assert!(first_of("develop").contains(&"grain"), "a mask's Grain");
+    let app = window(1);
+    show(&app, &BTreeMap::new());
+    assert_eq!(order_of(&app, "effects"), names_of(first_of("effects")));
+}
+
+/// A saved order from before the Effects tab, its Develop order holding
+/// the Vignette, the Grain, the one EFFECTS section, and the Lens blur
+/// where they were dragged: it loads with no section lost or twice. The
+/// moved ones leave Develop's order, Grain keeps its place there for a
+/// mask, the gone EFFECTS is dropped, and the Effects tab starts in its
+/// first order.
+#[test]
+fn a_saved_order_from_before_the_effects_tab_loses_and_doubles_nothing() {
+    let _scratch = Scratch::new("before-effects");
+    let before: Vec<String> = names_of(&[
+        "mask",
+        "effects",
+        "look",
+        "white-balance",
+        "camera",
+        "light",
+        "vignette",
+        "grain",
+        "color",
+        "curves",
+        "mixer",
+        "black-and-white",
+        "grading",
+        "tint",
+        "noise",
+        "lens",
+        "detail",
+        "sharpen",
+        "lens-blur",
+        "output-sharpen",
+        "proof",
+        "monitor",
+        "demosaic",
+    ]);
+    let file = BTreeMap::from([("develop".to_string(), before.clone())]);
+    let app = window(1);
+    show(&app, &file);
+    let develop = order_of(&app, "develop");
+    let effects = order_of(&app, "effects");
+    assert_eq!(effects, names_of(first_of("effects")));
+    // Develop's as it was dragged, less what moved.
+    let kept: Vec<String> = before
+        .iter()
+        .filter(|n| !["effects", "vignette", "lens-blur"].contains(&n.as_str()))
+        .cloned()
+        .collect();
+    assert_eq!(develop, kept);
+    // Every section once on its tab, and nothing lost.
+    for view in ["develop", "effects"] {
+        let order = order_of(&app, view);
+        let mut once = order.clone();
+        once.sort();
+        once.dedup();
+        assert_eq!(once.len(), order.len(), "{view}: {order:?}");
+        let mut want: Vec<&str> = first_of(view).to_vec();
+        want.sort();
+        let mut have: Vec<&str> = order.iter().map(String::as_str).collect();
+        have.sort();
+        assert_eq!(have, want, "{view}");
+    }
+    // The develop order still differs from its first, so it stays kept;
+    // the Effects tab's, at its first, is not written.
+    let read = read(&app);
+    assert_eq!(read.get("develop"), Some(&kept));
+    assert!(!read.contains_key("effects"));
 }
 
 /// The left pane in Library order `order`, the folder tree shown or not.
@@ -753,7 +887,6 @@ fn the_export_queue_header_stands_where_its_order_puts_it() {
         ("roots", "RootsSection"),
         ("folders", "FoldersSection"),
         ("collections", "CollectionsSection"),
-        ("metadata", "MetaSection"),
     ];
     let queue_y = |app: &App, said: &str| {
         let queue: Vec<_> = ElementHandle::find_by_element_type_name(app, "QueueHeader")
@@ -788,10 +921,10 @@ fn an_order_without_the_queue_gets_it_after_the_collections() {
     let first = first_of("library");
     let at = first.iter().position(|n| *n == "collections").unwrap();
     assert_eq!(first[at + 1], "queue", "{first:?}");
-    let saved = names_of(&["metadata", "collections", "roots", "folders"]);
+    let saved = names_of(&["collections", "roots", "folders"]);
     assert_eq!(
         reconcile(first, &saved),
-        names_of(&["metadata", "collections", "queue", "roots", "folders"])
+        names_of(&["collections", "queue", "roots", "folders"])
     );
     let app = window(3);
     app.window()
@@ -802,7 +935,7 @@ fn an_order_without_the_queue_gets_it_after_the_collections() {
     settle(&app);
     assert_eq!(
         order_of(&app, "library"),
-        names_of(&["metadata", "collections", "queue", "roots", "folders"])
+        names_of(&["collections", "queue", "roots", "folders"])
     );
 }
 
@@ -832,7 +965,7 @@ fn the_export_queue_header_is_dragged_as_a_section() {
         from,
         &[(from.0, from.1 - 12.0), (from.0, folders.1 - 10.0)],
     );
-    let want = names_of(&["roots", "queue", "folders", "collections", "metadata"]);
+    let want = names_of(&["roots", "queue", "folders", "collections"]);
     assert_eq!(order_of(&app, "library"), want, "the queue above FOLDERS");
     assert_eq!(saved().get("library"), Some(&want));
     assert!(
@@ -846,7 +979,7 @@ fn the_export_queue_header_is_dragged_as_a_section() {
     settle(&app);
     assert_eq!(
         order_of(&app, "library"),
-        names_of(&["collections", "roots", "queue", "folders", "metadata"])
+        names_of(&["collections", "roots", "queue", "folders"])
     );
 }
 
@@ -861,21 +994,17 @@ fn a_hidden_list_takes_no_room() {
         .set_size(slint::LogicalSize::new(1500.0, 1000.0));
     install(&app);
     let at = |app: &App| -> Vec<f32> {
-        ["RootsSection", "CollectionsSection", "MetaSection"]
+        ["RootsSection", "CollectionsSection"]
             .iter()
             .map(|t| header(app, t).1)
             .collect()
     };
-    library(
-        &app,
-        &["roots", "collections", "metadata", "folders"],
-        false,
-    );
+    library(&app, &["roots", "collections", "queue", "folders"], false);
     let last = at(&app);
     for order in [
-        ["folders", "roots", "collections", "metadata"],
-        ["roots", "folders", "collections", "metadata"],
-        ["roots", "collections", "folders", "metadata"],
+        ["folders", "roots", "collections", "queue"],
+        ["roots", "folders", "collections", "queue"],
+        ["roots", "collections", "folders", "queue"],
     ] {
         library(&app, &order, false);
         assert_eq!(at(&app), last, "{order:?}");
@@ -1045,17 +1174,23 @@ fn a_switch_of_the_left_panes_view_remakes_no_list_it_keeps() {
             "the tree's scroll lost: {what}: {at:?} {scrolled:?}"
         );
     };
+    // Develop puts FOLDERS away without unmaking it: its scroll is
+    // there again in Cull and back in Library.
+    let kept_away = |app: &App, what: &str| {
+        settle(app);
+        assert!(folders.is_valid(), "FOLDERS remade: {what}");
+    };
     app.set_grid_open(false);
-    keeps(&app, "to the Loupe");
+    kept_away(&app, "to Develop");
     app.set_culling(true);
     keeps(&app, "into culling");
     app.set_culling(false);
-    keeps(&app, "out of culling");
+    kept_away(&app, "out of culling");
     app.set_grid_open(true);
     keeps(&app, "back to Library");
 
     // The tree going and coming: Library's other lists stay made...
-    let others: Vec<ElementHandle> = ["RootsSection", "CollectionsSection", "MetaSection"]
+    let others: Vec<ElementHandle> = ["RootsSection", "CollectionsSection"]
         .iter()
         .map(|k| element(&app, k).unwrap_or_else(|| panic!("{k}")))
         .collect();
@@ -1152,16 +1287,16 @@ fn a_view_change_under_a_drag_cancels_it() {
     app.set_grid_open(true);
     settle(&app);
     let roots = header(&app, "RootsSection");
-    let metadata = header(&app, "MetaSection");
+    let collections = header(&app, "CollectionsSection");
     pointer(&app, "move", roots);
     pointer(&app, "down", roots);
     pointer(&app, "move", (roots.0, roots.1 + 12.0));
-    pointer(&app, "move", (roots.0, metadata.1 + 20.0));
+    pointer(&app, "move", (roots.0, collections.1 + 20.0));
     settle(&app);
     app.set_folder_tree_shown(true);
     settle(&app);
-    pointer(&app, "move", (roots.0, metadata.1 + 22.0));
-    pointer(&app, "up", (roots.0, metadata.1 + 22.0));
+    pointer(&app, "move", (roots.0, collections.1 + 22.0));
+    pointer(&app, "up", (roots.0, collections.1 + 22.0));
     settle(&app);
     assert_eq!(order_of(&app, "library"), names_of(first_of("library")));
     assert!(saved().is_empty());
@@ -1191,10 +1326,10 @@ fn new_mask_at_the_most_masks_leaves_no_reveal_waiting() {
     }
     settle(&app);
     let made = app.get_adjustment_names().row_count();
-    // M, as the button: the list of sixteen may hide the button. M
+    // Shift+M, as the button: the list of sixteen may hide the button. It
     // wants a frame on show.
     app.set_selected(0);
-    press(&app, "m");
+    crate::testing::press_shift(&app, "M");
     settle(&app);
     assert_eq!(app.get_adjustment_names().row_count(), made, "none made");
     assert_eq!(app.get_target(), 0);
@@ -1205,15 +1340,16 @@ fn new_mask_at_the_most_masks_leaves_no_reveal_waiting() {
     assert_eq!(app.get_panel_scroll(), 0.0, "no reveal waiting");
 }
 
-/// With no list on show (culling with no tree) there is no stack, so no
-/// gap is left for an empty one at the pane's foot.
+/// With no list on show (Develop over the export queue's view, which
+/// has none of its own) there is no stack, so no gap is left for an
+/// empty one at the pane's foot.
 #[test]
 fn no_list_on_show_leaves_no_stack() {
     let app = window(3);
     app.window()
         .set_size(slint::LogicalSize::new(1500.0, 1000.0));
     install(&app);
-    app.set_culling(true);
+    app.set_frozen(true);
     settle(&app);
     assert!(
         ElementHandle::find_by_element_id(&app, "App::left-stack")
@@ -1221,6 +1357,8 @@ fn no_list_on_show_leaves_no_stack() {
             .is_none(),
         "no stack with nothing in it"
     );
+    app.set_frozen(false);
+    app.set_culling(true);
     app.set_folder_tree_shown(true);
     settle(&app);
     assert!(element(&app, "FoldersSection").is_some());
@@ -1288,8 +1426,9 @@ fn every_drop_on_the_left_pane_keeps_folders_and_its_scroll() {
                     continue;
                 }
                 let dragged = model[from].clone();
-                // The tree scrolled a little, to see that it stays so.
-                if dragged != "folders" {
+                // The tree scrolled a little, to see that it stays so:
+                // in Library, the Loupe's Develop putting it away.
+                if grid && dragged != "folders" {
                     let pane =
                         ElementHandle::find_by_element_id(&app, "FoldersSection::folder-pane")
                             .next()
@@ -1297,8 +1436,8 @@ fn every_drop_on_the_left_pane_keeps_folders_and_its_scroll() {
                     pane.scroll(0.0, -60.0);
                     settle(&app);
                 }
-                let folders = element(&app, "FoldersSection").expect("FOLDERS");
-                let scrolled = first_row(&app);
+                let folders = grid.then(|| element(&app, "FoldersSection").expect("FOLDERS"));
+                let scrolled = grid.then(|| first_row(&app));
                 let before = slots(&app, "left-stack");
                 assert_eq!(before.len(), len);
                 moved(&app, name, from, slot, NO_NEXT);
@@ -1307,13 +1446,15 @@ fn every_drop_on_the_left_pane_keeps_folders_and_its_scroll() {
                 let least = kept_rows(&model, &after).len();
                 let kept = before.iter().filter(|s| s.is_valid()).count();
                 assert_eq!(kept, least, "{name} {from} to {slot}: {model:?} {after:?}");
-                if dragged != "folders" {
+                if let (Some(folders), Some(scrolled)) = (&folders, &scrolled)
+                    && dragged != "folders"
+                {
                     assert!(
                         folders.is_valid(),
                         "{name} {from} to {slot}: FOLDERS remade"
                     );
                     assert_eq!(
-                        first_row(&app),
+                        &first_row(&app),
                         scrolled,
                         "{name} {from} to {slot}: the scroll"
                     );
@@ -1415,7 +1556,7 @@ fn a_cancel_lets_the_drag_go_without_a_release() {
     assert!(app.get_collapsed_look(), "LOOK never folded");
 }
 
-/// A frozen frame shows none of the develop tabs, so New mask by M
+/// A frozen frame shows none of the develop tabs, so New mask by Shift+M
 /// makes nothing there, and nothing is left to scroll to MASK when the
 /// frame thaws: the reveal is only ever for a mask just made on show.
 #[test]
@@ -1432,7 +1573,7 @@ fn new_mask_on_a_frozen_frame_leaves_no_reveal_waiting() {
     app.set_selected(0);
     app.set_frozen(true);
     settle(&app);
-    press(&app, "m");
+    crate::testing::press_shift(&app, "M");
     settle(&app);
     assert_eq!(app.get_target(), 0, "no mask made");
     app.set_frozen(false);
@@ -1992,4 +2133,34 @@ fn capture_the_section_headers() {
             sized(h);
         }
     }
+}
+
+/// The Film tab has NEGATIVE and FILM, and Develop neither: a saved
+/// Develop order from the first cut, FILM after Light, loses it there,
+/// and the Film tab starts with both whatever is saved for it.
+#[test]
+fn film_is_its_own_tab_s_and_leaves_a_saved_develop_order() {
+    let _scratch = Scratch::new("film-tab");
+    assert_eq!(first_of("film"), ["negative", "film"]);
+    assert!(!first_of("develop").contains(&"film"));
+    let mut cut: Vec<String> = names_of(first_of("develop"));
+    let light = cut.iter().position(|n| n == "light").unwrap();
+    cut.insert(light + 1, "film".into());
+    cut.swap(1, 2);
+    let file = BTreeMap::from([
+        ("develop".to_string(), cut.clone()),
+        ("film".to_string(), Vec::new()),
+    ]);
+    let app = window(1);
+    show(&app, &file);
+    let kept: Vec<String> = cut.iter().filter(|n| *n != "film").cloned().collect();
+    assert_eq!(order_of(&app, "develop"), kept);
+    assert_eq!(order_of(&app, "film"), names_of(&["negative", "film"]));
+    // Reconciled alone: dropped where it is not the view's, put first
+    // where the saved one lacks it.
+    assert_eq!(reconcile(first_of("develop"), &cut), kept);
+    assert_eq!(
+        reconcile(first_of("film"), &[]),
+        names_of(&["negative", "film"])
+    );
 }

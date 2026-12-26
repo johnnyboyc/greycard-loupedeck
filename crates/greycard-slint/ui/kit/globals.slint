@@ -7,12 +7,23 @@ export global Tips {
     out property <length> x;
     out property <length> y;
     out property <int> serial;
+    /// Anchor the tip's bottom edge at `y` (for tips placed above their target).
+    out property <bool> up;
     /// How long the pointer rests before a tip comes up.
     out property <duration> rest: 600ms;
     public function show(words: string, at-x: length, at-y: length) {
         self.text = words;
         self.x = at-x;
         self.y = at-y;
+        self.up = false;
+        self.serial += 1;
+    }
+    /// Same as `show`, anchoring the tip's bottom edge at `at-y`.
+    public function show-above(words: string, at-x: length, at-y: length) {
+        self.text = words;
+        self.x = at-x;
+        self.y = at-y;
+        self.up = true;
         self.serial += 1;
     }
     public function hide() {
@@ -56,7 +67,7 @@ export global ButtonKeys {
 // the tab on screen has its sections made, so the others are its own.
 export global Folds {
     in-out property <bool> one-open: false;
-    // The sections numbered as they first open, the last to open, and
+    // The sections numbered as they open, the last to open, and
     // a count of openings that the others watch.
     in-out property <int> count: 0;
     in-out property <int> opener: 0;
@@ -155,6 +166,16 @@ export global SliderKeys {
     in-out property <KeyEvent> passed-key;
 }
 
+// A develop slider held under the pointer, for the history: the
+// panel's rest records no step while one is held, and `released`,
+// called as the pointer lets go (by the slider, or by the window's
+// own hearing of the release when the slider is gone), starts the
+// rest over from there.
+export global SliderHold {
+    in-out property <bool> held: false;
+    callback released();
+}
+
 // The reading of typed numbers, one place for every field: the Rust
 // side answers both callbacks, so a slider's shown text and what is
 // typed over it are read by the same code.
@@ -213,6 +234,15 @@ export global Typing {
             self.boxes = 0;
             self.done += 1;
         }
+    }
+}
+
+// The brush's feather moved by steps of a twentieth, held to its
+// slider's range: one function for Shift and a bracket and for Shift
+// and the wheel, so the two cannot drift apart.
+export global BrushFeather {
+    pure public function stepped(feather: float, steps: float) -> float {
+        max(0, min(1, round((feather + steps * 0.05) * 100) / 100))
     }
 }
 

@@ -30,17 +30,27 @@ impl Ai {
         let Some(((engine, lesser), stored, data)) = read else {
             return false;
         };
+        let hidden = self.hidden_key(window, size);
+        let made = (patch.clone(), window, hidden, stored, engine, lesser, data);
+        // LaMa's fill of a removal past the remove's old size cap: the
+        // remove makes it where it can hold it here, and its fill takes
+        // the slot; LaMa's is shown meanwhile ([`Ai::stand_in`]), and
+        // served if the card is short of the remove when asked.
+        if engine == Engine::Lama && self.remove_runs_here(patch, window) {
+            tracing::info!(
+                "fill {}: the fill cache's was LaMa's, made past the remove's old size cap; the remove makes it now",
+                patch.name()
+            );
+            self.superseded.insert((patch.id, patch.seed), made);
+            return false;
+        }
         tracing::info!(
             "fill {}: read from the fill cache, {}x{} made by {engine:?}",
             patch.name(),
             region.width,
             region.height
         );
-        let hidden = self.hidden_key(window, size);
-        self.fills.insert(
-            (patch.id, patch.seed),
-            (patch.clone(), window, hidden, stored, engine, lesser, data),
-        );
+        self.fills.insert((patch.id, patch.seed), made);
         true
     }
 
@@ -132,6 +142,9 @@ impl Ai {
             );
         }
         let hidden = self.hidden_key(window, size);
+        // LaMa's kept from before the remove took the window has served
+        // its turn once another fill takes the slot.
+        self.superseded.remove(&(patch.id, patch.seed));
         self.fills.insert(
             (patch.id, patch.seed),
             (
@@ -160,8 +173,11 @@ impl Ai {
 /// and a fill made on the smoother base would sit smooth in a grainier
 /// surround; 7, the remove's sampler started from the window with the
 /// hole filled from round it, so a large colored object is no longer
-/// painted back ([`greycard_ai::remove::prefilled`]).
-pub(super) const FILL_VERSION: u8 = 7;
+/// painted back ([`greycard_ai::remove::prefilled`]); 8, a deep hole
+/// in one smooth surface made that surface, whatever the model drew
+/// there ([`greycard_ai::remove::surfaced`]); 9, that surface made only
+/// where the surround decides it and the model departs from it.
+pub(super) const FILL_VERSION: u8 = 9;
 
 /// The version before the print was kept in the file, whose file holds
 /// none: what [`read_fill`] and [`write_fill`] tell the two layouts
@@ -719,8 +735,9 @@ fn fill_slot(
 ) -> PathBuf {
     // A file that may decode with light over its white: the headroom's
     // version, so its fills are made again when the table changes and
-    // no other file's are; a DNG the DNG decode's, likewise. The two
-    // are of different files, so one slot part holds either.
+    // no other file's are; a DNG the DNG decode's, and an ARW the Sony
+    // decode's, likewise. The three are of different files, so one slot
+    // part holds any.
     fill_slot_under(
         root,
         file,
@@ -734,20 +751,24 @@ fn fill_slot(
 
 /// The version of the decode a fill of `file` is keyed with: the
 /// headroom's for a file that may have headroom, the DNG decode's for
-/// a DNG, else none.
+/// a DNG, the Sony decode's for an ARW, else none.
 fn decode_version(file: &Path) -> Option<&'static str> {
-    use greycard_core::decode::{DNG_DECODE, HEADROOM, may_be_dng, may_have_headroom};
+    use greycard_core::decode::{
+        DNG_DECODE, HEADROOM, SONY_DECODE, may_be_arw, may_be_dng, may_have_headroom,
+    };
     if may_have_headroom(file) {
         Some(HEADROOM)
     } else if may_be_dng(file) {
         Some(DNG_DECODE)
+    } else if may_be_arw(file) {
+        Some(SONY_DECODE)
     } else {
         None
     }
 }
 
 /// The slots the fill of a file that may decode with headroom, or of a
-/// DNG, lived in under each earlier version of
+/// DNG or an ARW, lived in under each earlier version of
 /// that ([`decode_version`]), none first: what
 /// [`let_go_of_earlier_slots`] removes. Empty for any other file.
 fn earlier_fill_slots(
@@ -760,7 +781,8 @@ fn earlier_fill_slots(
 ) -> Vec<PathBuf> {
     let earlier = match decode_version(file) {
         Some(greycard_core::decode::HEADROOM) => earlier_headrooms(),
-        Some(_) => earlier_dng_decodes(),
+        Some(greycard_core::decode::DNG_DECODE) => earlier_dng_decodes(),
+        Some(_) => earlier_sony_decodes(),
         None => return Vec::new(),
     };
     earlier
@@ -798,6 +820,26 @@ fn earlier_dng_decodes() -> Vec<Option<String>> {
     );
     std::iter::once(None)
         .chain(EARLIER_DNG_DECODES.iter().map(|k| Some(k.to_string())))
+        .collect()
+}
+
+/// The Sony decode's versions before
+/// [`greycard_core::decode::SONY_DECODE`], `sony-decode-N`: none
+/// (before there was one), then 1 to N - 1 by the names they had
+/// ([`greycard_core::decode::EARLIER_SONY_DECODES`]).
+fn earlier_sony_decodes() -> Vec<Option<String>> {
+    use greycard_core::decode::{EARLIER_SONY_DECODES, SONY_DECODE};
+    let now: usize = SONY_DECODE
+        .strip_prefix("sony-decode-")
+        .and_then(|n| n.parse().ok())
+        .expect("SONY_DECODE is sony-decode-N");
+    assert_eq!(
+        EARLIER_SONY_DECODES.len(),
+        now - 1,
+        "EARLIER_SONY_DECODES names every version before SONY_DECODE"
+    );
+    std::iter::once(None)
+        .chain(EARLIER_SONY_DECODES.iter().map(|k| Some(k.to_string())))
         .collect()
 }
 

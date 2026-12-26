@@ -5,6 +5,7 @@ use greycard_edit::meta::Meta;
 use slint::Model;
 
 use super::*;
+use crate::FilterState;
 use crate::filter;
 use crate::panel::browser::rebuild_browser;
 
@@ -273,19 +274,17 @@ fn a_failed_read_keeps_the_stand_in() {
     crate::rows::land_pending(&state, &app, &worker);
     assert_eq!(std::fs::read(&gcd).unwrap(), b"{ not a sidecar");
     assert!(!state.borrow().from_row[1].read);
-    // Not there at all, though the row says there is a develop:
-    // the same.
+    // Not there, though the row says there is a develop, while a write
+    // of it is on its way: the same. (Surely deleted, it opens as new:
+    // `versions::tests::a_deleted_sidecar_opens_as_a_new_frame`.)
     std::fs::remove_file(&gcd).unwrap();
+    std::fs::write(gcd.with_file_name(".y.tif.gcd.4242-0.tmp"), b"").unwrap();
     {
         let mut st = state.borrow_mut();
         st.from_row[1].unread = None;
         assert!(!crate::rows::load_frame(&mut st, &app, 1));
         assert!(!st.from_row[1].read);
-        assert!(
-            app.get_status().contains("was not found"),
-            "{}",
-            app.get_status()
-        );
+        assert_eq!(app.get_status(), "y.tif: sidecar missing, left alone");
     }
     assert!(!gcd.exists(), "nothing written in its place");
     // A frame the row says has no develop and no sidecar is read as
@@ -295,6 +294,390 @@ fn a_failed_read_keeps_the_stand_in() {
         assert!(crate::rows::load_frame(&mut st, &app, 2));
         assert!(st.from_row[2].read);
     }
+    state.borrow_mut().views.index_reader = None;
+    drop(state);
+    drop(writer);
+    crate::testing::remove_dir_retry(&dir);
+}
+
+/// A root of four frames in the index: `a` and `b` with marks alone in
+/// their `.gcd`s, `c` rated in an XMP beside it and no `.gcd`, `d` with
+/// nothing; the all-roots view of it landed, every frame standing in.
+struct Marked {
+    root: PathBuf,
+    files: Vec<PathBuf>,
+    writer: greycard_library::Library,
+    app: App,
+    state: Rc<Shared>,
+    worker: Rc<Worker>,
+    dir: crate::testing::Scratch,
+}
+
+fn marked_under_a_root(what: &str) -> Marked {
+    let dir = scratch(what);
+    let root = dir.join("a");
+    std::fs::create_dir_all(&root).unwrap();
+    let files = frames(&root, &["a.tif", "b.tif", "c.tif", "d.tif"]);
+    for (f, rating) in [(&files[0], 3), (&files[1], 2)] {
+        let mut s = Sidecar {
+            line: greycard_edit::Line::of(greycard_edit::Edit::for_picture(), 0).unwrap(),
+            ..Sidecar::default()
+        };
+        s.meta.rating = rating;
+        s.meta.flag = meta::Flag::Pick;
+        s.save(f).unwrap();
+    }
+    std::fs::write(
+        greycard_edit_io::xmp::short_path(&files[2]),
+        br#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description xmlns:xmp="http://ns.adobe.com/xap/1.0/" xmp:Rating="4"/></rdf:RDF></x:xmpmeta>"#,
+    )
+    .unwrap();
+    let db = dir.join("index").join("library.sqlite");
+    let mut writer = greycard_library::Library::open(&db).unwrap();
+    writer.index_tree(&dir, &mut |_| {}).unwrap();
+    let app = window(0);
+    let (state, worker) = state_for(&app, Vec::new());
+    {
+        let mut st = state.borrow_mut();
+        st.views.index_reader = Some(greycard_library::Library::open_read_only(&db).unwrap());
+        st.views.sort = crate::sort::Kept::by_name();
+        st.views.index_path = Some(db);
+        st.window.write_sidecars = true;
+        st.views.library.roots.add(&root).unwrap();
+    }
+    open_view(&state, &app, &worker, View::Roots(None));
+    land_all(&state, &app, &worker);
+    {
+        let st = state.borrow();
+        assert_eq!(st.files, files);
+        let r = &st.from_row;
+        assert!(r[0].gcd && r[1].gcd, "marks alone in a .gcd");
+        assert!(!r[0].edited && !r[0].exported && r[0].versions.is_empty());
+        assert!(!r[2].gcd && !r[3].gcd, "an XMP alone, and nothing");
+        assert!(r.iter().all(|r| !r.read), "every frame standing in");
+    }
+    Marked {
+        dir,
+        root,
+        files,
+        writer,
+        app,
+        state,
+        worker,
+    }
+}
+
+impl Marked {
+    fn done(self) {
+        self.state.borrow_mut().views.index_reader = None;
+        drop(self.state);
+        drop(self.writer);
+        crate::testing::remove_dir_retry(&self.dir);
+    }
+}
+
+/// Whatever `.gcd` file `raw` has on disk, in either place.
+fn gcd_on_disk(raw: &Path) -> Vec<Vec<u8>> {
+    [
+        greycard_edit::Placement::Beside,
+        greycard_edit::Placement::Folder,
+    ]
+    .into_iter()
+    .filter_map(|p| std::fs::read(Sidecar::path_in(raw, p)).ok())
+    .collect()
+}
+
+/// A folder a test puts on a share ([`crate::rows::ON_A_SHARE`]), taken
+/// off it when the guard goes, a failed assert included.
+struct OnAShare(PathBuf);
+
+impl OnAShare {
+    fn put(folder: &Path) -> OnAShare {
+        let share = dunce::canonicalize(folder).unwrap();
+        crate::rows::ON_A_SHARE.lock().unwrap().push(share.clone());
+        OnAShare(share)
+    }
+}
+
+impl Drop for OnAShare {
+    fn drop(&mut self) {
+        crate::rows::ON_A_SHARE
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .retain(|d| *d != self.0);
+    }
+}
+
+/// A path given a mode for a test, put back to its own when the guard
+/// goes, a failed assert included, so the scratch folder can always be
+/// removed.
+#[cfg(unix)]
+struct Mode(PathBuf, u32);
+
+#[cfg(unix)]
+impl Mode {
+    fn set(path: &Path, mode: u32) -> Mode {
+        use std::os::unix::fs::PermissionsExt;
+        let was = std::fs::metadata(path).unwrap().permissions().mode();
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+        Mode(path.to_path_buf(), was)
+    }
+}
+
+#[cfg(unix)]
+impl Drop for Mode {
+    fn drop(&mut self) {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&self.0, std::fs::Permissions::from_mode(self.1));
+    }
+}
+
+/// Frames whose `.gcd` holds marks alone, out of reach (on a share, not
+/// found there): each is left alone as an edited frame's is. Its open,
+/// a slider, a rating key, a paste, a sync, and a preset are refused, the status
+/// line saying so by its name or, for more than one, by their number,
+/// and nothing is written in its place. A frame rated in an XMP alone,
+/// with no `.gcd` ever, is not refused.
+#[test]
+fn a_marks_only_frame_whose_sidecar_is_out_of_reach_is_left_alone() {
+    use greycard_edit::preset::{Choice, Preset, Section};
+    let m = marked_under_a_root("rows-marks-out-of-reach");
+    let (app, state, worker, files) = (&m.app, &m.state, &m.worker, &m.files);
+    // Out of reach: on a share, where a "not found" is not believed,
+    // and not found there.
+    let aside: Vec<(PathBuf, PathBuf)> = files[..2]
+        .iter()
+        .enumerate()
+        .map(|(i, f)| {
+            let gcd = Sidecar::find(f).unwrap();
+            let to = m.dir.join(format!("aside-{i}.gcd"));
+            greycard_core::testing::rename_retry(&gcd, &to);
+            (gcd, to)
+        })
+        .collect();
+    let share = OnAShare::put(&m.root);
+    let one = "a.tif: sidecar missing, left alone";
+    let two = "2 frames: sidecars missing, left alone";
+    // Opened: it stands in, said.
+    crate::panel::browser::open_row(&mut state.borrow_mut(), app, worker, 0, false);
+    crate::rows::land_pending(state, app, worker);
+    {
+        let mut st = state.borrow_mut();
+        assert_eq!(st.current, Some(0));
+        assert!(!st.from_row[0].read, "stands in still");
+        assert_eq!(app.get_status(), one);
+        assert_eq!(st.sidecars[0].meta.rating, 3, "the row's marks");
+        // A slider.
+        let mut moved = st.sidecars[0].current().clone();
+        moved.light.exposure += 1.0;
+        crate::panel::edit::save_edit(&mut st, moved);
+        assert_eq!(crate::rows::not_kept(&st, 0).as_deref(), Some(one));
+    }
+    // A rating key over the one, then over both.
+    app.set_status("".into());
+    crate::panel::browser::meta_on_selection(state, app, worker, meta::Change::Rating(5));
+    crate::rows::land_pending(state, app, worker);
+    assert_eq!(app.get_status(), one);
+    state.borrow_mut().views.picked = vec![0, 1];
+    app.set_status("".into());
+    crate::panel::browser::meta_on_selection(state, app, worker, meta::Change::Rating(5));
+    crate::rows::land_pending(state, app, worker);
+    assert_eq!(app.get_status(), two);
+    // A paste onto the one, then onto both, of `d`'s settings.
+    {
+        let mut st = state.borrow_mut();
+        assert!(crate::rows::load_frame(&mut st, app, 3));
+        crate::panel::sync::copy_settings_of(&mut st, app, 3);
+        assert!(st.sheets.clipboard.is_some());
+        for (chosen, said) in [(&[0][..], one), (&[0, 1][..], two)] {
+            app.set_status("".into());
+            let synced = crate::panel::sync::paste_onto(
+                &mut st,
+                app,
+                worker,
+                chosen,
+                &Choice::whole(&[Section::Light]),
+                &[],
+                |_, _| None,
+            );
+            assert!(synced.moved.is_empty());
+            assert_eq!(app.get_status(), said);
+        }
+    }
+    // A sync from `d` onto the one, then onto both.
+    for (targets, said) in [(&[0][..], one), (&[0, 1][..], two)] {
+        app.set_status("".into());
+        crate::panel::sync::sync_now(
+            state,
+            app,
+            worker,
+            3,
+            targets,
+            &Choice::whole(&[Section::Light]),
+            Default::default(),
+        );
+        assert_eq!(app.get_status(), said);
+    }
+    // A preset over the one, then over both.
+    let mut e = greycard_edit::Edit::for_picture();
+    e.light.exposure = 1.5;
+    let preset = Preset::from_edit("bright", &e, Section::ALL);
+    for (picked, said) in [(vec![], one), (vec![0, 1], two)] {
+        state.borrow_mut().views.picked = picked;
+        app.set_status("".into());
+        crate::panel::sync::preset_pressed(state, app, worker, preset.clone());
+        crate::rows::land_pending(state, app, worker);
+        assert_eq!(app.get_status(), said);
+    }
+    {
+        let st = state.borrow();
+        assert!(!st.from_row[0].read && !st.from_row[1].read);
+        assert!(st.sidecars[0].history.is_empty() && st.sidecars[1].history.is_empty());
+    }
+    crate::panel::saves::finish(&mut state.borrow_mut(), None);
+    for (i, f) in files[..2].iter().enumerate() {
+        assert!(gcd_on_disk(f).is_empty(), "frame {i}: nothing written");
+    }
+    // A frame rated in an XMP alone, no `.gcd` ever: read, and its
+    // rating the XMP's.
+    {
+        let mut st = state.borrow_mut();
+        assert!(crate::rows::load_frame(&mut st, app, 2), "not refused");
+        assert!(st.from_row[2].read);
+        assert_eq!(st.sidecars[2].meta.rating, 4);
+    }
+    drop(share);
+    for (gcd, to) in aside {
+        greycard_core::testing::rename_retry(&to, &gcd);
+    }
+    m.done();
+}
+
+/// A frame whose `.gcd` held marks alone, the `.gcd` surely deleted on a
+/// local disk: the row is stale, and the frame opens as new (issue 603),
+/// its next key writing a fresh sidecar.
+#[test]
+fn a_marks_only_frame_whose_sidecar_was_deleted_opens_as_new() {
+    let m = marked_under_a_root("rows-marks-deleted");
+    let (app, state, worker, files) = (&m.app, &m.state, &m.worker, &m.files);
+    std::fs::remove_file(Sidecar::find(&files[0]).unwrap()).unwrap();
+    {
+        let mut st = state.borrow_mut();
+        assert!(crate::rows::load_frame(&mut st, app, 0), "taken");
+        assert!(st.from_row[0].read && st.from_row[0].unread.is_none());
+        assert_eq!(st.sidecars[0].meta.rating, 0, "a new frame's");
+    }
+    crate::panel::browser::open_row(&mut state.borrow_mut(), app, worker, 0, false);
+    crate::rows::land_pending(state, app, worker);
+    crate::panel::browser::meta_on_selection(state, app, worker, meta::Change::Rating(4));
+    crate::rows::land_pending(state, app, worker);
+    crate::panel::saves::finish(&mut state.borrow_mut(), None);
+    let on_disk = Sidecar::load_as_file(&files[0])
+        .unwrap()
+        .expect("a fresh sidecar");
+    assert_eq!(on_disk.meta.rating, 4);
+    assert_eq!(on_disk.meta.flag, meta::Flag::None, "the old flag gone");
+    m.done();
+}
+
+/// A pass over the folder while a frame's `.gcd` cannot be looked at
+/// (its hidden folder locked) keeps the row's word that the frame has
+/// one: a view opened after it still leaves the frame alone, said as a
+/// sidecar that could not be read, not one missing.
+#[cfg(unix)]
+#[test]
+fn a_pass_while_a_sidecar_cannot_be_looked_at_keeps_the_guard() {
+    let mut m = marked_under_a_root("rows-marks-pass-out-of-reach");
+    let raw = m.files[0].clone();
+    // Into the hidden folder, the frame's only `.gcd`.
+    let gcd = Sidecar::find(&raw).unwrap();
+    let hidden = Sidecar::path_in(&raw, greycard_edit::Placement::Folder);
+    if gcd != hidden {
+        std::fs::create_dir_all(hidden.parent().unwrap()).unwrap();
+        greycard_core::testing::rename_retry(&gcd, &hidden);
+    }
+    m.writer.index_tree(&m.dir, &mut |_| {}).unwrap();
+    let folder = hidden.parent().unwrap().to_path_buf();
+    let locked = Mode::set(&folder, 0o000);
+    let as_root = std::fs::metadata(&hidden).is_ok();
+    let passed = m.writer.index_tree(&m.dir, &mut |_| {});
+    let reopened = {
+        open_view(&m.state, &m.app, &m.worker, View::Roots(None));
+        land_all(&m.state, &m.app, &m.worker);
+        let mut st = m.state.borrow_mut();
+        let row = (st.from_row[0].gcd, st.sidecars[0].meta.rating);
+        let took = crate::rows::load_frame(&mut st, &m.app, 0);
+        let kept = crate::rows::not_kept(&st, 0);
+        (row, took, kept)
+    };
+    drop(locked);
+    if as_root {
+        // Run as root, which looks anyway.
+        m.done();
+        return;
+    }
+    passed.unwrap();
+    let (row, took, kept) = reopened;
+    assert_eq!(row, (true, 3), "the row's word and marks");
+    assert!(!took, "left alone");
+    let status = m.app.get_status();
+    assert!(
+        status.starts_with("a.tif's sidecar could not be read ("),
+        "{status}"
+    );
+    assert_eq!(
+        kept.as_deref(),
+        Some("a.tif's sidecar could not be read: the change is not kept")
+    );
+    assert!(hidden.exists(), "nothing written over it");
+    m.done();
+}
+
+/// A frame whose sidecar cannot be read still shows its picture:
+/// the open goes to the worker under the default edit standing in,
+/// the panel is the stand-in's so nothing is recorded for it, the
+/// status line says why, and the file is left as it was. Before,
+/// the frame was opened as if its root were offline and nothing
+/// was developed, so the viewport stayed black.
+#[test]
+fn a_frame_whose_sidecar_will_not_read_still_develops() {
+    let (dir, files, writer, app, state, worker) = rated_under_a_root("rows-unread-develops");
+    let gcd = Sidecar::path_for(&files[1]);
+    let newer = format!(
+        r#"{{"current": {{"version": {}}}}}"#,
+        greycard_edit::VERSION + 1
+    );
+    std::fs::write(&gcd, &newer).unwrap();
+    open_view(&state, &app, &worker, View::Roots(None));
+    land_all(&state, &app, &worker);
+    crate::panel::browser::open_row(&mut state.borrow_mut(), &app, &worker, 1, false);
+    assert_eq!(crate::rows::land_pending(&state, &app, &worker), 1);
+    {
+        let st = state.borrow();
+        assert_eq!(st.current, Some(1));
+        assert!(!st.from_row[1].read, "stands in still");
+        assert_eq!(
+            st.views.panel_stand_in.as_deref(),
+            Some(files[1].as_path()),
+            "nothing of the panel is recorded for it"
+        );
+        let (_, (sent, _)) = st.develop.open_sent.clone().expect("the open sent");
+        assert_eq!(sent, files[1], "developed under the stand-in");
+        assert_eq!(
+            st.develop.edit.geometry.turns, 0,
+            "the default edit, not the row's"
+        );
+        assert!(!crate::rows::panel_is_frames(&st, 1));
+        assert!(!crate::panel::edit::develops_here(&st));
+        assert!(app.get_busy(), "the stand-in's develop is in flight");
+        assert!(
+            app.get_status()
+                .starts_with("y.tif's sidecar could not be read"),
+            "{}",
+            app.get_status()
+        );
+    }
+    assert_eq!(std::fs::read_to_string(&gcd).unwrap(), newer);
     state.borrow_mut().views.index_reader = None;
     drop(state);
     drop(writer);
@@ -441,8 +824,7 @@ fn a_preset_on_a_given_up_pick_goes_over_its_own_edit() {
 
 /// Export on a frame on screen whose panel is the stand-in's (its
 /// sidecar could not be read) is refused and said: nothing is sent
-/// under the default edit while the worker holds another frame's
-/// picture.
+/// under the default edit the picture developed under.
 #[test]
 fn an_export_of_a_stand_in_on_screen_is_refused() {
     let (dir, files, writer, app, state, worker) = rated_under_a_root("rows-export-stand-in");
@@ -462,7 +844,7 @@ fn an_export_of_a_stand_in_on_screen_is_refused() {
         "y.tif's sidecar could not be read: nothing is exported"
     );
     assert!(!state.borrow().work.export_choosing);
-    assert!(!app.get_busy());
+    assert!(app.get_busy(), "the stand-in's develop is in flight");
     state.borrow_mut().views.index_reader = None;
     drop(state);
     drop(writer);
@@ -539,7 +921,7 @@ fn following_the_frame_on_screen_moves_the_stand_in_flag() {
 fn offline_view(
     what: &str,
 ) -> (
-    PathBuf,
+    crate::testing::Scratch,
     PathBuf,
     Vec<PathBuf>,
     greycard_library::Library,
@@ -855,7 +1237,7 @@ fn a_middle_click_while_the_last_waits_is_dropped() {
     assert!(state.borrow().from_row[1].read);
     let said = match &state.borrow().develop.status_after_develop {
         Some((_, said)) => said.text().to_string(),
-        None => app.get_status().to_string(),
+        None => crate::testing::toast(&app),
     };
     assert!(
         said.starts_with("synced") || said.ends_with("had these already"),
@@ -961,7 +1343,7 @@ fn many_under_a_root(
     what: &str,
     n: usize,
 ) -> (
-    PathBuf,
+    crate::testing::Scratch,
     Vec<PathBuf>,
     greycard_library::Library,
     App,
@@ -1628,7 +2010,7 @@ fn frames_gone_before_their_request_ran_are_said_together() {
 fn three_picks_culling(
     what: &str,
 ) -> (
-    PathBuf,
+    crate::testing::Scratch,
     Vec<PathBuf>,
     greycard_library::Library,
     App,
@@ -2023,10 +2405,12 @@ fn a_held_undo_meets(what: &str, mark_kept: bool, meanwhile: fn(&App, &Rc<Shared
 
 #[test]
 fn a_held_undo_in_cull_is_cull_s() {
-    let rating = a_held_undo_meets("cull", false, |app, _| app.invoke_cull_toggled());
+    let rating = a_held_undo_meets("cull", false, |app, _| crate::testing::cull_toggled(app));
     assert_eq!(rating, 0, "no mark left to undo");
     // With a mark to undo, Cull's undo takes it.
-    let rating = a_held_undo_meets("cull-mark", true, |app, _| app.invoke_cull_toggled());
+    let rating = a_held_undo_meets("cull-mark", true, |app, _| {
+        crate::testing::cull_toggled(app)
+    });
     assert_eq!(rating, 0, "the mark undone, by Cull's step");
 }
 
@@ -2095,7 +2479,7 @@ fn a_carry_outlives_a_merge_that_keeps_the_frame() {
         let (dir, files, writer, app, state, worker) =
             many_under_a_root(&format!("rows-carry-merge-{merge}"), 3);
         open_and_land(&state, &app, &worker, 0);
-        app.invoke_filter_flag_toggled(2, true);
+        app.global::<FilterState>().invoke_flag_toggled(2, true);
         assert!(crate::panel::browser::meta_on_selection(
             &state,
             &app,
@@ -2256,6 +2640,98 @@ fn a_capture_of_an_empty_view_ends() {
     crate::testing::remove_dir_retry(&dir);
 }
 
+/// Rewriting a file on disk drops its cached capture time without
+/// touching other files, and refreshes the info line if that file is
+/// currently selected.
+#[test]
+fn a_changed_file_has_its_camera_time_asked_again() {
+    use crate::panel::time_shift::{camera_time_kept, forget_changed, seed, show_shot_time};
+    use greycard_library::fixture::Frame;
+    let dir = scratch("changed-times");
+    let folder = dir.join("photos");
+    std::fs::create_dir_all(&folder).unwrap();
+    let a = folder.join("a.tif");
+    let b = folder.join("b.tif");
+    write_frame(
+        &a,
+        &Frame {
+            taken: "2026:04:25 10:00:00",
+            ..R5
+        },
+        0,
+    );
+    write_frame(
+        &b,
+        &Frame {
+            taken: "2026:04:25 11:00:00",
+            ..R5
+        },
+        1,
+    );
+    let db = dir.join("index").join("library.sqlite");
+    let mut writer = greycard_library::Library::open(&db).unwrap();
+    writer.index_folder(&folder, &mut |_| {}).unwrap();
+
+    let files = vec![a.clone(), b.clone()];
+    let app = window(2);
+    let (state, _worker) = state_for(&app, files);
+    let mut st = state.borrow_mut();
+    st.views.index_reader = Some(greycard_library::Library::open_read_only(&db).unwrap());
+    crate::library::refresh_ids(&mut st);
+    seed(&mut st, 0, "2026-04-25 10:00:00".into());
+    st.current = Some(1);
+    show_shot_time(&mut st, &app);
+    assert_eq!(app.get_shot_time(), "2026-04-25 11:00:00");
+    assert_eq!(app.get_shot_when(), "Apr 25, 11:00");
+
+    // An empty change list leaves cached entries intact.
+    forget_changed(&mut st, &app, &[]);
+    assert_eq!(
+        camera_time_kept(&st, 1).as_deref(),
+        Some("2026-04-25 11:00:00")
+    );
+
+    // Rewrite b.tif with a new capture time and different size so the
+    // indexer sees it changed.
+    write_frame(
+        &b,
+        &Frame {
+            taken: "2026:01:01 09:30:00",
+            model: "EOS R5 Mark II",
+            ..R5
+        },
+        1,
+    );
+    let report = writer.index_folder(&folder, &mut |_| {}).unwrap();
+    assert_eq!(report.changed, 1);
+
+    // When b.tif is selected, forget_changed evicts the old entry and
+    // refreshes the info line from the updated index row.
+    forget_changed(&mut st, &app, &report.changed_files);
+    assert_eq!(app.get_shot_time(), "2026-01-01 09:30:00");
+    assert_eq!(app.get_shot_when(), "Jan 1, 09:30");
+    assert_eq!(
+        camera_time_kept(&st, 0).as_deref(),
+        Some("2026-04-25 10:00:00")
+    );
+
+    // When another file is selected, b.tif's cached entry is dropped
+    // without disturbing the selected file.
+    st.current = Some(0);
+    forget_changed(&mut st, &app, &report.changed_files);
+    assert_eq!(camera_time_kept(&st, 1), None);
+    assert_eq!(
+        camera_time_kept(&st, 0).as_deref(),
+        Some("2026-04-25 10:00:00")
+    );
+
+    st.views.index_reader = None;
+    drop(st);
+    drop(state);
+    drop(writer);
+    crate::testing::remove_dir_retry(&dir);
+}
+
 /// M2: a pass that found one file changed asks for that file's
 /// picture again, and no other under the root.
 #[test]
@@ -2291,7 +2767,9 @@ fn the_last_frame_of_a_folder_deleted_goes_from_the_window() {
     let db = dir.join("index").join("library.sqlite");
     let mut writer = greycard_library::Library::open(&db).unwrap();
     writer.index_tree(&dir, &mut |_| {}).unwrap();
-    let listed = writer.paths_under(std::slice::from_ref(&dir)).unwrap();
+    let listed = writer
+        .paths_under(std::slice::from_ref(&dir.to_path_buf()))
+        .unwrap();
     let app = window(3);
     let (state, worker) = state_for(&app, listed.clone());
     {
@@ -2352,6 +2830,82 @@ fn an_offline_frame_asks_no_develop() {
     crate::panel::browser::open_row(&mut state.borrow_mut(), &app, &worker, 1, false);
     assert_eq!(state.borrow().current, Some(1));
     asks_no_develop(&app, &state, &worker, "offline");
+    state.borrow_mut().views.index_reader = None;
+    drop(state);
+    drop(writer);
+    crate::testing::remove_dir_retry(&dir);
+}
+
+/// Info's shot lines: camera, exposure, size, time, and short time.
+fn shot_lines(app: &App) -> [String; 5] {
+    [
+        app.get_shot_camera(),
+        app.get_shot_exposure(),
+        app.get_shot_size(),
+        app.get_shot_time(),
+        app.get_shot_when(),
+    ]
+    .map(Into::into)
+}
+
+/// Info's shot lines as an open left them for some other frame.
+fn say_another_shot(app: &App) {
+    app.set_shot_camera("Another body".into());
+    app.set_shot_exposure("1/3 s".into());
+    app.set_shot_size("6000 x 4000".into());
+    app.set_shot_time("2020-02-02 02:02:02".into());
+    app.set_shot_when("Feb 2, 02:02".into());
+}
+
+/// An offline frame opened after another shows none of that one's shot
+/// in Info: its own time, which the index has, and nothing else.
+#[test]
+fn an_offline_frame_does_not_keep_the_last_ones_shot() {
+    let (dir, _away, _files, writer, app, state, worker) = offline_view("offline-shot");
+    crate::panel::browser::open_row(&mut state.borrow_mut(), &app, &worker, 0, false);
+    crate::rows::land_pending(&state, &app, &worker);
+    say_another_shot(&app);
+    crate::panel::browser::open_row(&mut state.borrow_mut(), &app, &worker, 1, false);
+    assert_eq!(state.borrow().current, Some(1));
+    let time = crate::panel::time_shift::time_words(&mut state.borrow_mut(), 1);
+    assert!(!time.is_empty(), "the index has its time");
+    let short = crate::panel::time_shift::short_when(&time, false);
+    assert_eq!(
+        shot_lines(&app),
+        [String::new(), String::new(), String::new(), time, short]
+    );
+    state.borrow_mut().views.index_reader = None;
+    drop(state);
+    drop(writer);
+    crate::testing::remove_dir_retry(&dir);
+}
+
+/// A pick shows none of the last frame's shot in Info while its sidecar
+/// is read, nor from its open until the worker says its own. In culling
+/// the index's lines are up from the pick.
+#[test]
+fn a_pick_does_not_keep_the_last_ones_shot() {
+    let (dir, _files, writer, app, state, worker) = rated_under_a_root("pick-shot");
+    open_view(&state, &app, &worker, View::Roots(None));
+    land_all(&state, &app, &worker);
+    let none: [String; 5] = Default::default();
+    say_another_shot(&app);
+    crate::panel::browser::open_row(&mut state.borrow_mut(), &app, &worker, 1, false);
+    assert!(state.borrow().views.pick_pending.is_some());
+    assert_eq!(shot_lines(&app), none, "while its sidecar is read");
+    say_another_shot(&app);
+    crate::rows::land_pending(&state, &app, &worker);
+    assert!(state.borrow().views.pick_pending.is_none());
+    assert_eq!(shot_lines(&app), none, "once it opens");
+
+    crate::panel::cull::enter_cull(&mut state.borrow_mut(), &app, 1);
+    say_another_shot(&app);
+    crate::panel::browser::open_row(&mut state.borrow_mut(), &app, &worker, 2, false);
+    assert!(state.borrow().views.pick_pending.is_some());
+    let picked = shot_lines(&app);
+    assert!(!picked[0].is_empty() && !picked[3].is_empty(), "{picked:?}");
+    crate::rows::land_pending(&state, &app, &worker);
+    assert_eq!(shot_lines(&app), picked, "the same once it is read");
     state.borrow_mut().views.index_reader = None;
     drop(state);
     drop(writer);

@@ -37,6 +37,12 @@ pub struct CfaPattern {
     pub width: usize,
     pub height: usize,
     pub colors: Vec<CfaColor>,
+    /// The photosites sit staggered, every other row or column half a
+    /// site off the grid (a DNG `CFALayout` other than 1, a Super CCD
+    /// body's): the colors still index the stored samples, but no
+    /// demosaic of ours reads such a mosaic, so it is
+    /// [`Mosaic::Other`] whatever its colors.
+    pub staggered: bool,
 }
 
 impl CfaPattern {
@@ -51,7 +57,14 @@ impl CfaPattern {
             width,
             height,
             colors,
+            staggered: false,
         })
+    }
+
+    /// The pattern with its photosites staggered, or not
+    /// ([`Self::staggered`]).
+    pub fn with_stagger(self, staggered: bool) -> Self {
+        Self { staggered, ..self }
     }
 
     /// The common 2x2 Bayer layout.
@@ -61,6 +74,7 @@ impl CfaPattern {
             width: 2,
             height: 2,
             colors: vec![Red, Green, Green, Blue],
+            staggered: false,
         }
     }
 
@@ -81,6 +95,7 @@ impl CfaPattern {
             width: self.width,
             height: self.height,
             colors,
+            staggered: self.staggered,
         }
     }
 
@@ -105,6 +120,7 @@ impl CfaPattern {
                 B, G, B, R, G, R, //
                 G, R, G, G, B, G, //
             ],
+            staggered: false,
         }
     }
 
@@ -153,20 +169,63 @@ pub enum Mosaic {
     Bayer,
     /// Fujifilm's 6x6 X-Trans at any phase.
     XTrans,
-    /// Any other pattern: no demosaic of the engine's takes it.
+    /// Any other pattern of red, green, and blue filters alone, on a
+    /// square grid, that bilinear fills: every 3x3 window of it holds
+    /// all three colors ([`CfaPattern::bilinear_fills`]), like the 4x2
+    /// RGBGBGRG a converter writes for a Super CCD body. Bilinear is
+    /// the one demosaic that takes it, and the steps that read a Bayer
+    /// or X-Trans layout stand down.
+    OtherRgb,
+    /// Any other pattern, a staggered one included: no demosaic of the
+    /// engine's takes it.
     Other,
 }
 
 impl CfaPattern {
     /// The kind of mosaic this is.
     pub fn mosaic(&self) -> Mosaic {
-        if self.is_xtrans() {
+        if self.staggered {
+            Mosaic::Other
+        } else if self.is_xtrans() {
             Mosaic::XTrans
         } else if crate::develop::rcd::is_bayer(self) {
             Mosaic::Bayer
+        } else if self.bilinear_fills() {
+            Mosaic::OtherRgb
         } else {
             Mosaic::Other
         }
+    }
+
+    /// True when every filter is red, green, or blue and every 3x3
+    /// window of the repeating pattern holds all three: what the
+    /// bilinear demosaic needs to give every site every color.
+    ///
+    /// The fill reads a site's 3x3, then its 5x5, and writes 0 where a
+    /// color has no sample in either. At a frame's corner the 5x5 is
+    /// cut to the quadrant inside the frame, a 3x3 with the site at
+    /// its corner, and a crop puts any phase of the pattern there, so
+    /// a 5x5 round every site is not enough: a 4x1 RGBG has red within
+    /// two sites of each, but the frame that starts on its second
+    /// column has none in its first 3x3 corner. Each 3x3 window is
+    /// such a quadrant of its corner site, so every window holding
+    /// all three is the rule, and it serves every frame of three
+    /// sites a side or more.
+    pub fn bilinear_fills(&self) -> bool {
+        self.is_rgb()
+            && (0..self.height).all(|y| {
+                (0..self.width).all(|x| {
+                    let mut seen = [false; 3];
+                    for dy in 0..3 {
+                        for dx in 0..3 {
+                            if let Some(c) = self.color_at(y + dy, x + dx).rgb_index() {
+                                seen[c] = true;
+                            }
+                        }
+                    }
+                    seen == [true; 3]
+                })
+            })
     }
 }
 
@@ -761,8 +820,8 @@ pub struct DngTags {
     /// burst keeps its highlights by storing the merge darker, and says
     /// here by how much. Carried, and applied by nothing here: how
     /// bright a scene is shown is the consumer's tone mapping (see
-    /// `greycard_edit::baseline` for the rule it waits on). `None` when
-    /// the file has none, which is not the same as a zero.
+    /// `greycard_edit::baseline` for the rule a new edit opens by).
+    /// `None` when the file has none, which is not the same as a zero.
     pub baseline_exposure: Option<f32>,
     /// The opcodes of `OpcodeList1` and `OpcodeList2` the develop runs,
     /// the first's then the second's, each in its file order: bad-pixel
@@ -770,9 +829,9 @@ pub struct DngTags {
     /// area's) and the second's gain maps, on the linear mosaic before
     /// the demosaic.
     pub mosaic: Vec<crate::opcodes::MosaicOp>,
-    /// The rectilinear warps of `OpcodeList3`, in order: a lens's
-    /// distortion, run on the demosaiced picture of the active area.
-    pub warps: Vec<crate::opcodes::Warp>,
+    /// `OpcodeList3`'s gain maps and rectilinear warps, in file order,
+    /// run on the demosaiced camera RGB of the active area.
+    pub post: Vec<crate::opcodes::PostOp>,
     /// The image `OpcodeList2`'s and `OpcodeList3`'s coordinates are
     /// measured in, in sensor samples: the DNG's `ActiveArea`, or the
     /// whole frame when `None`.
@@ -814,6 +873,16 @@ pub fn offers_own_render(map: bool, ours: bool, merged: bool) -> bool {
     map && !ours && !merged
 }
 
+/// The one rule for a DNG's `BaselineExposure` as its maker's word for
+/// the camera, which the decode's frame and the header read a new edit
+/// starts from both follow: the tag, in stops, held to ten either way,
+/// and none for a file without it, one we wrote, or a merge of ours,
+/// whose tag is our headroom.
+pub fn makers_baseline(tag: Option<f32>, ours: bool, merged: bool) -> Option<f32> {
+    tag.filter(|s| s.is_finite() && !ours && !merged)
+        .map(|s| s.clamp(-10.0, 10.0))
+}
+
 /// Whether a `Software` tag is greycard's ([`OUR_SOFTWARE`] first).
 pub fn is_ours(software: &str) -> bool {
     software
@@ -823,10 +892,25 @@ pub fn is_ours(software: &str) -> bool {
 }
 
 impl DngTags {
+    /// `OpcodeList3`'s rectilinear warps, in order.
+    pub fn warps(&self) -> impl Iterator<Item = &crate::opcodes::Warp> {
+        crate::opcodes::warps_of(&self.post)
+    }
+
+    /// Whether the file carries any `GainMap` opcode (mosaic or
+    /// post-demosaic) to correct its own lens shading.
+    pub fn has_gain_maps(&self) -> bool {
+        crate::opcodes::gain_maps_of(&self.mosaic).next().is_some()
+            || self
+                .post
+                .iter()
+                .any(|op| matches!(op, crate::opcodes::PostOp::GainMap(_)))
+    }
+
     /// Whether the file's warps move each color by its own set: its own
     /// correction of the lateral chromatic aberration.
     pub fn warps_each_color(&self) -> bool {
-        self.warps.iter().any(|w| w.planes.len() > 1)
+        self.warps().any(|w| w.planes.len() > 1)
     }
 }
 
@@ -868,6 +952,13 @@ pub struct Shot {
     /// whose pixels are its photosites ([`Shot::pixels_per_site()`]).
     /// What a radius set in the sensor's pixels is multiplied by.
     pub pixels_per_site: Option<f32>,
+    /// A picture another program merged from several frames, as its
+    /// DNG says: a transparency mask, or its XMP packet's
+    /// `aux:IsMergedPanorama` (`decode::transparency::dng_merged`). It
+    /// is in no one frame's geometry, so the lens profile its lens
+    /// names is not picked for it by itself (`greycard_lens::picked_correction`);
+    /// one picked by hand still is. Our own merges say so in their tag.
+    pub merged: bool,
 }
 
 /// What the frame was shot at, in words, for a display to show: the
@@ -1027,6 +1118,17 @@ fn number(v: f32) -> String {
 }
 
 impl RawFrame {
+    /// The file's own `ProfileToneCurve` (IFD 0), when the file is not
+    /// one of ours (a merge, a linear DNG of a develop). Offered on the
+    /// Embedded profile behind the **Profile tone curve** switch, and
+    /// part of [`RawFrame::own_render`] when the file also carries a
+    /// `ProfileGainTableMap`.
+    pub fn own_tone_curve(&self) -> Option<std::sync::Arc<crate::tone_curve::ToneCurve>> {
+        (!self.dng.ours && self.dng.merged.is_none())
+            .then(|| self.dng.tone_curve.clone())
+            .flatten()
+    }
+
     /// Whether the file carries its own render beyond its colors: a
     /// `ProfileGainTableMap`, a phone's local tone mapping, read at the
     /// file's `BaselineExposure` and toned by [`RawFrame::own_curve`].
@@ -1282,6 +1384,7 @@ mod tests {
             focus_point: None,
             exposure_lift: None,
             pixels_per_site: None,
+            merged: false,
         };
         let s = shot.summary("Canon", "Canon EOS R5");
         assert_eq!(s.camera, "Canon EOS R5 \u{b7} RF50mm F1.2 L USM");

@@ -241,6 +241,7 @@ impl Plan {
             keep_poll,
         } = self;
         let list = roots.list().to_vec();
+        super::checks::set_roots(&list);
         let offline = offline_of(&list, ROOT_WAIT);
         let online: Vec<PathBuf> = list
             .iter()
@@ -475,6 +476,12 @@ fn take_launch(st: &mut State, launch: Launch) {
     // A root taken out meanwhile is not passed over; one added
     // meanwhile asked for its own pass.
     order.retain(|r| st.views.library.roots.list().contains(r));
+    // Every root, the offline among them, ahead of the launch's ask: a
+    // library from before the walked marks has its roots with rows
+    // marked so, once, and keeps its order.
+    if let Some(indexer) = &st.views.index {
+        indexer.seed_walked(st.views.library.roots.list().to_vec());
+    }
     // With the mounts below the local roots that the same look found, in
     // one ask, so the launch passes leave them out.
     if !order.is_empty()
@@ -485,7 +492,10 @@ fn take_launch(st: &mut State, launch: Launch) {
             order.len()
         );
         st.views.library.launch_left = order.len();
-        indexer.launch(order, left_out);
+        indexer.launch(order.clone(), left_out);
+        for root in &order {
+            crate::jobs::index_root_queued(st, root);
+        }
     }
 }
 
@@ -660,6 +670,7 @@ fn send_build(app: &App, plan: Plan) -> bool {
                     let mut st = state.borrow_mut();
                     f(&mut st);
                     show(&st, &app);
+                    st.work.jobs.show(&app);
                     crate::panel::archive::rejects::run_due(&mut st, &app);
                 });
             };

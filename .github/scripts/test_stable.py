@@ -103,7 +103,11 @@ class Releases(unittest.TestCase):
 class Gate(unittest.TestCase):
     def test_failed_pending_or_missing_checks_prevent_merge(self):
         run = {"id": 1, "head_sha": "abc", "status": "completed", "conclusion": "success", "html_url": "CI"}
-        jobs = [{"name": name, "conclusion": "success"} for name in s.REQUIRED]
+        # Model the fork's actual jobs independently of the release policy.
+        names = ["cargo audit", "cargo deny", "sign-off", "translation catalogs",
+                 "fuzz targets build", "third-party notices",
+                 "fmt, clippy, test (windows-2025)", "fmt, clippy, test (ubuntu-24.04)"]
+        jobs = [{"name": name, "conclusion": "success"} for name in names]
         def get(path):
             if "/runs?" in path:
                 return {"workflow_runs": [run]}
@@ -118,9 +122,11 @@ class Gate(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 s.checks_passed("abc")
             run["conclusion"] = "success"
-            jobs.pop()
-            with self.assertRaises(RuntimeError):
-                s.checks_passed("abc")
+            complete = jobs
+            for missing in names:
+                with self.subTest(missing=missing), self.assertRaises(RuntimeError):
+                    jobs = [job for job in complete if job["name"] != missing]
+                    s.checks_passed("abc")
 
     def test_changed_head_never_reaches_merge_api(self):
         pr = {"draft": False, "number": 1, "state": "open", "head": {"sha": "changed"}}

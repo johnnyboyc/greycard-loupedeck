@@ -1,12 +1,6 @@
 name: Stable greycard releases
 
 on:
-  pull_request:
-    paths:
-      - .github/workflows/loupedeck-*.yml
-      - .github/scripts/stable.py
-      - .github/scripts/test_stable.py
-      - packaging/loupedeck/previous.ps1
   schedule:
     - cron: '0 8 * * *'
       timezone: Europe/London
@@ -30,7 +24,7 @@ jobs:
   inspect:
     if: >-
       github.repository == 'johnnyboyc/greycard-loupedeck' &&
-      (github.ref == 'refs/heads/loupedeck' || github.event_name == 'pull_request')
+      github.ref == 'refs/heads/loupedeck'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -95,7 +89,7 @@ jobs:
     needs: [inspect, prepare]
     if: >-
       !cancelled() && needs.inspect.result == 'success' &&
-      (needs.prepare.result == 'success' || inputs.operation == 'rehearse' || github.event_name == 'pull_request')
+      (needs.prepare.result == 'success' || inputs.operation == 'rehearse')
     uses: ./.github/workflows/loupedeck-setup.yml
     permissions:
       contents: read

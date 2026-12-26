@@ -2,12 +2,8 @@
 # is not one machine: formatted, no clippy warnings, tests green. The
 # ignored tests want raw files and models and are not run here.
 #
-# On Linux, macOS and Windows, since the file chooser, the monitor
-# profile and the window subsystem each have a Linux side and an
-# everywhere-else side behind cfg, and a change to one cannot be seen
-# to compile from the others. The Mac runner is Apple silicon and, on
-# a private repo, costs ten Linux minutes to the minute; drop it from
-# the matrix if that is too dear.
+# This fork ships a Windows installer. Linux exercises the software GPU
+# and runs the release controller tests. Keep both jobs in stable.py.
 #
 # windows-2025 has to carry an MSVC toolset at least as new as the one
 # ort's prebuilt onnxruntime.lib was compiled with, 14.51.36231 for ort
@@ -39,10 +35,7 @@ on:
 permissions:
   contents: read
 
-# One run a branch or pull request: a newer push to a pull request or
-# to a branch stops the run of the older one, an hour of three runners
-# nobody will read. The weekly audit and a release's call (a tag's
-# push) are never stopped, only kept apart.
+# Supersede stale branch and PR runs. Keep manual checks independent.
 concurrency:
   group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/')) }}
@@ -77,12 +70,9 @@ jobs:
         # The Linux tests run on the release's Ubuntu, not the label:
         # ubuntu-latest moved to 26.04 on 2026-11-07 and its Mesa 26.0.8
         # lavapipe died with SIGSEGV in greycard-gpu's lens tests.
-        os: [ubuntu-24.04, macos-15, windows-2025]
+        os: [ubuntu-24.04, windows-2025]
     runs-on: ${{ matrix.os }}
-    # Git Bash is on every Windows runner under this name and gives the
-    # three OSes the one shell, the same call release.yml makes; the
-    # Linux and Mac runners already default to bash so this changes
-    # nothing for them.
+    # Use Git Bash on Windows and the default Bash on Linux.
     defaults:
       run:
         shell: bash
@@ -99,11 +89,10 @@ jobs:
         run: |
           case "$RUNNER_OS" in
             Linux) cpu=$(lscpu | sed -n 's/^Model name: *//p' | head -1) ;;
-            macOS) cpu=$(sysctl -n machdep.cpu.brand_string) ;;
             Windows) cpu=$(powershell -NoProfile -Command \
               "(Get-CimInstance Win32_Processor | Select-Object -First 1).Name" | tr -d '\r') ;;
           esac
-          echo "::notice title=Runner machine::$cpu, $(nproc 2>/dev/null || sysctl -n hw.ncpu) threads"
+          echo "::notice title=Runner machine::$cpu, $(nproc) threads"
 
       - name: Room to build
         # The hosted image ships .NET, Android and Haskell toolchains
@@ -121,9 +110,7 @@ jobs:
         # drivers for lavapipe, the software GPU the GPU tests run on:
         # a hosted runner has no other adapter, and without one every
         # GPU-against-CPU test returned at its first line and passed
-        # green without running. A Mac needs nothing beyond Xcode's
-        # tools, and neither does Windows, where lcms2 builds from its
-        # own source with no pkg-config to find one.
+        # green without running. Windows builds lcms2 from source.
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
@@ -197,8 +184,7 @@ jobs:
       - name: cargo nextest
         # On Linux a GPU test that finds no adapter fails instead of
         # returning, so a broken lavapipe cannot pass the GPU tests by
-        # skipping them. The Mac and Windows runners are not held to
-        # it: Metal under virtualization and WARP are not promised.
+        # skipping them. Windows hosts may have no usable WARP adapter.
         # Vulkan alone, because wgpu ranks a GL adapter above a CPU
         # Vulkan one, and a GL device made off any display is lost at
         # creation (seen on NVIDIA's GL beside lavapipe); the instances

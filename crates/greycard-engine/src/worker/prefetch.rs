@@ -10,7 +10,8 @@
 //! them are made ([`depth`]). Once that open's develop has landed, the
 //! frame is still open in the editor, nothing is queued, no save waits
 //! on a develop, no reduced develop is in hand, and the window has been
-//! quiet for [`QUIET`], the worker decodes one neighbor and makes its
+//! quiet for [`QUIET`] (the next frame of a walk waits only
+//! [`AFTER_A_STEP`], where a stage is short to wait out), the worker decodes one neighbor and makes its
 //! base as an open would, and shelves it as a base left behind is
 //! shelved ([`Shelf::put`]): same key, same budget, the least recently
 //! left going first. One neighbor at a time, so no more than one frame is
@@ -28,9 +29,8 @@ use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use super::develop::CaRan;
 use super::engine::file_label;
-use super::shelf::{FileKey, Shelf};
+use super::shelf::{Decoded, Ends, FileKey, Shelf};
 use super::*;
 use crate::stages::{Facts, Purpose, Stage, Step, stages};
 use crate::walk::{Hold, Kept, NoModels, Place, Stopped, plan, walk};
@@ -240,6 +240,33 @@ impl Neighbors {
         }
     }
 
+    /// How long the window must be quiet before the next of them begins:
+    /// [`AFTER_A_STEP`] for the frame the next step reaches, when a
+    /// step that way opened this one, nothing has touched it since
+    /// (`untouched`, its masks settled), and what a request would meet
+    /// is short: the machine's stages are ([`Idle::quick`]), and the
+    /// frame is not on a network share (`far`), whose read alone can
+    /// take seconds and cannot give way. [`Self::quiet`] for any other,
+    /// and for that one too once it has given way.
+    fn wait(&self, now: &Idle<'_>) -> Duration {
+        if now.untouched && !now.settling && now.quick && !now.far && self.next_step().is_some() {
+            AFTER_A_STEP
+        } else {
+            self.quiet
+        }
+    }
+
+    /// The frame the next step reaches, where it is the next to be made
+    /// after a step that way and has not given way: the one that may
+    /// begin [`AFTER_A_STEP`].
+    pub(super) fn next_step(&self) -> Option<&Path> {
+        self.waiting
+            .front()
+            .filter(|n| n.side == self.heading.ahead && n.steps <= 1)
+            .filter(|_| self.heading.streak > 0 && self.quiet == QUIET)
+            .map(|n| n.path.as_path())
+    }
+
     /// Those beyond `depth` let go, the order kept; the first time, the
     /// files of those left are what the list names.
     fn trim(&mut self, depth: Depth) {
@@ -286,6 +313,46 @@ pub(super) const QUIET: Duration = crate::reduced::IDLE;
 #[cfg(any(test, feature = "testing"))]
 pub(super) const QUIET: Duration = Duration::from_millis(120);
 
+/// How long the window is left alone before the next frame of a walk is
+/// begun, while the open one is only looked at: someone stepping
+/// through the strip is likelier to step again than to take up a
+/// slider, and a step within [`QUIET`] would find no base. Long enough
+/// that a key held down or pressed again at once starts none. Only where
+/// the slider would meet little ([`Neighbors::wait`]).
+#[cfg(not(any(test, feature = "testing")))]
+pub(super) const AFTER_A_STEP: Duration = Duration::from_millis(200);
+// Under test, as much shorter than the quiet there.
+#[cfg(any(test, feature = "testing"))]
+pub(super) const AFTER_A_STEP: Duration = Duration::from_millis(40);
+
+/// The longest a stage may run for a prefetch to begin so soon after a
+/// step, where a slider taken up next is likeliest to meet it.
+pub(super) const STAGE_MOST: Duration = Duration::from_millis(500);
+
+/// The longest the last prefetch ran without asking whether to give
+/// way, which is what a request sent meanwhile waits out; none until
+/// one has been made.
+#[derive(Debug, Default)]
+pub(super) struct LongestStage(Option<Duration>);
+
+impl LongestStage {
+    /// A prefetch ran, its longest stage `longest`, to its base or
+    /// (`gave_way`) not all of its stages: those say a machine is slow,
+    /// and not that it is quick.
+    pub(super) fn ran(&mut self, longest: Duration, gave_way: bool) {
+        self.0 = match self.0 {
+            Some(known) if gave_way => Some(known.max(longest)),
+            None if gave_way => None,
+            _ => Some(longest),
+        };
+    }
+
+    /// Whether it is known to be no longer than [`STAGE_MOST`].
+    pub(super) fn quick(&self) -> bool {
+        self.0.is_some_and(|longest| longest <= STAGE_MOST)
+    }
+}
+
 /// What the idle worker does about the neighbors.
 #[derive(Debug)]
 pub(super) enum Due {
@@ -307,11 +374,29 @@ pub(super) struct Idle<'a> {
     pub landed: Option<u64>,
     /// What the open frame's walks kept.
     pub open: Option<&'a FrameKept>,
+    /// The bytes the open frame's decode costs kept beside a base
+    /// ([`super::shelf::kept_bytes`]), as a prefetched base of its size
+    /// carries one: none when no decode is kept.
+    pub decode: u64,
     /// A save of the open frame waits on a develop still to come.
     pub waiting: bool,
     pub shelf: Option<&'a Shelf>,
     /// How long since the window last asked for a develop or one ended.
     pub idle: Duration,
+    /// Nothing has touched the open frame since its open landed: no
+    /// develop asked for, no control moved.
+    pub untouched: bool,
+    /// Masks its base asked for wait for the develops to settle
+    /// (`masks::settle`): they come before a neighbor, and a develop
+    /// with them after.
+    pub settling: bool,
+    /// A request meets no long stage of a prefetch here: the worker has
+    /// a graphics card, and the last prefetch's stages were short
+    /// ([`LongestStage::quick`]).
+    pub quick: bool,
+    /// The frame the next step reaches ([`Neighbors::next_step`]) is on
+    /// a network share ([`Peeks::far`]).
+    pub far: bool,
     /// A frame is open in the editor: not culling, the grid, or none.
     pub frame_open: bool,
     /// The window's device was lost, and the worker has not yet taken
@@ -362,13 +447,15 @@ pub(super) fn due(
         *queued = None;
         return Due::Nothing;
     }
-    if now.idle < neighbors.quiet {
-        return Due::Wait(neighbors.quiet - now.idle);
+    let quiet = neighbors.wait(now);
+    if now.idle < quiet {
+        return Due::Wait(quiet - now.idle);
     }
     // Counted in bases as a prefetch makes them, without the guide
-    // plane the open frame's carries; each put is checked at its own
-    // size besides (`Shelf::pushes_out_before`).
-    let room = shelf.room_for(open.picture_bytes());
+    // plane the open frame's carries and with the decode kept beside
+    // each; each put is checked at its own size besides
+    // (`Shelf::pushes_out_before`).
+    let room = shelf.room_for(open.picture_bytes() + now.decode);
     let deep = depth(room, neighbors.heading);
     let walking = neighbors.heading.ahead;
     if *said != Some((deep, walking)) {
@@ -646,6 +733,16 @@ impl Peeks {
         self.said.clear();
     }
 
+    /// Whether the folder of `raw` is on a network share, or may be, as
+    /// the check says ([`Self::not_to_peek`]), with nothing said of it.
+    /// Never asked with the queue held: the system may be slow to answer
+    /// (a Windows drive letter whose mapping is being restored), and the
+    /// window sends to the queue.
+    pub(super) fn far(&self, raw: &Path) -> bool {
+        self.remote
+            .is_some_and(|check| check(raw.parent().unwrap_or(Path::new(""))).is_some())
+    }
+
     /// Why the folder of `raw` is not to be read ahead, and whether it is
     /// the first time that is said of the folder; none for a local
     /// folder, or with no check handed over (a worker with no window).
@@ -846,8 +943,8 @@ pub(super) enum Fetched {
 /// Make neighbor `n`'s base and put it on `shelf`, as an open of it
 /// would make it under the edit it carries, unless it is not worth a
 /// place: an edit asking for the learned denoiser (whose model runs for
-/// seconds and cannot stop part way, and whose pair would be a
-/// gigabyte on the shelf), a picture's file (whose base is its decode),
+/// seconds and cannot stop part way), a picture's file (whose base is
+/// its decode),
 /// a frame whose base is the one in hand (`in_hand`, the open file and
 /// what its walks kept), or one already on the shelf. The base is a
 /// walk of the frame's list to it ([`Purpose::Prefetch`]); `ahead` is
@@ -907,8 +1004,11 @@ pub(super) fn prefetch(
     }
     let started = Instant::now();
     let mut stages_ran = Stages::new();
-    let input = match timed(&mut stages_ran, "decode", || super::decode::open(&n.path)) {
-        Ok((input, _)) => input,
+    // Hashed before the decode, as the worker's open hashes them.
+    let ends = Ends::of(&n.path);
+    let (input, metadata) = match timed(&mut stages_ran, "decode", || super::decode::open(&n.path))
+    {
+        Ok((input, metadata)) => (input, Arc::new(metadata)),
         Err(e) => return skipped(format!("its decode failed: {e:#}")),
     };
     if !input.is_raw() {
@@ -916,7 +1016,9 @@ pub(super) fn prefetch(
     }
     let walking = input.walked();
     let facts = walking.facts(turn);
-    if let Some(out) = shelf.pushes_out_before(&key, base_estimate(&facts), keep) {
+    // The base and the decode kept beside it ([`Decoded`]).
+    let estimate = base_estimate(&facts) + super::shelf::kept_bytes(&input);
+    if let Some(out) = shelf.pushes_out_before(&key, estimate, keep) {
         return skipped(format!(
             "its base would push the base of {} off the shelf",
             file_label(&out)
@@ -937,9 +1039,13 @@ pub(super) fn prefetch(
         .charged(kind)
     });
     let making = super::shelf::COST
-        .making(pixels, kind)
+        .making(
+            pixels,
+            kind,
+            super::shelf::Uses::of_frame(&n.edit, &facts).xtrans_blend,
+        )
         .saturating_add(sharpen);
-    let made_room = match shelf.room_to_make(&key, (base_estimate(&facts), making), keep) {
+    let made_room = match shelf.room_to_make(&key, (estimate, making), keep) {
         Ok(gone) => gone,
         Err(short) => {
             let mb = |b: u64| b.div_ceil(1 << 20);
@@ -1049,26 +1155,7 @@ pub(super) fn prefetch(
         }
         Err(Stopped::Failed(e)) => return skipped(format!("its base failed: {e}")),
     };
-    let ca = steps
-        .steps
-        .iter()
-        .zip(&walked.places)
-        .find(|(s, _)| matches!(s, Step::Op(Stage::Ca(_))))
-        .map(|(_, place)| {
-            let ran = if *place == Place::Gpu {
-                CaRan::Gpu
-            } else {
-                CaRan::Cpu
-            };
-            let s = walked
-                .seconds
-                .iter()
-                .filter(|(n, _)| *n == "CA")
-                .map(|(_, s)| s)
-                .sum::<f64>();
-            (ran, s)
-        });
-    stages_ran.extend(walked.seconds.iter().filter(|(n, _)| *n != "CA").copied());
+    stages_ran.extend(walked.seconds.iter().cloned());
     let mut held = FrameKept::new(&facts);
     held.on_gpu = crate::walk::base_on_device(&steps, &walked.places);
     held.kept = kept;
@@ -1080,25 +1167,29 @@ pub(super) fn prefetch(
         held.image = image.clone();
     }
     let key = key.decoded(&input);
-    drop(input);
+    // Kept with the base, so the open of this frame need not decode it.
+    let decoded = ends.map(|ends| Decoded {
+        input,
+        metadata,
+        ends,
+    });
     drop(walking);
     // As the shelf will hold it, its working copies let go.
     held.kept.shelve();
-    if let Some(out) = shelf.pushes_out_of(&key, &held, keep) {
+    if let Some(out) = shelf.pushes_out_of(&key, &held, decoded.as_ref(), keep) {
         return skipped(format!(
             "its base would push the base of {} off the shelf",
             file_label(&out)
         ));
     }
     // A prefetch makes no learned frame's base, so none stands in.
-    if !shelf.put(key, held, false) {
+    if !shelf.put_decoded(key, held, false, decoded) {
         return skipped("its base is over the shelf's whole budget".into());
     }
     let gone = shelf.fit() + made_room;
     note(prefetched_line(
         &name,
         side,
-        ca,
         &stages_ran,
         started.elapsed().as_secs_f64(),
         &shelf.said(),
@@ -1120,35 +1211,21 @@ pub(super) fn base_estimate(facts: &Facts) -> u64 {
 }
 
 /// The line for a prefetch landed, on the develop line's shape: the
-/// frame, then its CA and each stage with its seconds, the total, and
-/// the shelf as it now stands.
+/// frame, then each stage, its decode first, with where it ran and its
+/// seconds, what went where, the total, and the shelf as it now stands.
 fn prefetched_line(
     name: &str,
     side: &str,
-    ca: Option<(CaRan, f64)>,
     stages: &Stages,
     total: f64,
     shelf: &str,
     gone: usize,
 ) -> String {
-    let mut parts: Vec<String> = Vec::new();
-    let mut stages = stages.iter();
-    // The decode first, as it ran, then the CA, which ran inside the
-    // prepare after it.
-    if let Some((name, s)) = stages.next() {
-        parts.push(format!("{name} {s:.2} s"));
-    }
-    match ca {
-        Some((CaRan::Gpu, s)) => parts.push(format!("CA on the GPU {s:.2} s")),
-        Some((CaRan::Cpu, s)) => parts.push(format!("CA {s:.2} s")),
-        None => {}
-    }
-    for (name, s) in stages {
-        parts.push(format!("{name} {s:.2} s"));
-    }
+    let parts: Vec<String> = stages.iter().map(|t| t.to_string()).collect();
     format!(
-        "prefetched {name}, the {side} frame: {}, total {total:.2} s; the shelf: {shelf}{}",
+        "prefetched {name}, the {side} frame: {}; {}; the shelf: {shelf}{}",
         parts.join(", "),
+        spent(stages, 0.0, total),
         if gone > 0 {
             format!(", {gone} let go")
         } else {
@@ -1296,12 +1373,108 @@ mod tests {
         Idle {
             landed,
             open,
+            decode: 0,
             waiting,
             shelf,
             idle,
+            untouched: false,
+            settling: false,
+            quick: true,
+            far: false,
             frame_open: true,
             device_lost: false,
         }
+    }
+
+    /// After a step, the frame the next step reaches waits only
+    /// [`AFTER_A_STEP`] while the open one is untouched, and the rest of
+    /// the list the whole quiet. Touched, opened by a jump, or given way
+    /// once, the next frame waits as the rest do.
+    #[test]
+    fn the_next_frame_of_a_walk_waits_less_while_the_open_one_is_untouched() {
+        let open = base(40, 30);
+        let shelf = Shelf::new(Budget::Bytes(size(40, 30) * 5));
+        let after = |idle: Duration, untouched: bool| Idle {
+            untouched,
+            ..now(Some(3), Some(&open), false, Some(&shelf), idle)
+        };
+        let waits = |queued: &mut Option<Neighbors>, untouched: bool| match due(
+            queued,
+            &mut None,
+            &after(Duration::ZERO, untouched),
+        ) {
+            Due::Wait(wait) => wait,
+            other => panic!("{other:?}"),
+        };
+
+        let mut queued = both(3);
+        assert_eq!(waits(&mut queued, true), AFTER_A_STEP);
+        assert_eq!(waits(&mut queued, false), QUIET, "touched");
+        let Due::Fetch(n) = due(&mut queued, &mut None, &after(AFTER_A_STEP, true)) else {
+            panic!("due after a step");
+        };
+        assert_eq!(n.side, Side::Next);
+        assert_eq!(waits(&mut queued, true), QUIET, "the one behind");
+
+        // With a long stage to wait out, the open frame's masks still to
+        // be made, or the next frame on a share.
+        let wait = |now: Idle| match due(&mut both(3), &mut None, &now) {
+            Due::Wait(wait) => wait,
+            other => panic!("{other:?}"),
+        };
+        let slow = Idle {
+            quick: false,
+            ..after(Duration::ZERO, true)
+        };
+        assert_eq!(wait(slow), QUIET, "slow stages");
+        let settling = Idle {
+            settling: true,
+            ..after(Duration::ZERO, true)
+        };
+        assert_eq!(wait(settling), QUIET, "its masks settling");
+        let share = Idle {
+            far: true,
+            ..after(Duration::ZERO, true)
+        };
+        assert_eq!(wait(share), QUIET, "on a share");
+
+        // Given way once: the doubled quiet, untouched or not.
+        let round = queued.as_ref().unwrap().round;
+        queued.as_mut().unwrap().gave_way(*n, round);
+        assert_eq!(waits(&mut queued, true), QUIET * 2);
+
+        // Opened by a jump, or by a step back.
+        let mut queued = both(3);
+        queued.as_mut().unwrap().heading.streak = 0;
+        assert_eq!(waits(&mut queued, true), QUIET);
+
+        // The second ahead, the nearest left out of the list.
+        let mut queued = both(3);
+        queued.as_mut().unwrap().waiting[0].steps = 2;
+        assert_eq!(waits(&mut queued, true), QUIET);
+    }
+
+    /// The last prefetch made says whether the stages are short, none
+    /// before the first; one given way only that they are long.
+    #[test]
+    fn the_last_prefetch_says_whether_the_stages_are_short() {
+        let ms = Duration::from_millis;
+        let mut stage = LongestStage::default();
+        assert!(!stage.quick(), "none measured");
+        stage.ran(ms(90), true);
+        assert!(!stage.quick(), "only its first stages");
+        stage.ran(ms(290), false);
+        assert!(stage.quick());
+        stage.ran(STAGE_MOST, false);
+        assert!(stage.quick());
+        stage.ran(ms(1200), true);
+        assert!(!stage.quick(), "long before it gave way");
+        stage.ran(ms(90), true);
+        assert!(!stage.quick(), "still");
+        stage.ran(ms(290), false);
+        assert!(stage.quick(), "quick again");
+        stage.ran(ms(700), false);
+        assert!(!stage.quick());
     }
 
     /// While a lost device waits to be taken up no prefetch begins, and
@@ -1900,35 +2073,42 @@ mod tests {
         );
     }
 
-    /// The landed line names the frame, its CA after its decode, each
-    /// stage with its seconds, the total, and the shelf.
+    /// The landed line names the frame, each stage with where it ran
+    /// and its seconds from the decode on, the total, and the shelf.
     #[test]
     fn the_prefetch_s_line_times_its_stages() {
+        use crate::walk::{On, StageTime};
+        let at = |name, on, seconds| StageTime {
+            name,
+            on,
+            seconds,
+            steps: Vec::new(),
+        };
         let stages: Stages = vec![
-            ("decode", 0.25),
-            ("prepare", 0.19),
-            ("demosaic", 1.14),
-            ("finish", 0.07),
-            ("lens", 0.7),
-            ("guide", 0.02),
+            at("decode", On::Cpu, 0.25),
+            at("prepare", On::Cpu, 0.19),
+            at("CA", On::Gpu, 0.1),
+            at("demosaic", On::Cpu, 1.14),
+            at("lens", On::Gpu, 0.7),
+            at("guide", On::Cpu, 0.02),
         ];
         assert_eq!(
             prefetched_line(
                 "B.CR3",
                 "next",
-                Some((CaRan::Gpu, 0.1)),
                 &stages,
                 2.47,
                 "2 base(s), 1030 MB of 4096 MB",
                 0
             ),
-            "prefetched B.CR3, the next frame: decode 0.25 s, CA on the GPU 0.10 s, \
-             prepare 0.19 s, demosaic 1.14 s, finish 0.07 s, lens 0.70 s, guide 0.02 s, \
-             total 2.47 s; the shelf: 2 base(s), 1030 MB of 4096 MB"
+            "prefetched B.CR3, the next frame: decode on the CPU 0.25 s, \
+             prepare on the CPU 0.19 s, CA on the GPU 0.10 s, demosaic on the CPU 1.14 s, \
+             lens on the GPU 0.70 s, guide on the CPU 0.02 s; \
+             1.60 s on the CPU, 0.80 s on the GPU, 0.07 s between stages, total 2.47 s; \
+             the shelf: 2 base(s), 1030 MB of 4096 MB"
         );
         assert!(
-            prefetched_line("C.CR3", "previous", None, &stages, 2.0, "x", 1)
-                .ends_with(", 1 let go")
+            prefetched_line("C.CR3", "previous", &stages, 2.47, "x", 1).ends_with(", 1 let go")
         );
     }
 

@@ -22,7 +22,8 @@ fn setup(what: &str) -> Setup {
     let dir = crate::testing::scratch_dir(&format!("coll-{what}"));
     std::fs::create_dir_all(dir.join("photos").join("shoot")).unwrap();
     std::fs::create_dir_all(dir.join("photos").join("selects")).unwrap();
-    let dir = dunce::canonicalize(&dir).unwrap();
+    // Canonical already; the callers remove it.
+    let dir = dir.keep();
     let root = dir.join("photos");
     let (shoot, selects) = (root.join("shoot"), root.join("selects"));
     let files: Vec<PathBuf> = ["x.tif", "y.tif", "z.tif"]
@@ -356,7 +357,7 @@ fn the_menu_and_the_sidebar_make_fill_and_open_a_collection() {
     );
     // B again on y, all of it in: out again.
     crate::testing::press(app, "b");
-    assert_eq!(app.get_status(), "1 frame taken out of Clients/Cover picks");
+    assert_eq!(app.get_status(), "1 frame removed from Clients/Cover picks");
     assert_eq!(hints(&s, &id), ["shoot/x.tif", "shoot/z.tif"]);
     // The selects' x through the menu: already in, its hint moved.
     let copy = row_of(&state.borrow(), &s.copy);
@@ -414,7 +415,7 @@ fn a_drag_in_the_grid_reorders_the_collection() {
         ["shoot/x.tif", "shoot/y.tif", "shoot/z.tif"]
     );
     app.invoke_select(1);
-    // A cell, by its name under the picture: a point on its picture.
+    // A cell, by its name above the picture: a point on its picture.
     let at = |name: &str| {
         app.window()
             .dispatch_event(slint::platform::WindowEvent::PointerMoved {
@@ -425,7 +426,7 @@ fn a_drag_in_the_grid_reorders_the_collection() {
             .min_by(|a, b| a.absolute_position().y.total_cmp(&b.absolute_position().y))
             .unwrap_or_else(|| panic!("no cell {name}"));
         let (p, size) = (e.absolute_position(), e.size());
-        (p.x + size.width / 2.0, p.y - 30.0)
+        (p.x + size.width / 2.0, p.y + size.height + 30.0)
     };
     let (zx, zy) = at("z.tif");
     let (xx, xy) = at("x.tif");
@@ -738,7 +739,7 @@ fn a_smart_collection_keeps_the_filter_and_puts_it_back() {
     app.invoke_filter_save_smart();
     assert!(!app.get_collection_sheet_open(), "nothing to save yet");
     state.borrow_mut().views.filter.text = "y".into();
-    app.set_filter_text("y".into());
+    app.global::<FilterState>().set_text("y".into());
     crate::panel::cull::apply_filter(state, app);
     assert_eq!(state.borrow().views.shown.len(), 1);
     app.invoke_filter_save_smart();
@@ -763,7 +764,7 @@ fn a_smart_collection_keeps_the_filter_and_puts_it_back() {
             .on
     );
     // Cleared, the row goes dark; pressed, the filter is back.
-    app.invoke_filter_cleared();
+    app.global::<FilterState>().invoke_cleared();
     assert_eq!(state.borrow().views.shown.len(), 4);
     assert!(
         !state
@@ -779,7 +780,7 @@ fn a_smart_collection_keeps_the_filter_and_puts_it_back() {
     click(app, cx, cy);
     land_sent(state, app, worker);
     assert_eq!(state.borrow().views.filter.text, "y");
-    assert_eq!(app.get_filter_text(), "y");
+    assert_eq!(app.global::<FilterState>().get_text(), "y");
     assert_eq!(state.borrow().views.shown.len(), 1);
     assert!(
         state
@@ -811,15 +812,14 @@ fn a_smart_collection_keeps_the_filter_and_puts_it_back() {
     teardown(s);
 }
 
-/// An older smart collection holding an ISO chip loads as the
-/// range's term, and its row lights while the bar says it, though
-/// its file, not rewritten, still holds the chip.
+/// A smart collection holding an ISO pick loads as that pick, and its
+/// row lights while the bar says it; its file is not rewritten.
 #[test]
 fn an_older_smart_collection_with_iso_chips_lights_when_opened() {
     let s = setup("smart-iso");
     let (app, state, worker) = (&s.app, &s.state, &s.worker);
     state.borrow_mut().views.filter.text = "y".into();
-    app.set_filter_text("y".into());
+    app.global::<FilterState>().set_text("y".into());
     crate::panel::cull::apply_filter(state, app);
     app.invoke_filter_save_smart();
     app.set_collection_sheet_name("Low ISO".into());
@@ -837,12 +837,20 @@ fn an_older_smart_collection_with_iso_chips_lights_when_opened() {
         .join(crate::collections::DIR)
         .join(format!("{id}.smart.json"));
     let kept = std::fs::read(&file).unwrap();
-    app.invoke_filter_cleared();
+    app.global::<FilterState>().invoke_cleared();
     show(&state.borrow(), app);
     let (cx, cy) = middle_of(app, &id);
     click(app, cx, cy);
     land_sent(state, app, worker);
-    assert_eq!(app.get_filter_text(), "iso:100");
+    assert_eq!(app.global::<FilterState>().get_text(), "");
+    assert_eq!(
+        state
+            .borrow()
+            .views
+            .filter
+            .chosen(crate::filter::Facet::Iso),
+        ["100"]
+    );
     let lit = |state: &Rc<Shared>| {
         state
             .borrow()
@@ -860,7 +868,7 @@ fn an_older_smart_collection_with_iso_chips_lights_when_opened() {
         kept,
         "opening rewrites nothing"
     );
-    app.invoke_filter_cleared();
+    app.global::<FilterState>().invoke_cleared();
     assert!(!lit(state));
     teardown(s);
 }
@@ -972,7 +980,7 @@ fn save_keeps_a_branch_and_is_not_offered_over_a_collection() {
     );
     land_sent(state, app, worker);
     state.borrow_mut().views.filter.text = "z".into();
-    app.set_filter_text("z".into());
+    app.global::<FilterState>().set_text("z".into());
     crate::panel::cull::apply_filter(state, app);
     app.invoke_filter_save_smart();
     assert_eq!(
@@ -1109,7 +1117,7 @@ fn a_version_in_a_collection_is_its_own_tile_and_mark() {
     // B on Warm, all of it in: Warm out, the original kept.
     app.invoke_select(row);
     crate::testing::press(app, "b");
-    assert_eq!(app.get_status(), "1 frame taken out of Warm ones");
+    assert_eq!(app.get_status(), "1 frame removed from Warm ones");
     assert_eq!(marks(app), [true, true, false, false, false]);
     assert_eq!(file_of(&s, &id)["version"], 1, "no version left in it");
     crate::testing::press(app, "b");
@@ -1259,13 +1267,13 @@ fn a_smart_collection_lists_a_passing_row_s_versions() {
     let warm = version_of_x(&mut s, "Warm");
     let (app, state, worker) = (&s.app, &s.state, &s.worker);
     state.borrow_mut().views.filter.text = "x".into();
-    app.set_filter_text("x".into());
+    app.global::<FilterState>().set_text("x".into());
     crate::panel::cull::apply_filter(state, app);
     app.invoke_filter_save_smart();
     app.set_collection_sheet_name("Just x".into());
     app.invoke_collection_sheet_done();
     let id = state.borrow().views.collections.smart[0].id.clone();
-    app.invoke_filter_cleared();
+    app.global::<FilterState>().invoke_cleared();
     assert_eq!(state.borrow().views.shown.len(), 5);
     app.invoke_collection_picked(id.as_str().into());
     land_sent(state, app, worker);
@@ -1866,7 +1874,7 @@ fn the_settings_list_is_carried_to_the_library_once() {
 /// over the strip's first frame, `then` run once the menu is up (for
 /// what Rust sets as it opens): how many of its entries start with
 /// `prefix` (the list's), how many are each of `others` (catalog
-/// msgids), and the foot of the lowest of those in the popup; the
+/// msgids), and the foot of the lowest of those in its card; the
 /// menus closed again.
 fn submenu(
     app: &App,
@@ -1903,7 +1911,7 @@ fn submenu(
         .collect();
     let foot = mine
         .iter()
-        .map(|e| e.absolute_position().y + e.size().height)
+        .map(|e| crate::testing::menu_entry_foot(app, e))
         .fold(0.0, f32::max);
     crate::testing::press(app, Key::Escape);
     crate::testing::press(app, Key::Escape);
@@ -1914,7 +1922,7 @@ fn submenu(
     (named, counts, foot)
 }
 
-/// Below its lowest entry a fluent menu has its frame's margin (5 px)
+/// Below its lowest entry a menu has its card's inset (5 px)
 /// and its shadow's blur (16 px), all drawn into the shadow's texture:
 /// what must fit in the window for the texture to stay under the
 /// device's limit, which the window's own surface is held to.
@@ -2003,13 +2011,13 @@ fn all_collections_shows_when_the_window_cuts_ten_or_fewer() {
     let (named, counts, _) = submenu(&app, &title, "Shoot ", others, &|_| {});
     assert_eq!((named, counts), (10, vec![0, 1]));
     app.window()
-        .set_size(slint::LogicalSize::new(1500.0, 420.0));
+        .set_size(slint::LogicalSize::new(1500.0, 320.0));
     crate::testing::settle(&app);
-    // 13 rows of 32 px, two kept, three the submenu's own.
+    // 13 rows of 24 px, two kept, three the submenu's own.
     assert_eq!(app.global::<crate::MenuFit>().invoke_rows(3), 8);
     let (named, counts, foot) = submenu(&app, &title, "Shoot ", others, &|_| {});
     assert_eq!((named, counts), (8, vec![1, 1]));
-    assert!(foot + BELOW_THE_LOWEST <= 420.0, "{foot}");
+    assert!(foot + BELOW_THE_LOWEST <= 320.0, "{foot}");
 }
 
 /// Every menu fed from a list, over 400 and 5,000 names at three times
@@ -2078,8 +2086,8 @@ fn no_list_fed_menu_passes_the_texture_limit() {
         app.set_archive_rejects_choices(names("Rejects ", n));
         settle(app);
         for (button, prefix, own) in [
-            ("GridSheet::archive-button", "Header ", 1),
-            ("GridSheet::rejects-button", "Rejects ", 6),
+            ("LibraryBar::archive-button", "Header ", 1),
+            ("LibraryBar::rejects-button", "Rejects ", 6),
         ] {
             ElementHandle::find_by_element_id(app, button)
                 .next()
@@ -2091,7 +2099,8 @@ fn no_list_fed_menu_passes_the_texture_limit() {
             settle(app);
         }
 
-        // The recent folders, under the folder's name.
+        // The recent folders, in the strip's source menu, the one
+        // place they are offered.
         let folders: Vec<crate::RecentFolder> = (0..n)
             .map(|i| crate::RecentFolder {
                 title: format!("Folder {i:04}").into(),
@@ -2101,11 +2110,15 @@ fn no_list_fed_menu_passes_the_texture_limit() {
             .collect();
         app.set_grid_open(false);
         app.set_open_folder_name("Here".into());
+        // The collections come first in the source menu, and a menu
+        // past the window's height scrolls, making its rows as they
+        // come in. With none, the recent folders are the rows it makes.
+        app.set_collections(ModelRc::default());
         app.set_recent_folders(ModelRc::new(VecModel::from(folders)));
         settle(app);
-        ElementHandle::find_by_element_type_name(app, "FolderName")
+        ElementHandle::find_by_element_id(app, "StripBar::strip-source")
             .next()
-            .unwrap()
+            .expect("the strip's source")
             .invoke_accessible_default_action();
         settle(app);
         fits("Recent folders", menu_entries_starting(app, "Folder "), 2);
@@ -2195,12 +2208,8 @@ fn the_frame_menu_removes_from_each_collection_the_frame_is_in() {
     assert_eq!(names(&state.borrow()), ["shoot/x.tif"]);
     app.invoke_select(0);
     assert_eq!(removes(0), [from("Prints"), from("Cover")]);
-    // Cover's, by the keys: down past every entry above it.
-    let downs = menu_entries(app)
-        .iter()
-        .position(|e| e.accessible_label().as_deref() == Some(from("Cover").as_str()))
-        .unwrap()
-        + 1;
+    // Cover's, by the keys: down past every entry above it that is on.
+    let downs = crate::testing::downs_to(app, &from("Cover"), "the frame menu");
     for _ in 0..downs {
         press(app, Key::DownArrow);
     }
@@ -2210,5 +2219,194 @@ fn the_frame_menu_removes_from_each_collection_the_frame_is_in() {
     assert_eq!(hints(&s, &cover), ["shoot/z.tif"], "x out of Cover");
     assert_eq!(hints(&s, &prints), ["shoot/x.tif"], "and still in Prints");
     assert_eq!(names(&state.borrow()), ["shoot/x.tif"], "Prints still open");
+    teardown(s);
+}
+
+/// The grid's saved filters dropdown lists No filter and the saved
+/// filters, then what it can do; one picked by the keys is put on the
+/// bar.
+#[test]
+fn the_grids_dropdown_lists_the_saved_filters_and_puts_one_on() {
+    use crate::testing::settle;
+    let app = window(3);
+    app.window()
+        .set_size(slint::LogicalSize::new(1500.0, 950.0));
+    let (state, _worker) = state_for(&app, folder(3));
+    {
+        let mut st = state.borrow_mut();
+        let night = Saved {
+            text: "night".into(),
+            ..Saved::default()
+        };
+        crate::panel::filter_presets::saved(&mut st, &app, "Night shots", night);
+    }
+    app.set_grid_open(true);
+    settle(&app);
+    crate::testing::click_id(&app, "FilterPresets::preset-drop");
+    settle(&app);
+    let titles: Vec<String> = crate::testing::menu_entries(&app)
+        .iter()
+        .filter_map(|e| e.accessible_label().map(|l| l.to_string()))
+        .collect();
+    assert_eq!(titles[..2], ["No filter", "Night shots"], "{titles:?}");
+    // The second entry by the keys, as a hand can: the testing backend
+    // places a menu's entries where a pointer would miss them.
+    crate::testing::press(&app, slint::platform::Key::DownArrow);
+    crate::testing::press(&app, slint::platform::Key::DownArrow);
+    crate::testing::press(&app, slint::platform::Key::Return);
+    settle(&app);
+    assert_eq!(state.borrow().views.filter.text, "night");
+}
+
+/// The shoot's v, w, x, y, and z in collection `name`, in that order,
+/// opened in the grid or the loupe.
+fn five_open(s: &mut Setup, name: &str, grid: bool) -> String {
+    let shoot = s.files[0].parent().unwrap().to_path_buf();
+    for (n, seed) in [("v.tif", 4), ("w.tif", 5)] {
+        write_frame(&shoot.join(n), &R5, seed);
+    }
+    s.writer
+        .index_tree(&s.dir.join("photos"), &mut |_| {})
+        .unwrap();
+    let frames: Vec<Frame> = ["v", "w", "x", "y", "z"]
+        .iter()
+        .map(|n| {
+            let p = shoot.join(format!("{n}.tif"));
+            let hash = greycard_library::hash_file(&p).unwrap();
+            (hash, greycard_library::key_path(&p), None)
+        })
+        .collect();
+    let mut c = Collection::new(name);
+    c.add(&frames);
+    let id = c.id.clone();
+    {
+        let mut st = s.state.borrow_mut();
+        st.views.collections.list.push(c);
+        st.views.collections.save(&id);
+        // As after the window's rendering setup: an opened list opens
+        // its frame then and there.
+        st.launch.setup_ran = true;
+    }
+    s.app.set_grid_open(grid);
+    s.app.invoke_collection_picked(id.as_str().into());
+    land_sent(&s.state, &s.app, &s.worker);
+    id
+}
+
+/// The name of the frame on screen.
+fn on_screen(st: &State) -> String {
+    let f = crate::panel::visited::frame_of(st).unwrap();
+    f.file_name().unwrap().to_string_lossy().into_owned()
+}
+
+fn shoot_names(st: &State) -> Vec<String> {
+    st.files
+        .iter()
+        .map(|f| f.file_name().unwrap().to_string_lossy().into_owned())
+        .collect()
+}
+
+/// A frame taken out of the collection open, by the menu or by B,
+/// gives way to the one after it, else to the one before (issue 742):
+/// one frame or several, in the grid or the loupe.
+#[test]
+fn a_frame_taken_out_of_the_collection_open_gives_way_to_the_next() {
+    for grid in [true, false] {
+        let mut s = setup(if grid {
+            "out-next-grid"
+        } else {
+            "out-next-loupe"
+        });
+        let id = five_open(&mut s, "Picks", grid);
+        let (app, state, worker) = (&s.app, &s.state, &s.worker);
+        assert_eq!(
+            shoot_names(&state.borrow()),
+            ["v.tif", "w.tif", "x.tif", "y.tif", "z.tif"]
+        );
+        // The menu's Remove on x: y next.
+        app.invoke_select(2);
+        app.invoke_frame_menu_asked(2);
+        app.invoke_collection_menu_remove(id.as_str().into());
+        land_sent(state, app, worker);
+        assert_eq!(
+            shoot_names(&state.borrow()),
+            ["v.tif", "w.tif", "y.tif", "z.tif"]
+        );
+        assert_eq!(on_screen(&state.borrow()), "y.tif", "grid {grid}");
+        // B on w and y together, y on screen: z next.
+        app.invoke_select(2);
+        state.borrow_mut().views.picked = vec![1, 2];
+        crate::testing::press(app, "b");
+        land_sent(state, app, worker);
+        assert_eq!(shoot_names(&state.borrow()), ["v.tif", "z.tif"]);
+        assert_eq!(on_screen(&state.borrow()), "z.tif", "grid {grid}");
+        // The last one out: the one before it.
+        app.invoke_select(1);
+        crate::testing::press(app, "b");
+        land_sent(state, app, worker);
+        assert_eq!(shoot_names(&state.borrow()), ["v.tif"]);
+        assert_eq!(on_screen(&state.borrow()), "v.tif", "grid {grid}");
+        teardown(s);
+    }
+}
+
+/// In an order chosen, the frame after is the one after as shown, not
+/// as the collection keeps them.
+#[test]
+fn a_frame_taken_out_gives_way_to_the_next_as_shown() {
+    let mut s = setup("out-next-sorted");
+    let id = five_open(&mut s, "Backward", true);
+    let (app, state, worker) = (&s.app, &s.state, &s.worker);
+    let view = View::Collection { id: id.clone() };
+    let descending = greycard_library::Order::new(greycard_library::SortBy::Name, true);
+    state
+        .borrow_mut()
+        .views
+        .sort
+        .set(&view, crate::sort::Choice::By(descending));
+    app.invoke_collection_picked(id.as_str().into());
+    land_sent(state, app, worker);
+    assert_eq!(
+        shoot_names(&state.borrow()),
+        ["z.tif", "y.tif", "x.tif", "w.tif", "v.tif"]
+    );
+    // B on x: w, the next as shown, where y is the next as kept.
+    app.invoke_select(2);
+    crate::testing::press(app, "b");
+    land_sent(state, app, worker);
+    assert_eq!(on_screen(&state.borrow()), "w.tif");
+    teardown(s);
+}
+
+/// A frame taken out of a collection not the one open leaves the view
+/// where it is.
+#[test]
+fn a_frame_taken_out_of_another_collection_moves_nothing() {
+    let mut s = setup("out-other");
+    let other = five_open(&mut s, "Other", true);
+    let open = {
+        let st = s.state.borrow();
+        let c = st.views.collections.collection(&other).unwrap();
+        let mut copy = Collection::new("Open");
+        copy.refs = c.refs.clone();
+        copy
+    };
+    let id = open.id.clone();
+    {
+        let mut st = s.state.borrow_mut();
+        st.views.collections.list.push(open);
+        st.views.collections.save(&id);
+    }
+    let (app, state, worker) = (&s.app, &s.state, &s.worker);
+    app.invoke_collection_picked(id.as_str().into());
+    land_sent(state, app, worker);
+    app.invoke_select(3);
+    app.invoke_frame_menu_asked(3);
+    app.invoke_collection_menu_remove(other.as_str().into());
+    assert_eq!(app.get_status(), "1 frame removed from Other");
+    land_sent(state, app, worker);
+    assert_eq!(state.borrow().views.view, View::Collection { id });
+    assert_eq!(shoot_names(&state.borrow()).len(), 5);
+    assert_eq!(on_screen(&state.borrow()), "y.tif");
     teardown(s);
 }

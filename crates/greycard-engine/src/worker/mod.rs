@@ -20,13 +20,24 @@ use greycard_library::thumbs::{Tag, Thumb, Thumbs};
 
 mod base;
 mod decode;
+mod depth;
+#[cfg(test)]
+mod depth_tests;
 mod develop;
 mod engine;
 mod export;
+#[cfg(test)]
+mod film_drag_tests;
+#[cfg(test)]
+mod film_keep_tests;
 mod handle;
+mod held;
+#[cfg(test)]
+mod held_tests;
 #[cfg(test)]
 mod highlight_rounds;
 mod keep;
+mod let_go;
 mod masks;
 // One measurement, read from /proc: Linux only, its helpers with it.
 #[cfg(all(test, target_os = "linux"))]
@@ -58,11 +69,12 @@ use self::decode::open;
 #[cfg(test)]
 use self::develop::develop_job;
 use self::{
-    base::{FrameKept, KeptMaskPicture, Stages, WorkerModels, timed, window_steps},
-    decode::{lens_report, open_told, timed_open},
+    base::{FrameKept, KeptMaskPicture, Stages, WorkerModels, spent, timed, window_steps},
+    decode::{kept_open, lens_report, open_told, timed_open},
     develop::{Round, develop_aside, develop_round},
     engine::{left_out_of, left_out_words, run},
     export::{Written, export_open, export_other, seeded, walk_for_export},
+    held::{Held, develop_held},
     keep::keep_open,
     masks::{MasksMade, learned_masks, masks_for, person_on},
     thumbs::{cached_thumbnail_noting, thumb_lookup},
@@ -80,7 +92,7 @@ pub use self::{
     prefetch::{DEEPEST, Depth, Heading, Neighbor, ReadFirst, RemoteFs, STREAK_FOR_ONE, Side},
     seen::Seen,
     shelf::FileNow,
-    thumbs::{file_stat, thumb_key, thumb_tag, thumbnail},
+    thumbs::{file_stat, thumb_key, thumb_tag, thumbnail, thumbnail_of_raw},
 };
 
 /// A developed picture for the viewport: half floats for it to
@@ -89,13 +101,24 @@ pub use self::{
 pub enum Developed {
     Halves(Arc<Halves>),
     Texture(greycard_gpu::wgpu::Texture),
+    /// A held slider's picture ([`Job::DevelopHeld`]): a texture on the
+    /// device reduced by a whole factor from a develop of `full`, which
+    /// it is drawn over the frame of. Never the edit's picture at rest,
+    /// nor kept as one: the release's develop takes its place.
+    Reduced {
+        texture: greycard_gpu::wgpu::Texture,
+        full: (u32, u32),
+    },
 }
 
+/// The size of the develop the picture is of: for one reduced, that of
+/// the whole one it stands for.
 impl Developed {
     pub fn width(&self) -> u32 {
         match self {
             Developed::Halves(h) => h.width,
             Developed::Texture(t) => t.width(),
+            Developed::Reduced { full, .. } => full.0,
         }
     }
 
@@ -103,6 +126,7 @@ impl Developed {
         match self {
             Developed::Halves(h) => h.height,
             Developed::Texture(t) => t.height(),
+            Developed::Reduced { full, .. } => full.1,
         }
     }
 }
@@ -161,6 +185,21 @@ pub enum Job {
         /// frame still waits becomes that open (`handle::into_slot`).
         /// None for one the worker makes itself.
         of: Option<DevelopOf>,
+    },
+    /// A develop of the open frame for the screen alone, while Texture,
+    /// Clarity, Structure, or Dehaze is held at fit: reduced by `factor`
+    /// ([`crate::stages::held_factor`]) from what the frame keeps, with
+    /// no capture sharpen, and answered with [`Developed::Reduced`].
+    /// The window sends the develop itself after it. Where the frame
+    /// keeps nothing to start from, or there is no device, it is
+    /// that develop, answered as one.
+    DevelopHeld {
+        edit: Edit,
+        generation: u64,
+        turn: u8,
+        /// As a develop's.
+        of: Option<DevelopOf>,
+        factor: u32,
     },
     /// Another edit of the open frame developed beside its own, as a
     /// before and after shows it: answered as a develop of
@@ -271,6 +310,11 @@ pub enum Job {
     },
     /// Fetch the lens database into its store; on its own thread.
     FetchLenses,
+    /// Fetch the film data into its store and read it
+    /// (`film_fetch::fetch`); on its own thread, ended by `stop`.
+    FetchFilm {
+        stop: Arc<std::sync::atomic::AtomicBool>,
+    },
     /// The worker's own: a device arrived and nothing else is queued.
     Gpu,
 }
@@ -281,6 +325,7 @@ impl Job {
         match self {
             Job::Open { .. } => "an open",
             Job::Develop { .. } => "a develop",
+            Job::DevelopHeld { .. } => "a held slider's develop",
             Job::DevelopAside { .. } => "the Original's develop",
             Job::Fill { .. } => "a fill",
             Job::Settle { .. } => "the whole sharpen",
@@ -293,7 +338,10 @@ impl Job {
             Job::Keep { .. } => "a save",
             Job::MasksFor(_) => "another frame's masks",
             Job::PersonOn(_) => "a person on another frame",
-            Job::Fetch { .. } | Job::FetchRuntime { .. } | Job::FetchLenses => "a download",
+            Job::Fetch { .. }
+            | Job::FetchRuntime { .. }
+            | Job::FetchLenses
+            | Job::FetchFilm { .. } => "a download",
             Job::Gpu => "the GPU's context",
         }
     }
@@ -345,6 +393,8 @@ pub struct FillReport {
     /// Patches made up this develop, and the seconds they took together.
     pub made: Vec<String>,
     pub seconds: f64,
+    /// The seconds of the fills whose model ran and failed.
+    pub failed_seconds: f64,
     /// Patches left as they were, and the model each waits on: it is
     /// not in the store.
     pub missing: Vec<(String, &'static greycard_ai::Model)>,
@@ -387,6 +437,32 @@ pub struct FillReport {
     /// another white balance, and the worker's next round of the same
     /// generation makes it (notes §719 §3).
     pub highlight_pending: bool,
+    /// Whether a stage of the develop read the frame's depth, and how it
+    /// stood ([`DepthReport`]).
+    pub depth: DepthReport,
+    /// The map the lens blur was given, where it was: what the window's
+    /// Pick focus reads and Show focus draws.
+    pub depth_given: Option<crate::stages::DepthRef>,
+}
+
+/// The frame's depth, for a develop whose stage reads it
+/// ([`crate::stages::DepthRef`]): read from the cache by the window's
+/// develop, made by the worker's round after it.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub enum DepthReport {
+    /// No stage of the develop reads it.
+    #[default]
+    Off,
+    /// The stages had the map.
+    Given,
+    /// Not in the cache yet: the picture is without what reads it, and
+    /// the worker's next round of the same generation makes the map and
+    /// walks again from the patched picture.
+    Pending,
+    /// Not to be had (its model not downloaded, the runtime not here, or
+    /// its run failed): the picture is without what reads it, and says
+    /// why in the Depth mask's words. Nothing is fetched.
+    Missing(String),
 }
 
 /// The white balance a develop used: camera gains and the camera to
@@ -400,8 +476,9 @@ pub struct WhiteBase {
     /// The same white as a temperature and tint, what a mask's offset
     /// is from; none for a picture already in the working space.
     pub temp_tint: Option<greycard_core::TempTint>,
-    /// A picture's own white and the light its white balance showed it
-    /// at; none for a raw.
+    /// The white stage's own white and the light it showed the
+    /// picture at: a picture's, or a converting Negative's positive.
+    /// None where no white stage ran.
     pub picture: Option<(greycard_core::TempTint, greycard_core::TempTint)>,
 }
 
@@ -542,7 +619,8 @@ pub enum Outcome {
         /// the settle, the whole picture, follows under the same
         /// generation, unless a newer develop takes its place. Not the
         /// edit's picture at rest until then: not kept as its pictures,
-        /// nor put back after the Original.
+        /// nor put back after the Original. So is a held slider's
+        /// reduced picture, which the window's next develop follows.
         settles: bool,
     },
     /// Whether the merge of ours just opened, one that keeps its recipe,
@@ -563,7 +641,9 @@ pub enum Outcome {
     /// The fill model is at work on the patch named, for a develop
     /// still on its way: `made` of the `of` fills the develop had to
     /// make are done. `lesser` where it is a removal LaMa makes
-    /// instead, its window past the remove's largest ([`crate::ai::engine_for`]),
+    /// instead, a thin hole in a window past four times the remove's
+    /// largest, or a window past it the remove cannot make here
+    /// ([`crate::ai::engine_for`], [`crate::ai::Ai::removal_made_by_lama`]),
     /// so the window says so rather than fall back quietly.
     Filling {
         generation: u64,
@@ -752,6 +832,19 @@ pub enum Outcome {
     LensesFetchFailed {
         message: String,
     },
+    /// The film data coming: its bytes so far and in all.
+    FilmFetching {
+        done: u64,
+        total: u64,
+    },
+    /// The film data arrived and reads: `film::pack` has it.
+    FilmFetched,
+    /// The film data did not come, or was stopped, and nothing of it
+    /// was kept as a pack.
+    FilmFetchFailed {
+        message: String,
+        stopped: bool,
+    },
     /// The pictures `frame` shows in the strip, the grid and the loupe
     /// may have changed: its edit's were kept, or its edit was reset or
     /// left without them, or they were found not to be made. Its cell
@@ -813,6 +906,12 @@ impl Queue {
         let taken = match self.develop.take() {
             Some(
                 Job::Develop {
+                    edit,
+                    generation,
+                    turn,
+                    ..
+                }
+                | Job::DevelopHeld {
                     edit,
                     generation,
                     turn,
@@ -945,6 +1044,10 @@ struct Queue {
     /// (`Ai::fill_by_test`): for a test of the rounds.
     #[cfg(test)]
     fill_by_test: Option<f32>,
+    /// The open frame's depth made with no model, by this stand-in
+    /// (`Ai::depth_by_test`): for a test of the depth's rounds.
+    #[cfg(test)]
+    depth_by_test: Option<fn(&greycard_ai::Rgb8) -> greycard_ai::depth::Raw>,
     /// The patient waits the worker had slept by the end of each export
     /// frame, in order (`crate::ai::waits_by_test`).
     #[cfg(test)]
@@ -1191,6 +1294,11 @@ struct InHand<'a> {
 pub struct FrameDevelop {
     image: Arc<WorkingImage>,
     input: crate::finish::FinishInput,
+    /// The lift the frame gives a new edit of it
+    /// (`greycard_edit::baseline::FrameStart::of_frame`: its capture's
+    /// and its DNG's own `BaselineExposure`'s), carried into the finish
+    /// by the camera match and baseline measures.
+    lift: Option<f32>,
     /// What of the develop's edit was left out, said with each finish.
     left_out: Vec<String>,
 }
@@ -1206,9 +1314,10 @@ impl FrameDevelop {
         lenses: Option<&greycard_lens::Database>,
     ) -> Result<FrameDevelop, String> {
         let (input, _) = timed_open(path).map_err(|e| format!("{e:#}"))?;
-        if !matches!(input, Input::Raw(_)) {
+        let Input::Raw(ref raw) = input else {
             return Err("not a raw".into());
-        }
+        };
+        let lift = greycard_edit::baseline::FrameStart::of_frame(raw).lift;
         let mut ai = Ai::new();
         let deliver: Deliver = Arc::new(|_| {});
         let (image, input, left_out) = walk_for_export(
@@ -1232,6 +1341,7 @@ impl FrameDevelop {
         Ok(FrameDevelop {
             image,
             input,
+            lift,
             left_out,
         })
     }
@@ -1263,14 +1373,52 @@ impl FrameDevelop {
                 eight_bit: false,
                 own_curve: None,
             },
+            lift: None,
             left_out: Vec::new(),
         }
+    }
+
+    /// Set the frame's capture lift on a synthetic develop, for tests.
+    #[cfg(test)]
+    pub(crate) fn with_lift(mut self, stops: Option<f32>) -> Self {
+        self.lift = greycard_edit::baseline::lift(stops);
+        self
     }
 
     /// What the finish is handed: a raw's develop and its body's
     /// baseline, as the export finishes it.
     pub fn source(&self) -> greycard_render::finish::Source {
         self.input.kind
+    }
+
+    /// The stops the frame lifts its meant brightness by
+    /// (`greycard_edit::baseline::FrameStart::of_frame`).
+    pub fn lift(&self) -> Option<f32> {
+        self.lift
+    }
+
+    /// Reduce the developed picture once in linear light to `long_edge`,
+    /// using the same filter [`Self::finish`] uses for `settings.long_edge`.
+    /// Callers that finish one develop at several exposures at that edge
+    /// avoid repeating the full-size resize on each pass. Nothing
+    /// changes when the picture already fits.
+    ///
+    /// The finish places masks and reads the guide by the source's
+    /// size, so the source becomes the reduced picture's. The guide
+    /// plane's cells and the masks' detail bands were made on the
+    /// full-size develop and cannot be carried to the reduced grid, so
+    /// they go: a tone shift then reads each pixel's own luminance, as
+    /// it does where no plane was made, and a mask's detail is left
+    /// out. The full develop's size (`full`) stays what it was, as it
+    /// does for a binned develop.
+    pub(crate) fn fit_long_edge(&mut self, long_edge: u32) {
+        let Some(fitted) = greycard_render::export::fit(&self.image, Some(long_edge)) else {
+            return;
+        };
+        self.input.source = (fitted.width as u32, fitted.height as u32);
+        self.input.guide = None;
+        self.input.planes = None;
+        self.image = Arc::new(fitted);
     }
 
     /// The developed picture finished under `edit` (whose develop is
@@ -1331,6 +1479,7 @@ impl Blame {
         match job {
             Job::Open { generation, .. }
             | Job::Develop { generation, .. }
+            | Job::DevelopHeld { generation, .. }
             | Job::DevelopAside { generation, .. }
             | Job::Fill { generation }
             | Job::Settle { generation } => Blame::Develop(*generation),
@@ -1346,6 +1495,7 @@ impl Blame {
             | Job::Fetch { .. }
             | Job::FetchRuntime { .. }
             | Job::FetchLenses
+            | Job::FetchFilm { .. }
             | Job::Gpu
             | Job::MasksFor(_)
             | Job::MaskPicture { .. }
@@ -1429,19 +1579,11 @@ impl Input {
     }
 }
 
-/// Where a develop's dehaze ran, as [`DetailRan`] says it of the
-/// local contrast, for the log.
-#[derive(Clone, Copy, Debug, PartialEq)]
-enum DehazeRan {
-    Cpu,
-    Gpu,
-    Kept,
-}
-
 /// Where a develop's local contrast ran: on the CPU, in so many
 /// seconds; on the GPU, where the time to submit is not the time it
 /// takes, so none is given (as for the sharpen); or not in this
 /// develop, the picture after it kept from the last.
+#[cfg(test)]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum DetailRan {
     Cpu(f64),

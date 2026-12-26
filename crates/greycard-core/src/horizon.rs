@@ -55,14 +55,12 @@ const SHARE: f32 = 0.10;
 /// The gray wants a perceptual scale (a cube root of luminance, say),
 /// so a shadowed horizon weighs what it looks like.
 pub fn horizon(gray: &[f32], w: usize, h: usize) -> Option<Line> {
-    assert_eq!(gray.len(), w * h);
-    let factor = w.max(h).div_ceil(LONG_EDGE).max(1) as f32;
-    let (gray, w, h) = shrink(gray, w, h);
-    if w < 8 || h < 8 {
-        log::debug!("horizon: picture too small ({w}x{h})");
-        return None;
-    }
-    let mut segments = segments(&gray, w, h);
+    let Shrunk {
+        mut segments,
+        w,
+        h,
+        factor,
+    } = shrunk_segments(gray, w, h)?;
     segments.sort_by(|a, b| b.length.total_cmp(&a.length));
     for s in segments.iter().take(3) {
         log::debug!(
@@ -121,6 +119,33 @@ pub fn horizon(gray: &[f32], w: usize, h: usize) -> Option<Line> {
     })
 }
 
+/// A picture's straight edges, found on it shrunk to [`LONG_EDGE`] or
+/// under, with that size and the whole factor it was shrunk by.
+pub(crate) struct Shrunk {
+    pub segments: Vec<Segment>,
+    pub w: usize,
+    pub h: usize,
+    pub factor: f32,
+}
+
+/// The straight edges of a `w` by `h` gray picture, read shrunk;
+/// `None` when the picture shrunk is under 8 pixels across.
+pub(crate) fn shrunk_segments(gray: &[f32], w: usize, h: usize) -> Option<Shrunk> {
+    assert_eq!(gray.len(), w * h);
+    let factor = w.max(h).div_ceil(LONG_EDGE).max(1) as f32;
+    let (gray, w, h) = shrink(gray, w, h);
+    if w < 8 || h < 8 {
+        log::debug!("lines: picture too small ({w}x{h})");
+        return None;
+    }
+    Some(Shrunk {
+        segments: segments(&gray, w, h),
+        w,
+        h,
+        factor,
+    })
+}
+
 /// The dominant line of a picture.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Line {
@@ -135,12 +160,12 @@ pub struct Line {
 
 /// A straight edge: its angle counter-clockwise on the screen modulo
 /// 180, and its length, pixels.
-#[derive(Debug)]
-struct Segment {
-    angle: f32,
-    length: f32,
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Segment {
+    pub angle: f32,
+    pub length: f32,
     /// Its middle, in pixels of the picture shrunk.
-    at: (f32, f32),
+    pub at: (f32, f32),
 }
 
 /// The picture's straight edges, grown from its strongest pixels out.
@@ -512,6 +537,34 @@ mod tests {
         ];
         let got = horizon(&steps(w, h, &lines), w, h).expect("a line").angle;
         assert!((got - 0.8).abs() < 0.1, "{got}");
+    }
+
+    /// Pictures no camera gives, and what a GPU read can hold: none
+    /// panics, and a sliver under 8 pixels across once shrunk, empty
+    /// or not, has no line.
+    #[test]
+    fn degenerate_pictures_read_without_panic() {
+        // 10000x9 and 9x2049 shrink to 1000x0 and 3x683.
+        for (w, h) in [
+            (0, 0),
+            (0, 5000),
+            (1, 3000),
+            (3000, 1),
+            (10_000, 9),
+            (9, 2049),
+        ] {
+            let got = horizon(&edge(3.0, w, h), w, h);
+            assert_eq!(got, None, "{w}x{h}");
+        }
+        // The least picture read at all.
+        let _ = horizon(&edge(3.0, 8, 8), 8, 8);
+        let mut odd = edge(3.0, 600, 400);
+        for (i, v) in odd.iter_mut().enumerate().step_by(37) {
+            *v = [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, -1.0][i % 4];
+        }
+        let _ = horizon(&odd, 600, 400);
+        let _ = horizon(&vec![f32::NAN; 600 * 400], 600, 400);
+        let _ = horizon(&vec![f32::INFINITY; 600 * 400], 600, 400);
     }
 
     #[test]

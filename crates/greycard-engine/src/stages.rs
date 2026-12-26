@@ -20,13 +20,14 @@ use greycard_core::develop::defringe::DefringeOptions;
 use greycard_core::develop::dehaze::DehazeOptions;
 use greycard_core::develop::denoise::DenoiseOptions;
 use greycard_core::develop::dual::DualContrast;
+use greycard_core::develop::effects::EffectsOptions;
 use greycard_core::develop::gain_map::MapPlacement;
 use greycard_core::develop::lens::LensCorrection;
 use greycard_core::develop::local_contrast::LocalContrastOptions;
+use greycard_core::develop::negative::{self, NegativeOptions};
 use greycard_core::develop::reduced;
 use greycard_core::develop::sharpen::SharpenOptions;
 use greycard_core::develop::{DemosaicMethod, DevelopSettings, HighlightMode};
-use greycard_core::opcodes::Warp;
 use greycard_core::raw::{CfaPattern, Orientation, RawFrame, SensorLayout, Shot};
 use greycard_edit::geometry::{Crop, Geometry};
 use greycard_edit::lens::FileCorrects;
@@ -53,6 +54,12 @@ pub enum Purpose {
     /// reduced develop without the retouch, through the Detail
     /// section, as they see it today.
     ModelsSee,
+    /// The open frame on screen while Texture, Clarity, Structure, or
+    /// Dehaze is held at fit: the viewport's list to the picture the Detail
+    /// section starts from, that picture reduced by this whole factor
+    /// ([`held_factor`]), then the rest as the reduced develop has it,
+    /// with no capture sharpen. Ends at the viewport's shader.
+    Held(u32),
     /// A neighbor's base for the shelf, made ahead of its open. Its
     /// list is the viewport's to the base, the learned denoiser kept
     /// in it so the shelf's base serves the open; the prefetch's
@@ -148,9 +155,14 @@ pub enum InputKind {
         crop: (usize, usize),
         /// The camera's orientation tag.
         tag: Orientation,
-        /// The warps a DNG corrects its lens with, and where the crop
-        /// sits in their image; none for every other raw.
+        /// The `OpcodeList3` gain maps and warps a DNG corrects its
+        /// lens with, and where the crop sits in their image; none for
+        /// every other raw.
         warp: Option<Box<WarpOptions>>,
+        /// The file carries its own shading map (`GainMap` in
+        /// `OpcodeList2` or `OpcodeList3`), so the lens profile's
+        /// vignetting stands down.
+        shading: bool,
         /// A merge of ours: its noise is no one frame's, so the
         /// denoisers stand down on it.
         merged: bool,
@@ -172,13 +184,26 @@ pub enum InputKind {
         /// A monochrome sensor's: one channel developed as three equal
         /// ones, which no lateral aberration correction may part.
         monochrome: bool,
+        /// The light the camera recorded, read through the frame's
+        /// own profile: what As shot means, and the white a Negative
+        /// conversion's panel white balance is taken from, the scan
+        /// itself developing at As shot. None when it will not read.
+        white: Option<TempTint>,
+        /// The as-shot gains, to read that light through a chosen
+        /// profile instead, as the panel reads it.
+        gains: Option<[f64; 3]>,
     },
     /// A picture is turned by its tag at decode, so its size is the
     /// size it stands at. Its white is its color space's, as a
     /// temperature and tint: what its white balance is an offset from.
+    /// `bits` is the bits a sample had in the file: 8, 16, or 32 for
+    /// floats. The Negative stage runs on 16-bit and float pictures
+    /// only; an 8-bit picture has too little headroom for a clean
+    /// conversion.
     Picture {
         size: (usize, usize),
         white: TempTint,
+        bits: u8,
     },
 }
 
@@ -228,16 +253,21 @@ impl Facts {
                 tag: frame.orientation,
                 warp: greycard_core::develop::warp::area_of(frame).map(|area| {
                     Box::new(WarpOptions {
-                        warps: frame.dng.warps.clone(),
+                        ops: greycard_core::develop::warp::post_ops_of(frame).into_owned(),
                         area,
                     })
                 }),
+                shading: frame.dng.has_gain_maps(),
                 merged: frame.dng.merged.is_some(),
                 headroom: greycard_edit::baseline::headroom(frame),
                 makers: greycard_edit::baseline::makers(frame),
                 own_render: frame.own_render(),
                 lens_corrected: frame.dng.merged.as_ref().is_some_and(|m| m.lens_corrected),
                 monochrome: frame.layout == SensorLayout::Monochrome,
+                white: greycard_core::color::profile_from_frame(frame)
+                    .ok()
+                    .and_then(|p| greycard_core::color::as_shot_temp_tint(frame, &p).ok()),
+                gains: frame.as_shot_coefficients,
             },
             identity: Identity {
                 make: frame.make.clone(),
@@ -249,17 +279,19 @@ impl Facts {
     }
 
     /// A picture's facts at `turn`, its size as it was decoded and
-    /// `white` its color space's.
+    /// `white` its color space's, `bits` the bits a sample had in
+    /// the file.
     pub fn picture(
         size: (usize, usize),
         white: TempTint,
+        bits: u8,
         make: &str,
         model: &str,
         shot: &Shot,
         turn: u8,
     ) -> Self {
         Self {
-            input: InputKind::Picture { size, white },
+            input: InputKind::Picture { size, white, bits },
             identity: Identity {
                 make: make.to_string(),
                 model: model.to_string(),
@@ -273,10 +305,13 @@ impl Facts {
         matches!(self.input, InputKind::Raw { .. })
     }
 
-    /// What the file's own warps correct of its lens.
+    /// What the file's own opcodes correct of its lens.
     pub fn file_corrects(&self) -> FileCorrects {
         match &self.input {
-            InputKind::Raw { warp: Some(w), .. } => FileCorrects::of(&w.warps),
+            InputKind::Raw { warp, shading, .. } => FileCorrects::of(
+                warp.as_ref().map(|w| w.ops.as_slice()).unwrap_or(&[]),
+                *shading,
+            ),
             _ => FileCorrects::default(),
         }
     }
@@ -288,6 +323,26 @@ impl Facts {
     pub fn measures_ca(&self) -> bool {
         matches!(&self.input, InputKind::Raw { pattern: Some(p), .. } if ca::corrects(p))
             && !self.file_corrects().chromatic_aberration
+    }
+
+    /// Whether the develop has a hot pixel repair to set on this frame,
+    /// as `balanced_samples` decides: an RGB Bayer or X-Trans mosaic,
+    /// or a monochrome sensor's plane that no merge of ours made. A
+    /// rendered picture, a linear raw, a merge, and any other mosaic do
+    /// not: the window greys the choice on them, its setting kept.
+    pub fn repairs_hot_pixels(&self) -> bool {
+        match &self.input {
+            InputKind::Raw {
+                pattern: Some(p), ..
+            } => p.is_rgb() && greycard_core::develop::hotpixels::repairs(p),
+            InputKind::Raw {
+                pattern: None,
+                merged,
+                monochrome,
+                ..
+            } => *monochrome && !*merged,
+            _ => false,
+        }
     }
 
     /// Why the frame takes no learned highlight fill (notes §719 §7),
@@ -473,6 +528,7 @@ impl PartialEq for PrepareOptions {
             orientation,
             clip_codes,
             gain_table,
+            file_shading,
         } = &self.settings;
         let b = &other.settings;
         same_profile(profile, &b.profile)
@@ -489,6 +545,7 @@ impl PartialEq for PrepareOptions {
             && *orientation == b.orientation
             && *clip_codes == b.clip_codes
             && *gain_table == b.gain_table
+            && *file_shading == b.file_shading
             && self.measure_noise == other.measure_noise
             && self.clip == other.clip
             && self.ca_follows == other.ca_follows
@@ -518,12 +575,27 @@ fn one_profile(a: &Arc<Profile>, b: &Arc<Profile>) -> bool {
     Arc::ptr_eq(a, b) || **a == **b
 }
 
-/// A DNG's rectilinear warps and where the develop's crop sits in the
-/// image they are defined over, at the full develop's scale.
+/// A DNG's `OpcodeList3` gain maps and rectilinear warps in file order,
+/// and where the develop's crop sits in the image they are defined over,
+/// at the full develop's scale.
 #[derive(Debug, Clone, PartialEq)]
 pub struct WarpOptions {
-    pub warps: Vec<Warp>,
+    pub ops: Vec<greycard_core::opcodes::PostOp>,
     pub area: MapPlacement,
+}
+
+/// The stage of the file's own `OpcodeList3`, as the edit takes it:
+/// without its gain maps where the edit leaves the file's shading
+/// ([`DevelopSettings::file_shading`]), and none where nothing is left.
+fn file_warp(warp: Option<&WarpOptions>, shading: bool) -> Option<Stage> {
+    let warp = warp?;
+    let ops = greycard_core::develop::warp::shaded(&warp.ops, shading);
+    (!ops.is_empty()).then(|| {
+        Stage::Warp(Box::new(WarpOptions {
+            ops: ops.into_owned(),
+            area: warp.area,
+        }))
+    })
 }
 
 /// One transform, its options resolved from the edit.
@@ -585,10 +657,11 @@ pub enum Stage {
         luma: f32,
         chroma: f32,
     },
-    /// A picture input's white balance: the adaptation from the light
-    /// its own white is (`own`) to the one its offset names (`light`),
-    /// a matrix on the linear picture, first, where a raw's white
-    /// balance sits.
+    /// A white balance as an adaptation from the light the picture's
+    /// own white is (`own`) to the one the panel names (`light`), a
+    /// matrix on the linear picture: a picture input's, first, where
+    /// a raw's white balance sits; or a converting Negative's, on
+    /// the positive after the conversion.
     White {
         own: TempTint,
         light: TempTint,
@@ -597,9 +670,19 @@ pub enum Stage {
     Orient(Orientation),
     /// A picture input reduced by a whole factor, in place of the bin.
     Reduce(usize),
+    /// The picture the Detail section starts from, reduced by a whole
+    /// factor as the viewport reads a reduced picture
+    /// (`greycard_render::reduce::reduce_to_cover`): a held slider's
+    /// ([`Purpose::Held`]).
+    ReduceHeld(u32),
     /// The lens's corrections, in order; working to working from here
     /// on, the same size.
     Lens(Vec<LensCorrection>),
+    /// A film negative's conversion into a positive, in linear
+    /// working space: density inversion, the film base subtracted,
+    /// per-channel black and white points. CPU only in Phase 1; no
+    /// GPU twin yet.
+    Negative(NegativeOptions),
     Defringe(DefringeOptions),
     /// The retouch, its fills made or refused, and what the crop shows
     /// of the picture where a Fill's window may reach past it
@@ -607,11 +690,72 @@ pub enum Stage {
     Retouch(Retouch, Fills, Option<crate::shown::Shown>),
     LocalContrast(LocalContrastOptions),
     Dehaze(DehazeOptions),
+    /// Bloom, Halation, and Diffusion: light spread in the scene, its
+    /// thresholds read at the finish's exposure.
+    Effects(EffectsOptions),
+    /// The lens blur (core's `develop::lens_blur`), with the frame's
+    /// depth it was given: none draws the picture as it is.
+    LensBlur(LensBlurStage),
     /// The capture sharpen, and the delta beside it for the masks'
     /// Sharpen when one asks.
     Sharpen(SharpenOptions, Delta),
+    /// The film simulation (`crate::film`), last in the develop, after
+    /// the sharpen: the scene printed, which the finish takes as a
+    /// picture rendered already. On the CPU for now.
+    Film(crate::film::FilmStage),
     /// Working to what the purpose ends at.
     Finish(Finish),
+    /// A stage that reads the frame's depth and changes nothing: a
+    /// test's, of how a depth map reaches the develop, until a stage of
+    /// the edit's reads it. Its map, none while it is not to be had.
+    #[cfg(any(test, feature = "testing"))]
+    DepthProbe(Option<DepthRef>),
+}
+
+/// The lens blur's settings and the depth it reads.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LensBlurStage {
+    pub options: greycard_edit::lens_blur::Options,
+    /// The frame's depth, given before the walk; none while it is not
+    /// to be had, and the stage leaves the picture as it is.
+    pub depth: Option<DepthRef>,
+}
+
+/// The frame's depth as a develop stage reads it: its disparity
+/// (`greycard_ai::depth::Raw::disparity`), 1 at the near plane and 0 at
+/// infinity, at the model's size (504 on its long side). It lies over
+/// the develop's own frame, the Depth mask's map's: after the lens
+/// correction and at the quarter turns, before the geometry, which is
+/// the finish's; a stage brings it to its picture's size. Compared by
+/// the map's key (`crate::ai::Ai::depth_key`: the file, the lens
+/// correction, the turns), so a list with the map and one without it,
+/// or with another frame's, differ at the stage that reads it, and a
+/// walk resumes from the last point kept before it.
+#[derive(Clone)]
+pub struct DepthRef {
+    pub key: u64,
+    pub map: Arc<greycard_ai::Mask>,
+    /// Where the camera focused, `[x, y, w, h]` as fractions of the
+    /// map's frame (the file's AF point at the frame's turn), where the
+    /// file says: what an Auto focus is found at first. Read with the
+    /// map, so the key, which names the file and the turn, covers it.
+    pub af: Option<[f32; 4]>,
+}
+
+impl PartialEq for DepthRef {
+    fn eq(&self, other: &Self) -> bool {
+        self.key == other.key
+    }
+}
+
+impl std::fmt::Debug for DepthRef {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "DepthRef({:016x}, {}x{})",
+            self.key, self.map.width, self.map.height
+        )
+    }
 }
 
 /// What the sharpen makes for the masks' Sharpen: nothing; its delta
@@ -650,15 +794,18 @@ impl PartialEq for ProfileRef {
 impl Stage {
     /// Whether the stage has a device version a plan can place on the
     /// GPU: the CA, the profiled denoise, the lens when it moves a
-    /// pixel, the defringe, the local contrast, the dehaze, and the
-    /// sharpen.
+    /// pixel, the defringe, the lens blur, the local contrast, the
+    /// dehaze, the effects, and the sharpen.
     pub fn device(&self) -> bool {
         match self {
             Stage::Ca(_)
             | Stage::Denoise(_)
             | Stage::Defringe(_)
+            | Stage::LensBlur(_)
             | Stage::LocalContrast(_)
             | Stage::Dehaze(_)
+            | Stage::Effects(_)
+            | Stage::Film(_)
             | Stage::Sharpen(..) => true,
             Stage::Lens(c) => c.iter().any(LensCorrection::moves),
             _ => false,
@@ -667,12 +814,17 @@ impl Stage {
 
     /// Whether the stage has a device version that takes a picture in
     /// memory and hands one back: the CA, the profiled denoise, the lens
-    /// when it moves a pixel, the defringe, and a demosaic with a device
-    /// version. Every walk with a device runs these there
-    /// ([`crate::walk::plan`]).
+    /// when it moves a pixel, the defringe, the lens blur, the film, and
+    /// a demosaic with a device version. Every walk with a device runs
+    /// these there ([`crate::walk::plan`]).
     pub fn in_memory_on_device(&self) -> bool {
         match self {
-            Stage::Ca(_) | Stage::Denoise(_) | Stage::Lens(_) | Stage::Defringe(_) => self.device(),
+            Stage::Ca(_)
+            | Stage::Denoise(_)
+            | Stage::Lens(_)
+            | Stage::Defringe(_)
+            | Stage::LensBlur(_)
+            | Stage::Film(_) => self.device(),
             _ => self.demosaics_on_device(),
         }
     }
@@ -680,7 +832,10 @@ impl Stage {
     /// Whether the stage is a demosaic with a device version: every one
     /// but bilinear. The viewport, the prefetch, and the export run
     /// it there, so a base the one makes is the same demosaic the others
-    /// would.
+    /// would. Markesteijn blended with bilinear runs its Markesteijn
+    /// and its blend there, the blend on the CPU where the device
+    /// declines it (`walk::demosaic_on_device`), and Mimizan blended
+    /// with bilinear likewise.
     pub fn demosaics_on_device(&self) -> bool {
         matches!(
             self,
@@ -691,7 +846,10 @@ impl Stage {
                     | DemosaicMethod::Amaze
                     | DemosaicMethod::AmazeVng4
                     | DemosaicMethod::Markesteijn1
-                    | DemosaicMethod::Markesteijn3,
+                    | DemosaicMethod::Markesteijn3
+                    | DemosaicMethod::Markesteijn3Bilinear
+                    | DemosaicMethod::Mimizan
+                    | DemosaicMethod::MimizanBilinear,
                 _
             )
         )
@@ -706,7 +864,27 @@ impl Stage {
     /// so a new one is decided here and not taken to commute.
     pub fn commutes_with_turn(&self) -> bool {
         match self {
-            Stage::Lens(_) | Stage::Defringe(_) | Stage::Reduce(_) => false,
+            // Its grids' blocks are laid from the picture's corner,
+            // which a turn moves.
+            Stage::Lens(_)
+            | Stage::Defringe(_)
+            | Stage::Reduce(_)
+            | Stage::ReduceHeld(_)
+            | Stage::Effects(_) => false,
+            // A depth map is its turn's own, and the blur's blocks are
+            // laid from the picture's corner.
+            Stage::LensBlur(_) => false,
+            // The grain is keyed by the pixel's place, and the bands are
+            // laid from the top.
+            Stage::Film(_) => false,
+            // A depth map is its turn's own.
+            #[cfg(any(test, feature = "testing"))]
+            Stage::DepthProbe(_) => false,
+            // Measured points are read off a grid laid from the
+            // picture's corner, and the holder's lines are peeled side
+            // by side in order, so a turned picture can measure other
+            // points; manual points are the same pixel for pixel.
+            Stage::Negative(o) => !o.auto_black_white,
             Stage::Prepare(_)
             | Stage::Ca(_)
             | Stage::CaFit(_)
@@ -748,14 +926,30 @@ impl Stage {
             Stage::White { .. } => "white balance",
             Stage::Orient(_) => "orient",
             Stage::Reduce(_) => "reduce",
+            Stage::ReduceHeld(_) => "reduce for a held slider",
             Stage::Lens(_) => "lens",
+            Stage::Negative(_) => "negative",
             Stage::Defringe(_) => "defringe",
             Stage::Retouch(..) => "retouch",
             Stage::LocalContrast(_) => "local contrast",
             Stage::Dehaze(_) => "dehaze",
+            Stage::Effects(_) => "effects",
+            Stage::LensBlur(_) => "lens blur",
             Stage::Sharpen(..) => "sharpen",
+            Stage::Film(_) => "film",
             Stage::Finish(_) => "finish",
+            #[cfg(any(test, feature = "testing"))]
+            Stage::DepthProbe(_) => "depth probe",
         }
+    }
+
+    /// Whether the stage reads the frame's depth ([`DepthRef`]).
+    pub fn reads_depth(&self) -> bool {
+        #[cfg(any(test, feature = "testing"))]
+        if let Stage::DepthProbe(_) = self {
+            return true;
+        }
+        matches!(self, Stage::LensBlur(_))
     }
 }
 
@@ -818,6 +1012,7 @@ pub enum Tap {
     Planes {
         wants: DetailWants,
         haze_after: Option<LocalContrastOptions>,
+        level_scale: f32,
         beside: bool,
     },
     /// The learned masks' rasters.
@@ -851,6 +1046,12 @@ pub enum Keep {
     Base,
     /// The base with its retouch.
     Patched,
+    /// The patched picture with its lens blur, where there is one: what
+    /// a Detail move starts from.
+    Blurred,
+    /// The reduced picture a held slider's develops start from
+    /// ([`Stage::ReduceHeld`]): made by a drag's first, read by the rest.
+    Held,
     /// The picture before the sharpen.
     PreSharpen,
     /// The developed picture, before its finish.
@@ -948,6 +1149,34 @@ impl Steps {
             .any(|(_, why)| matches!(why, Skip::Reduced | Skip::ModelsSee))
     }
 
+    /// Whether a stage of the list reads the frame's depth: the develop
+    /// has its map before the walk ([`Steps::given_depth`]).
+    pub fn reads_depth(&self) -> bool {
+        self.ops().any(Stage::reads_depth)
+    }
+
+    /// The names of the stages that read the frame's depth, for what an
+    /// export without it says.
+    pub fn depth_readers(&self) -> Vec<&'static str> {
+        self.ops()
+            .filter(|s| s.reads_depth())
+            .map(Stage::name)
+            .collect()
+    }
+
+    /// The list with `depth` given to each stage that reads the frame's
+    /// depth; none leaves each to draw without it.
+    pub fn given_depth(&mut self, depth: Option<&DepthRef>) {
+        for step in &mut self.steps {
+            match step {
+                #[cfg(any(test, feature = "testing"))]
+                Step::Op(Stage::DepthProbe(d)) => *d = depth.cloned(),
+                Step::Op(Stage::LensBlur(b)) => b.depth = depth.cloned(),
+                _ => {}
+            }
+        }
+    }
+
     /// Where the list runs the learned highlight fill, if it does.
     pub fn fill_at(&self) -> Option<usize> {
         self.steps
@@ -1042,13 +1271,17 @@ pub struct Needs {
     pub masks: Vec<(u64, usize)>,
     /// Whether the retouch has a patch a model fills.
     pub fills: bool,
+    /// Whether a stage reads the frame's depth ([`wants_depth`]): its
+    /// map is had before the walk, made by an export, read from the
+    /// cache by the window's first round and the reduced develop.
+    pub depth: bool,
 }
 
 /// What `edit` needs under `purpose` before the decode: the models it
 /// runs, the look, and the masks' rasters.
 pub fn needs(edit: &Edit, purpose: &Purpose) -> Needs {
     let denoiser = match purpose {
-        Purpose::Viewport | Purpose::Export(_) | Purpose::Prefetch => edit
+        Purpose::Viewport | Purpose::Held(_) | Purpose::Export(_) | Purpose::Prefetch => edit
             .noise
             .tier()
             .map(|t| greycard_ai::denoiser(t).expect("the edit's tiers are the registry's")),
@@ -1060,12 +1293,11 @@ pub fn needs(edit: &Edit, purpose: &Purpose) -> Needs {
             };
         }
     };
-    let look = match &edit.look_lut.lut {
-        greycard_edit::look::LutChoice::Named(name) if edit.look_lut.strength > 0.0 => {
-            Some(name.clone())
-        }
-        _ => None,
-    };
+    let look = edit
+        .look_lut
+        .acting()
+        .filter(|_| !edit.look_lut.is_off())
+        .map(str::to_string);
     let fills = !matches!(purpose, Purpose::ModelsSee | Purpose::Prefetch)
         && !edit.retouch.is_empty()
         && edit
@@ -1078,7 +1310,36 @@ pub fn needs(edit: &Edit, purpose: &Purpose) -> Needs {
         look,
         masks: learned_shapes(edit),
         fills,
+        depth: wants_depth(edit, purpose),
     }
+}
+
+/// Whether a stage of `edit`'s develop for `purpose` reads the frame's
+/// depth: the lens blur where it acts, or a test's probe
+/// ([`DEPTH_PROBE`]). Never what the models see, which the depth map is
+/// made from, nor a prefetch's base, nor a merge's frame, which end
+/// before any such stage.
+pub fn wants_depth(edit: &Edit, purpose: &Purpose) -> bool {
+    !matches!(
+        purpose,
+        Purpose::ModelsSee | Purpose::Prefetch | Purpose::MergeInput(_)
+    ) && (depth_probe(edit) || edit.lens_blur.options().is_some())
+}
+
+/// The name of an adjustment that puts the test's depth probe in a
+/// develop ([`Stage::DepthProbe`]), wherever the edit goes: the window,
+/// an export, the command line's, the reduced develop.
+#[cfg(any(test, feature = "testing"))]
+pub const DEPTH_PROBE: &str = "depth probe (a test's)";
+
+#[cfg(any(test, feature = "testing"))]
+fn depth_probe(edit: &Edit) -> bool {
+    edit.adjustments.iter().any(|a| a.name == DEPTH_PROBE)
+}
+
+#[cfg(not(any(test, feature = "testing")))]
+fn depth_probe(_: &Edit) -> bool {
+    false
 }
 
 /// The learned shapes `edit` draws: an adjustment on, its mask live,
@@ -1179,6 +1440,16 @@ pub fn stages(
     let mut s = Steps::default();
     let fill = highlight_fill(edit, facts, &mut s);
     let mut settings = edit.settings(&stores());
+    // A file with no gain map has nothing for Vignetting Off to leave:
+    // its prepare is the same under Off and Auto, and shared.
+    settings.file_shading |= !facts.file_corrects().vignetting;
+    // A converting Negative's scan develops at As shot white, raw or
+    // picture: the panel's white balance acts on the positive
+    // (`white_stage`), never on the scan the base was sampled from.
+    let converts = converting(edit, facts);
+    if converts {
+        settings.white_point = WhitePoint::AsShot;
+    }
     // Only where a look table may go on, so the list of an edit with
     // none (and its base, which keeps no baseline then) is as it was.
     if edit.camera.applies_look_table() {
@@ -1212,6 +1483,19 @@ pub fn stages(
                         Skip::Unavailable(
                             "the learned denoiser needs a mosaic, and this file has none",
                         ),
+                    );
+                    None
+                }
+                // Its networks are a Bayer one and an X-Trans one; any
+                // other RGB mosaic develops with the bilinear demosaic.
+                Some(_)
+                    if pattern
+                        .as_ref()
+                        .is_some_and(|p| p.mosaic() == greycard_core::raw::Mosaic::OtherRgb) =>
+                {
+                    s.skip(
+                        LEARNED_DENOISER,
+                        Skip::Unavailable("the learned denoiser needs a Bayer or X-Trans mosaic"),
                     );
                     None
                 }
@@ -1284,7 +1568,7 @@ pub fn stages(
             // The file's own correction of its lens, on the camera's
             // geometry: after the denoise, which reads the demosaic's
             // noise as measured, and before the turn.
-            s.op_if(warp.clone().map(Stage::Warp));
+            s.op_if(file_warp(warp.as_deref(), settings.file_shading));
             s.op(Stage::IntoWorking {
                 profile: settings.profile.clone().map(ProfileRef),
                 profile_look: settings.profile_look,
@@ -1308,11 +1592,13 @@ pub fn stages(
             // on each pixel, it commutes with the turn and the reduce, so
             // it runs after them, on the fewest pixels, and before
             // everything else.
-            s.op_if(
-                greycard_edit::white::picture_light(&edit.white_balance, *white)
-                    .filter(|light| light != white)
-                    .map(|light| Stage::White { own: *white, light }),
-            );
+            if !converts {
+                s.op_if(
+                    greycard_edit::white::picture_light(&edit.white_balance, *white)
+                        .filter(|light| light != white)
+                        .map(|light| Stage::White { own: *white, light }),
+                );
+            }
         }
     }
     let (w, h) = facts.binned(bin);
@@ -1341,8 +1627,25 @@ pub fn stages(
             Skip::Unavailable("a panorama's lens was corrected when it was merged"),
         );
     }
+    // A merge another program made has no profile of its file's lens
+    // (`greycard_lens::picked_correction`): the switch says so, so the
+    // section asks for nothing it would not get.
+    if facts.identity.shot.merged && lens.chosen == greycard_edit::LensChoice::FromFile {
+        lens.profile = false;
+    }
     if !lens.is_identity(lenses.is_some()) {
         s.op(Stage::Lens(corrections(w, h, facts, &lens, lenses)));
+    }
+    // The negative's conversion into a positive, after the whole
+    // lens stage and before the defringe, the kept base, and
+    // everything that must act on the positive: the vignetting is
+    // corrected on the transmittance, and the dropper, the auto
+    // points, and the stage all read the same picture at the same
+    // positions, with no mapping back through distortion. The
+    // panel's white balance follows it, on the positive.
+    negative_stage(edit, facts, &mut s);
+    if converts {
+        white_stage(edit, facts, &settings, &mut s);
     }
     s.op_if(edit.lens.defringe().map(|mut o| {
         // The radius is in the sensor's pixels: a camera merge's are
@@ -1356,7 +1659,7 @@ pub fn stages(
     // The depth map is the masks' too: made on the same base.
     if !learned_shapes(edit).is_empty() || crate::reduced::draws_depth(edit) {
         s.tap(Tap::Masks(match purpose {
-            Purpose::Viewport | Purpose::Prefetch => Masks::OnAsk,
+            Purpose::Viewport | Purpose::Held(_) | Purpose::Prefetch => Masks::OnAsk,
             Purpose::Export(_) => Masks::Make,
             Purpose::Reduced | Purpose::ModelsSee => Masks::CacheOnly,
             Purpose::MergeInput(_) => unreachable!("a merge's frame ends at the demosaic"),
@@ -1406,15 +1709,44 @@ pub fn stages(
     if greycard_render::refine::refines(edit) && *purpose != Purpose::ModelsSee {
         s.tap(Tap::MaskPicture);
     }
+    // What reads the frame's depth: past the patched picture, so the
+    // map arriving after a first picture walks again from there, and
+    // before the Detail section. Its map is given before the walk.
+    #[cfg(any(test, feature = "testing"))]
+    if wants_depth(edit, purpose) && depth_probe(edit) {
+        s.op(Stage::DepthProbe(None));
+    }
+    // The lens blur, before the Detail section (the owner's decision):
+    // what the Detail section lifts is the picture as the lens drew it.
+    // Kept after, so a Detail move starts from the blurred picture.
+    if wants_depth(edit, purpose)
+        && let Some(options) = edit.lens_blur.options()
+    {
+        s.op(Stage::LensBlur(LensBlurStage {
+            options,
+            depth: None,
+        }));
+        s.keep(Keep::Blurred);
+    }
+    // A held slider's picture, reduced here: everything before is the
+    // viewport's own, to be started from and never made, and everything
+    // after runs as the reduced develop runs it.
+    if let Purpose::Held(factor) = *purpose {
+        s.op(Stage::ReduceHeld(factor));
+        s.keep(Keep::Held);
+    }
+    let unsharpened = reduced || matches!(purpose, Purpose::Held(_));
     let wants = greycard_edit::DetailWants {
         sample: false,
         ..wants
     };
-    let global = edit.detail.options();
+    let headroom = greycard_edit::baseline::shown(facts.headroom());
+    let global = edit.detail.options().map(|o| o.at_headroom(headroom));
     if wants.bands() && *purpose != Purpose::ModelsSee {
         s.tap(Tap::Planes {
             wants,
             haze_after: global.filter(|_| wants.haze),
+            level_scale: headroom.exp2(),
             beside: !reduced,
         });
     }
@@ -1422,14 +1754,34 @@ pub fn stages(
     // patch the sharpen's automatic threshold reads, and the contrast
     // its blend mask reads: the sharpen decides what is flat from the
     // picture before them.
-    if edit.sharpen_reads_guide() && !reduced && *purpose != Purpose::ModelsSee {
+    if edit.sharpen_reads_guide() && !unsharpened && *purpose != Purpose::ModelsSee {
         s.tap(Tap::SharpenGuide);
     }
     s.op_if(global.map(Stage::LocalContrast));
-    s.op_if(edit.detail.dehaze_options().map(Stage::Dehaze));
+    s.op_if(
+        edit.detail
+            .dehaze_options()
+            .map(|o| Stage::Dehaze(o.at_headroom(headroom))),
+    );
     if *purpose == Purpose::ModelsSee {
         return s;
     }
+    // After the Detail section and the dehaze, which work on the scene,
+    // and before the sharpen, as a filter's or a lens's spread is in
+    // the light the sensor records; not what the models see.
+    // The film's stage, resolved here, where its halation decides ours:
+    // a print with its own halation takes our Halation's place, as its
+    // grain takes our Grain's in the finish (§878).
+    let film = film(edit, facts, &mut s);
+    let mut effects = edit.effects;
+    if film.as_ref().is_some_and(|f| f.halation) {
+        effects.halation.enabled = false;
+    }
+    s.op_if(
+        effects
+            .options(effects_stops(edit, facts))
+            .map(Stage::Effects),
+    );
     s.keep(Keep::PreSharpen);
     // A mask's Sharpen reads the sharpen's delta, made by the global's
     // settings whether or not the global sharpens the picture.
@@ -1439,11 +1791,11 @@ pub fn stages(
     // has more of to a photosite. No bin: a reduced develop does not
     // sharpen.
     let at = |o: SharpenOptions| {
-        o.at_headroom(greycard_edit::baseline::shown(facts.headroom()))
+        o.at_headroom(headroom)
             .at_pixels_per_site(facts.pixels_per_site())
     };
     match (edit.sharpen.options(), wants.sharpen) {
-        (Some(_), _) | (None, true) if reduced => s.skip("the capture sharpen", Skip::Reduced),
+        (Some(_), _) | (None, true) if unsharpened => s.skip("the capture sharpen", Skip::Reduced),
         (Some(options), masks) => s.op(Stage::Sharpen(
             at(options),
             if masks { Delta::Also } else { Delta::No },
@@ -1452,8 +1804,15 @@ pub fn stages(
         (None, false) => {}
     }
     s.keep(Keep::Developed);
+    // The film last, on the sharpened scene, so a move of its own or of
+    // the Exposure, which it spends, walks again from the kept picture.
+    // Off, or without the data or a stock, the list is the one without
+    // it.
+    if let Some(stage) = film {
+        s.op(Stage::Film(stage));
+    }
     s.op(Stage::Finish(match purpose {
-        Purpose::Viewport => Finish::Shader,
+        Purpose::Viewport | Purpose::Held(_) => Finish::Shader,
         Purpose::Export(settings) => Finish::Cpu {
             settings: settings.clone(),
             fit: Fit::LongEdge,
@@ -1464,6 +1823,192 @@ pub fn stages(
         },
     }));
     s
+}
+
+/// The factor a held slider's picture is reduced by on a view at
+/// `zoom`, physical view pixels a picture pixel: the largest whole one
+/// that leaves it no smaller than it is shown, so it is never magnified.
+/// None under two, where the view shows too much of the picture for a
+/// reduced one to stand in.
+pub fn held_factor(zoom: f32) -> Option<u32> {
+    if !(zoom.is_finite() && zoom > 0.0) {
+        return None;
+    }
+    // A zoom of exactly a half is a factor of two, whatever its float.
+    let factor = (1.0 / zoom + 1e-3).floor() as u32;
+    (factor >= 2).then_some(factor)
+}
+
+/// Whether `edit` may be developed reduced while a slider of it is
+/// held ([`Purpose::Held`]): not with a film, whose pass is the CPU's
+/// over the frame's own size; nor with a mask that reads the Detail
+/// section's planes or the picture from before it, which are the size
+/// of the whole picture and drawn over one that size.
+pub fn may_reduce_held(edit: &Edit) -> bool {
+    !edit.film.acts() && edit.detail_wants() == greycard_edit::DetailWants::default()
+}
+
+/// The film stage `edit` asks for on the frame `facts` describes, or
+/// none, with why in `s`'s skips when it asks and cannot have one.
+fn film(edit: &Edit, facts: &Facts, s: &mut Steps) -> Option<crate::film::FilmStage> {
+    if !edit.film.acts() {
+        return None;
+    }
+    if !matches!(facts.input, InputKind::Raw { .. }) {
+        s.skip("the film", Skip::Unavailable("a picture rendered already"));
+        return None;
+    }
+    match crate::film::stage(&edit.film, effects_stops(edit, facts))? {
+        Ok(stage) => Some(stage),
+        Err(why) => {
+            tracing::info!("film: {why}");
+            s.skip(
+                "the film",
+                Skip::Unavailable("its data, or a stock it names, is not here"),
+            );
+            None
+        }
+    }
+}
+
+/// The stops of exposure the finish puts on the picture `facts`
+/// describe under `edit`, which the effects read their thresholds at:
+/// a raw's baseline (its body's or the one the edit keeps, its lift,
+/// and a merge's headroom) and the Exposure; a picture's Exposure.
+fn effects_stops(edit: &Edit, facts: &Facts) -> f32 {
+    let baseline = match facts.input {
+        InputKind::Raw { .. } => edit.look_baseline(
+            &facts.identity.make,
+            &facts.identity.model,
+            facts.headroom(),
+        ),
+        InputKind::Picture { .. } => 0.0,
+    };
+    // The Exposure as the finish reads it: none with Light's switch
+    // off.
+    baseline + edit.light.effective().exposure
+}
+
+/// Whether `edit` converts the frame `facts` describe: the section
+/// on, not a slide, and not an 8-bit picture. Where it converts, the
+/// scan develops at As shot white and the panel's white balance acts
+/// on the positive after the conversion ([`white_stage`]): the camera
+/// gains in the prepare would act on the scan before the stage, where
+/// a stop of white balance is a stop backwards through the film's
+/// gamma, and a base sampled at one white balance would be stale at
+/// another.
+fn converting(edit: &Edit, facts: &Facts) -> bool {
+    let neg = edit.negative.effective();
+    !neg.is_off()
+        && !matches!(neg.film_type.known(), greycard_edit::NegativeKind::Slide)
+        && !matches!(facts.input, InputKind::Picture { bits, .. } if bits <= 8)
+}
+
+/// The Negative stage, when the edit asks for one. Off is no stage,
+/// and Slide is none either: the list is the off list, so a slide
+/// frame with the section on renders exactly as with it off. An
+/// 8-bit picture skips with the reason the panel shows, rather
+/// than converting badly. The stage runs for every other purpose,
+/// including the models': the masks are drawn on the picture the
+/// user sees, which is the positive.
+fn negative_stage(edit: &Edit, facts: &Facts, s: &mut Steps) {
+    let neg = edit.negative.effective();
+    if neg.is_off() {
+        return;
+    }
+    if matches!(neg.film_type.known(), greycard_edit::NegativeKind::Slide) {
+        return;
+    }
+    if let InputKind::Picture { bits, .. } = facts.input
+        && bits <= 8
+    {
+        s.skip(
+            "the negative conversion",
+            Skip::Unavailable(
+                "an 8-bit picture has too little headroom for a clean conversion; \
+                 use the raw scan or a 16-bit TIFF",
+            ),
+        );
+        return;
+    }
+    // The auto points measure inside the crop: the crop is cut in
+    // the finish, after this stage, so without its outline here the
+    // film border and the surround would set the points.
+    let (fw, fh) = facts.full();
+    let measure = crate::shown::Shown::of(&edit.geometry, fw as f32, fh as f32, facts.camera())
+        .map(|shown| shown.corners());
+    s.op(Stage::Negative(NegativeOptions {
+        film_type: match neg.film_type.known() {
+            greycard_edit::NegativeKind::BlackWhiteNegative => {
+                negative::NegativeKind::BlackWhiteNegative
+            }
+            _ => negative::NegativeKind::ColorNegative,
+        },
+        base: neg.effective_base(),
+        exposure: neg.exposure,
+        balance: neg.balance,
+        black: neg.black,
+        white: neg.white,
+        auto_black_white: neg.auto_black_white,
+        black_white_linked: neg.black_white_linked,
+        measure,
+    }));
+}
+
+/// The panel's white balance on the positive, after the conversion:
+/// the scan developed at As shot, so the base sampled off it stays
+/// valid whatever the panel says, and the slider moves the positive
+/// the way it moves any picture. A raw's own white is its As shot,
+/// read through the chosen profile where there is one, as the panel
+/// reads it; a picture's is its file's. As shot is the identity
+/// stage, kept so the develop says what white the positive stands
+/// at, for the preview and the masks' own white balances.
+fn white_stage(edit: &Edit, facts: &Facts, settings: &DevelopSettings, s: &mut Steps) {
+    let (own, light) = match &facts.input {
+        InputKind::Raw {
+            white,
+            gains,
+            monochrome,
+            ..
+        } => {
+            let own = match (settings.profile.as_ref(), gains) {
+                (Some(profile), Some(gains)) if !monochrome => {
+                    greycard_core::color::temp_tint_of_gains(&profile.camera, *gains)
+                        .ok()
+                        .or(*white)
+                }
+                _ => *white,
+            };
+            let Some(own) = own else {
+                if matches!(
+                    edit.white_balance,
+                    greycard_edit::WhiteBalance::Custom { .. }
+                ) {
+                    s.skip(
+                        "the white balance",
+                        Skip::Unavailable("the raw's as-shot white could not be read"),
+                    );
+                }
+                return;
+            };
+            let light = match edit.white_balance {
+                greycard_edit::WhiteBalance::Custom { temperature, tint } => TempTint {
+                    cct: temperature,
+                    duv: tint,
+                },
+                _ => own,
+            };
+            (own, light)
+        }
+        InputKind::Picture { white, .. } => {
+            let Some(light) = greycard_edit::white::picture_light(&edit.white_balance, *white)
+            else {
+                return;
+            };
+            (*white, light)
+        }
+    };
+    s.op(Stage::White { own, light });
 }
 
 /// The version of the learned highlight fill `edit` names, when this
@@ -1532,8 +2077,13 @@ fn strength_alone(k: &DenoiseOptions, n: &DenoiseOptions) -> bool {
         chroma,
         nlm,
         hybrid_from,
+        kept,
     } = k;
-    *method == n.method && *chroma == n.chroma && *nlm == n.nlm && *hybrid_from == n.hybrid_from
+    *method == n.method
+        && *chroma == n.chroma
+        && *nlm == n.nlm
+        && *hybrid_from == n.hybrid_from
+        && *kept == n.kept
 }
 
 /// A merge's frame: the prepare with nothing clipped after the gains,
@@ -1544,10 +2094,32 @@ fn strength_alone(k: &DenoiseOptions, n: &DenoiseOptions) -> bool {
 /// geometry, and its file carries the lens to the develop.
 fn merge_input(edit: &Edit, merge: &MergeInput, facts: &Facts) -> Steps {
     let mut s = Steps::default();
+    // A merge of negative frames is out of scope: the merge ends at
+    // the demosaic, in camera RGB, and never reaches the working
+    // space the conversion needs. A Negative edit is refused with
+    // a clear skip, not silently merged as negatives.
+    if edit.negative.enabled
+        && !matches!(
+            edit.negative.film_type.known(),
+            greycard_edit::NegativeKind::Slide
+        )
+    {
+        s.skip(
+            "the negative conversion",
+            Skip::Unavailable(
+                "a merge of negative frames is out of scope; convert each frame first",
+            ),
+        );
+    }
     let InputKind::Raw { pattern, warp, .. } = &facts.input else {
         return s;
     };
-    let settings = edit.settings(&stores());
+    let mut settings = edit.settings(&stores());
+    // A merge reads its frames with their own shading maps whatever the
+    // reference edit's Vignetting says: its file carries none, so a map
+    // left out here could never be had back on the merged picture, and
+    // a panorama's seams want the frames' corners evened.
+    settings.file_shading = true;
     s.op(Stage::Prepare(Box::new(PrepareOptions {
         settings: DevelopSettings {
             white_point: merge
@@ -1603,7 +2175,7 @@ fn merge_input(edit: &Edit, merge: &MergeInput, facts: &Facts) -> Steps {
     if !matches!(s.ops().last(), Some(Stage::Learned(_))) {
         s.op(Stage::Demosaic(settings.demosaic, settings.dual_contrast));
     }
-    s.op_if(warp.clone().map(Stage::Warp));
+    s.op_if(file_warp(warp.as_deref(), settings.file_shading));
     if !merge.lens.is_empty() {
         s.op(Stage::Lens(merge.lens.clone()));
     }
@@ -1747,12 +2319,15 @@ mod tests {
                 crop: (6000, 4000),
                 tag: Orientation::Normal,
                 warp: None,
+                shading: false,
                 merged: false,
                 headroom: 0.0,
                 makers: None,
                 own_render: false,
                 lens_corrected: false,
                 monochrome: false,
+                white: None,
+                gains: None,
             },
             identity: identity(),
             turn,
@@ -1810,12 +2385,15 @@ mod tests {
                 crop: (7728, 5152),
                 tag: Orientation::Normal,
                 warp: None,
+                shading: false,
                 merged: false,
                 headroom: 0.0,
                 makers: None,
                 own_render: false,
                 lens_corrected: false,
                 monochrome: false,
+                white: None,
+                gains: None,
             },
             ..raw(0)
         }
@@ -1825,6 +2403,7 @@ mod tests {
         Facts::picture(
             (6000, 4000),
             greycard_core::picture::white_temp_tint(greycard_core::illuminant::D65),
+            16,
             "Canon",
             "EOS R5",
             &Shot::default(),
@@ -1853,6 +2432,21 @@ mod tests {
             ..Patch::default()
         });
         edit
+    }
+
+    /// A job wants the look named while it would draw it: not switched
+    /// off, nor at no strength.
+    #[test]
+    fn a_look_switched_off_is_wanted_by_no_job() {
+        let mut edit = Edit::default();
+        edit.look_lut.lut = greycard_edit::look::LutChoice::Named("Warm".into());
+        let look = |e: &Edit| needs(e, &Purpose::Viewport).look;
+        assert_eq!(look(&edit).as_deref(), Some("Warm"));
+        edit.look_lut.enabled = false;
+        assert_eq!(look(&edit), None);
+        edit.look_lut.enabled = true;
+        edit.look_lut.strength = 0.0;
+        assert_eq!(look(&edit), None);
     }
 
     /// A DCP's look table is read where the render's baseline puts the
@@ -1892,12 +2486,15 @@ mod tests {
                 crop: (6000, 4000),
                 tag: Orientation::Normal,
                 warp: None,
+                shading: false,
                 merged: true,
                 headroom: 2.0,
                 makers: None,
                 own_render: false,
                 lens_corrected: false,
                 monochrome: false,
+                white: None,
+                gains: None,
             },
             ..raw(0)
         };
@@ -1928,12 +2525,15 @@ mod tests {
                 crop: (6000, 4000),
                 tag: Orientation::Normal,
                 warp: None,
+                shading: false,
                 merged: true,
                 headroom,
                 makers: None,
                 own_render: false,
                 lens_corrected: false,
                 monochrome: false,
+                white: None,
+                gains: None,
             },
             ..raw(0)
         };
@@ -1949,6 +2549,137 @@ mod tests {
             .headroom();
         assert_eq!(shown, 1.55);
         assert_eq!(scale_of(&edit, &merge(tag)).level_scale, shown.exp2());
+    }
+
+    /// Dehaze and the masks' detail planes read a merge's levels at its
+    /// reference frame's exposure; any other raw's as they are.
+    #[test]
+    fn the_dehaze_reads_a_merge_at_its_headroom() {
+        let dehaze_of = |edit: &Edit, facts: &Facts| {
+            stages(edit, &Purpose::Viewport, facts, None)
+                .ops()
+                .find_map(|o| match o {
+                    Stage::Dehaze(options) => Some(*options),
+                    _ => None,
+                })
+                .expect("a dehaze")
+        };
+        let planes_scale = |edit: &Edit, facts: &Facts| {
+            stages(edit, &Purpose::Viewport, facts, None)
+                .steps
+                .iter()
+                .find_map(|s| match s {
+                    Step::Tap(Tap::Planes { level_scale, .. }) => Some(*level_scale),
+                    _ => None,
+                })
+                .expect("detail planes")
+        };
+        let merge = |headroom| Facts {
+            input: InputKind::Raw {
+                pattern: None,
+                crop: (6000, 4000),
+                tag: Orientation::Normal,
+                warp: None,
+                shading: false,
+                merged: true,
+                headroom,
+                makers: None,
+                own_render: false,
+                lens_corrected: false,
+                monochrome: false,
+                white: None,
+                gains: None,
+            },
+            ..raw(0)
+        };
+        let mut edit = Edit::default();
+        edit.detail.dehaze = 0.5;
+        let mut mask = greycard_edit::Adjustment::default();
+        mask.mask.components.push(greycard_edit::mask::Component {
+            shape: greycard_edit::mask::Shape::LUMINANCE,
+            ..Default::default()
+        });
+        mask.look.detail.dehaze = 0.4;
+        edit.adjustments.push(mask);
+        assert_eq!(
+            dehaze_of(&edit, &raw(0)),
+            edit.detail.dehaze_options().unwrap()
+        );
+        assert_eq!(dehaze_of(&edit, &merge(0.0)).level_scale, 1.0);
+        assert_eq!(dehaze_of(&edit, &merge(1.5)).level_scale, 1.5f32.exp2());
+        assert_eq!(planes_scale(&edit, &raw(0)), 1.0);
+        assert_eq!(planes_scale(&edit, &merge(1.5)), 1.5f32.exp2());
+        let tag = 1.5537f32;
+        let shown = greycard_render::finish::Baseline::DEFAULT
+            .with_headroom(tag)
+            .headroom();
+        assert_eq!(dehaze_of(&edit, &merge(tag)).level_scale, shown.exp2());
+        assert_eq!(planes_scale(&edit, &merge(tag)), shown.exp2());
+    }
+
+    /// Global local contrast and the masks' detail planes carry a
+    /// merge's shown headroom so Clarity's and Structure's shadow fade
+    /// matches the reference frame; any other raw leaves headroom at 0.
+    #[test]
+    fn the_local_contrast_reads_a_merge_at_its_headroom() {
+        let merge = |headroom| Facts {
+            input: InputKind::Raw {
+                pattern: None,
+                crop: (6000, 4000),
+                tag: Orientation::Normal,
+                warp: None,
+                shading: false,
+                merged: true,
+                headroom,
+                makers: None,
+                own_render: false,
+                lens_corrected: false,
+                monochrome: false,
+                white: None,
+                gains: None,
+            },
+            ..raw(0)
+        };
+        let mut edit = Edit::default();
+        edit.detail.clarity = 0.5;
+        let mut mask = greycard_edit::Adjustment::default();
+        mask.mask
+            .components
+            .push(greycard_edit::mask::Component::default());
+        mask.look.detail.clarity = 0.4;
+        edit.adjustments.push(mask);
+
+        let inspect = |facts: &Facts| {
+            let steps = stages(&edit, &Purpose::Viewport, facts, None);
+            let lc = steps
+                .ops()
+                .find_map(|o| match o {
+                    Stage::LocalContrast(o) => Some(*o),
+                    _ => None,
+                })
+                .expect("local contrast");
+            let planes_scale = steps
+                .steps
+                .iter()
+                .find_map(|s| match s {
+                    Step::Tap(Tap::Planes { level_scale, .. }) => Some(*level_scale),
+                    _ => None,
+                })
+                .expect("planes tap");
+            (lc, planes_scale)
+        };
+
+        let (plain_lc, plain_s) = inspect(&raw(0));
+        assert_eq!(plain_lc, edit.detail.options().unwrap());
+        assert_eq!(plain_lc.headroom, 0.0);
+        assert_eq!(plain_s, 1.0);
+
+        let tag = 1.5537f32;
+        let shown = greycard_edit::baseline::shown(tag);
+        assert_eq!(shown, 1.55);
+        let (merge_lc, merge_s) = inspect(&merge(tag));
+        assert_eq!(merge_lc.headroom, shown);
+        assert_eq!(merge_s, shown.exp2());
     }
 
     /// The defringe's radius and a fixed sharpen radius are in the
@@ -2210,6 +2941,265 @@ mod tests {
         assert_eq!(fill.name(), "highlight fill");
     }
 
+    /// A Negative edit on a raw or a 16-bit picture: the conversion
+    /// runs after the whole lens stage and before the defringe, the
+    /// kept base, and everything that must act on the positive, on
+    /// every purpose but a merge. Off is no stage, and Slide is none
+    /// either: the list is the off list, step for step.
+    #[test]
+    fn the_negative_conversion_runs_after_the_whole_lens() {
+        let mut on = Edit {
+            negative: greycard_edit::Negative::on(greycard_edit::NegativeKind::ColorNegative),
+            ..Default::default()
+        };
+        // A hand-set distortion and the defringe, so every list has
+        // a Lens stage and a Defringe stage to place against, with
+        // no lens database needed.
+        on.lens.manual = 0.1;
+        on.lens.defringe = true;
+        let slide = Edit {
+            negative: greycard_edit::Negative::on(greycard_edit::NegativeKind::Slide),
+            ..Default::default()
+        };
+        for purpose in purposes() {
+            for facts in [raw(0), raw(1), phone(), xtrans(), picture(0)] {
+                let off = stages(&Edit::default(), &purpose, &facts, None);
+                let converted = stages(&on, &purpose, &facts, None);
+                let ops: Vec<&Stage> = converted.ops().collect();
+                let i = ops
+                    .iter()
+                    .position(|o| matches!(o, Stage::Negative(_)))
+                    .expect("a Negative edit has the stage");
+                // The whole lens stage stands before it, and the
+                // defringe after it, on the positive.
+                let lens_at = ops
+                    .iter()
+                    .position(|o| matches!(o, Stage::Lens(_)))
+                    .expect("a Lens stage to place against");
+                assert!(lens_at < i, "the conversion is after the lens");
+                let defringe_at = ops
+                    .iter()
+                    .position(|o| matches!(o, Stage::Defringe(_)))
+                    .expect("a Defringe stage to place against");
+                assert!(i < defringe_at, "the conversion is before the defringe");
+                let at = converted
+                    .steps
+                    .iter()
+                    .position(|s| matches!(s, Step::Op(Stage::Negative(_))))
+                    .unwrap();
+                let base = converted
+                    .steps
+                    .iter()
+                    .position(|s| matches!(s, Step::Keep(Keep::Base)))
+                    .unwrap();
+                assert!(at < base, "the conversion is before the kept base");
+                let slid = stages(&slide, &purpose, &facts, None);
+                assert_eq!(slid, off, "Slide adds no stage");
+                assert!(
+                    !slid
+                        .skipped
+                        .iter()
+                        .any(|(n, _)| *n == "the negative conversion"),
+                    "Slide is not a skip either"
+                );
+            }
+        }
+        let stage = Stage::Negative(NegativeOptions::default());
+        assert!(stage.commutes_with_turn(), "manual points");
+        assert!(!stage.device() && !stage.in_memory_on_device());
+        assert_eq!(stage.name(), "negative");
+    }
+
+    /// Measured points are read off a grid laid from the picture's
+    /// corner, so a converted picture at one turn is not the turned
+    /// picture at another, and is never reused across a turn; manual
+    /// points are. The edit's own stage says which: Auto, as the
+    /// section turns on, does not commute.
+    #[test]
+    fn a_negative_measuring_its_points_does_not_commute_with_a_turn() {
+        let measured = Stage::Negative(NegativeOptions {
+            auto_black_white: true,
+            ..NegativeOptions::default()
+        });
+        assert!(!measured.commutes_with_turn());
+        let manual = Stage::Negative(NegativeOptions {
+            auto_black_white: false,
+            ..NegativeOptions::default()
+        });
+        assert!(manual.commutes_with_turn());
+        let edit = Edit {
+            negative: greycard_edit::Negative::on(greycard_edit::NegativeKind::ColorNegative),
+            ..Default::default()
+        };
+        let s = stages(&edit, &Purpose::Viewport, &raw(0), None);
+        let stage = s
+            .ops()
+            .find(|o| matches!(o, Stage::Negative(_)))
+            .expect("a converting edit has the stage");
+        assert!(!stage.commutes_with_turn(), "auto points, the default");
+    }
+
+    /// A converting Negative develops its scan at As shot white,
+    /// raw or picture, and the panel's white balance is a white
+    /// stage on the positive after the conversion: the base sampled
+    /// off the scan stays valid, and the slider moves forward. Off
+    /// and Slide keep the white balance where it was.
+    #[test]
+    fn a_converting_negative_takes_its_white_balance_on_the_positive() {
+        use greycard_edit::WhiteBalance;
+        let shot = TempTint::new(5200.0, 0.001);
+        let mut facts = raw(0);
+        if let InputKind::Raw { white, .. } = &mut facts.input {
+            *white = Some(shot);
+        }
+        let mut on = Edit::default();
+        on.negative = greycard_edit::Negative::on(greycard_edit::NegativeKind::ColorNegative);
+        on.white_balance = WhiteBalance::Custom {
+            temperature: 3853.0,
+            tint: 0.0,
+        };
+        on.geometry.crop = Some(Crop {
+            x: 0.1,
+            y: 0.1,
+            w: 0.8,
+            h: 0.8,
+        });
+        let steps = stages(&on, &Purpose::Viewport, &facts, None);
+        let ops: Vec<&Stage> = steps.ops().collect();
+        let prepare = ops
+            .iter()
+            .find_map(|o| match o {
+                Stage::Prepare(p) => Some(p),
+                _ => None,
+            })
+            .expect("a prepare");
+        assert_eq!(prepare.settings.white_point, WhitePoint::AsShot);
+        let at = |want: fn(&Stage) -> bool| ops.iter().position(|o| want(o)).unwrap();
+        let negative_at = at(|o| matches!(o, Stage::Negative(_)));
+        let white_at = at(|o| matches!(o, Stage::White { .. }));
+        assert!(negative_at < white_at, "the white is on the positive");
+        let Stage::White { own, light } = ops[white_at] else {
+            unreachable!()
+        };
+        assert_eq!(*own, shot);
+        assert_eq!(*light, TempTint::new(3853.0, 0.0));
+        // The auto points measure inside the crop.
+        let Stage::Negative(options) = ops[negative_at] else {
+            unreachable!()
+        };
+        let corners = options.measure.expect("the crop's outline");
+        assert!((corners[0][0] - 0.1).abs() < 1e-6, "{corners:?}");
+        assert!((corners[2][0] - 0.9).abs() < 1e-6, "{corners:?}");
+        // As shot is the identity white stage, so the develop says
+        // what white the positive stands at.
+        let mut as_shot = on.clone();
+        as_shot.white_balance = WhiteBalance::AsShot;
+        let steps = stages(&as_shot, &Purpose::Viewport, &facts, None);
+        assert!(steps.ops().any(|o| matches!(
+            o,
+            Stage::White { own, light } if *own == shot && *light == shot
+        )));
+        // Off and Slide: the gains in the prepare, no white stage.
+        for kind in [None, Some(greycard_edit::NegativeKind::Slide)] {
+            let mut edit = on.clone();
+            edit.negative = match kind {
+                Some(kind) => greycard_edit::Negative::on(kind),
+                None => greycard_edit::Negative::default(),
+            };
+            let steps = stages(&edit, &Purpose::Viewport, &facts, None);
+            assert!(
+                !steps.ops().any(|o| matches!(o, Stage::White { .. })),
+                "{kind:?}"
+            );
+            let prepare = steps
+                .ops()
+                .find_map(|o| match o {
+                    Stage::Prepare(p) => Some(p),
+                    _ => None,
+                })
+                .unwrap();
+            assert!(matches!(
+                prepare.settings.white_point,
+                WhitePoint::TempTint(_)
+            ));
+        }
+        // A picture: no white before the conversion, its offset's
+        // white after it.
+        let mut pic = Edit::for_picture();
+        pic.negative = greycard_edit::Negative::on(greycard_edit::NegativeKind::ColorNegative);
+        pic.white_balance = WhiteBalance::Offset {
+            mired: 25.0,
+            tint: 0.0,
+        };
+        let steps = stages(&pic, &Purpose::Viewport, &picture(0), None);
+        let ops: Vec<&Stage> = steps.ops().collect();
+        let negative_at = ops
+            .iter()
+            .position(|o| matches!(o, Stage::Negative(_)))
+            .unwrap();
+        let whites: Vec<usize> = ops
+            .iter()
+            .enumerate()
+            .filter(|(_, o)| matches!(o, Stage::White { .. }))
+            .map(|(i, _)| i)
+            .collect();
+        assert_eq!(whites.len(), 1);
+        assert!(negative_at < whites[0]);
+    }
+
+    /// An 8-bit picture with a Negative edit: no stage, and the skip
+    /// says why, rather than a conversion the file has too little
+    /// headroom for. A 16-bit picture takes the stage. A merge's
+    /// frame with a Negative edit is the off list plus the same skip:
+    /// the merge ends at the demosaic and never reaches the working
+    /// space.
+    #[test]
+    fn an_eight_bit_picture_and_a_merge_skip_the_negative_conversion() {
+        let mut on = Edit::default();
+        on.negative = greycard_edit::Negative::on(greycard_edit::NegativeKind::ColorNegative);
+        let eight_bit = Facts::picture(
+            (6000, 4000),
+            greycard_core::picture::white_temp_tint(greycard_core::illuminant::D65),
+            8,
+            "Canon",
+            "EOS R5",
+            &Shot::default(),
+            0,
+        );
+        let s = stages(&on, &Purpose::Viewport, &eight_bit, None);
+        assert!(!s.ops().any(|o| matches!(o, Stage::Negative(_))));
+        assert!(
+            s.skipped
+                .iter()
+                .any(|(n, why)| *n == "the negative conversion"
+                    && matches!(why, Skip::Unavailable(_))),
+            "the skip says why: {s:?}"
+        );
+        let sixteen = stages(&on, &Purpose::Viewport, &picture(0), None);
+        assert!(sixteen.ops().any(|o| matches!(o, Stage::Negative(_))));
+        let merge = Purpose::MergeInput(MergeInput {
+            white: None,
+            reconstruct: false,
+            denoiser: None,
+            ca: MergeCa::Own,
+            lens: Vec::new(),
+        });
+        let merged = stages(&on, &merge, &raw(0), None);
+        let off_merged = stages(&Edit::default(), &merge, &raw(0), None);
+        assert_eq!(
+            merged.ops().collect::<Vec<_>>(),
+            off_merged.ops().collect::<Vec<_>>(),
+            "a merge with a Negative edit walks the off list"
+        );
+        assert!(
+            merged
+                .skipped
+                .iter()
+                .any(|(n, _)| *n == "the negative conversion"),
+            "a merge says why it skips the conversion"
+        );
+    }
+
     /// A frame that cannot take the fill, or an edit naming a version
     /// this build lacks, makes the list of the fill off, step for step,
     /// and says why for the log; never under the reduced recipe.
@@ -2252,6 +3242,22 @@ mod tests {
             }
             f
         };
+        // The hot pixel repair's frames, on the same cases.
+        for (what, facts, repairs) in [
+            ("Bayer", raw(0), true),
+            ("X-Trans", xtrans(), true),
+            ("linear", linear(), false),
+            ("monochrome", monochrome(), true),
+            ("quad", quad(), false),
+            ("picture", picture(0), false),
+        ] {
+            assert_eq!(facts.repairs_hot_pixels(), repairs, "{what}");
+        }
+        let mut merged_plane = monochrome();
+        if let InputKind::Raw { merged, .. } = &mut merged_plane.input {
+            *merged = true;
+        }
+        assert!(!merged_plane.repairs_hot_pixels(), "a merged plane");
         let cases: [(&str, Facts, &str); 6] = [
             (
                 "X-Trans",
@@ -2379,6 +3385,195 @@ mod tests {
     /// finish on the CPU alone, and only for a range shape under a
     /// Detail section that does something; the viewport's list does
     /// not change, and no band asks for it.
+    /// The effects are a step only where an Amount acts: an edit at
+    /// their default, or switched off, has the list it had before them.
+    /// A film that does not act, switched off with its stocks named or
+    /// not named at all, lists what an edit without one does, so its
+    /// picture is that edit's to the bit; one that acts is the last
+    /// step before the finish, after the developed picture is kept, in
+    /// every purpose but what the models see, and carries the
+    /// Exposure, which it spends. Without the film data the list is the
+    /// one without it, the skip saying so. A picture input takes none.
+    #[test]
+    fn the_film_is_the_last_step_only_where_it_acts() {
+        let plain = Edit::default();
+        let mut off = plain.clone();
+        off.film.negative = crate::film::DEFAULT_NEGATIVE.into();
+        off.film.paper = crate::film::DEFAULT_PAPER.into();
+        let mut unnamed = plain.clone();
+        unnamed.film.enabled = true;
+        for p in [Purpose::Viewport, export(), Purpose::Reduced] {
+            for e in [&off, &unnamed] {
+                assert_eq!(
+                    stages(e, &p, &raw(0), None),
+                    stages(&plain, &p, &raw(0), None)
+                );
+            }
+        }
+        let mut on = off.clone();
+        on.film.enabled = true;
+        let film = |s: &Step| matches!(s, Step::Op(Stage::Film(_)));
+        // A stock the film data lacks, as with no data at all: the list
+        // is the plain one, and says why.
+        crate::film::use_made_pack();
+        let mut lacking = on.clone();
+        lacking.film.negative = "agfa_vista_200".into();
+        let list = stages(&lacking, &Purpose::Viewport, &raw(0), None);
+        assert_eq!(
+            list.steps,
+            stages(&plain, &Purpose::Viewport, &raw(0), None).steps
+        );
+        assert!(list.skipped.iter().any(|(what, _)| *what == "the film"));
+        assert!(crate::film::stage_from(None, &on.film, 0.0).is_err());
+        // The made pack's stocks.
+        on.film.negative = "test_film".into();
+        on.film.paper = "test_paper".into();
+        for p in [Purpose::Viewport, export(), Purpose::Reduced] {
+            let steps = stages(&on, &p, &raw(0), None).steps;
+            let at = steps.iter().position(film).expect("the film is a step");
+            assert!(
+                matches!(steps[at - 1], Step::Keep(Keep::Developed)),
+                "{p:?}"
+            );
+            assert!(matches!(steps[at + 1], Step::Op(Stage::Finish(_))), "{p:?}");
+        }
+        assert!(
+            !stages(&on, &Purpose::ModelsSee, &raw(0), None)
+                .steps
+                .iter()
+                .any(film)
+        );
+        let stops = |e: &Edit| {
+            stages(e, &Purpose::Viewport, &raw(0), None)
+                .ops()
+                .find_map(|s| match s {
+                    Stage::Film(f) => Some(f.scene_stops),
+                    _ => None,
+                })
+                .unwrap()
+        };
+        let mut brighter = on.clone();
+        brighter.light.exposure += 1.0;
+        assert_eq!(stops(&brighter), stops(&on) + 1.0);
+        // Light's switch off puts no Exposure on the negative, as the
+        // finish puts none on the picture: the baseline alone.
+        let mut switched_off = brighter.clone();
+        switched_off.light.enabled = false;
+        assert_eq!(stops(&switched_off), stops(&on));
+        // The film's halation stands in for ours while its switch is
+        // on; off, ours runs again, as it does with no film.
+        let halation = |e: &Edit| {
+            stages(e, &Purpose::Viewport, &raw(0), None)
+                .ops()
+                .find_map(|s| match s {
+                    Stage::Effects(o) => Some(o.halation.is_some()),
+                    _ => None,
+                })
+                .unwrap_or(false)
+        };
+        let mut glowing = on.clone();
+        glowing.effects.halation.enabled = true;
+        glowing.effects.halation.amount = 0.4;
+        assert!(glowing.film.halation);
+        assert!(!halation(&glowing), "the film's stands in");
+        glowing.film.halation = false;
+        assert!(halation(&glowing));
+        glowing.film.halation = true;
+        glowing.film.enabled = false;
+        assert!(halation(&glowing), "no film, ours");
+    }
+
+    /// With one on, the step sits after the dehaze and before the
+    /// picture the sharpen starts from, in every purpose but what the
+    /// models see, and reads its threshold at the finish's exposure,
+    /// where a threshold acts.
+    #[test]
+    fn the_effects_are_a_step_only_where_an_amount_acts() {
+        let plain = Edit::default();
+        let mut edit = plain.clone();
+        edit.effects.bloom.radius = 0.9;
+        edit.effects.halation.hue = 10.0;
+        for p in [Purpose::Viewport, export(), Purpose::Reduced] {
+            assert_eq!(
+                stages(&edit, &p, &raw(0), None),
+                stages(&plain, &p, &raw(0), None)
+            );
+        }
+        edit.detail.dehaze = 0.3;
+        edit.effects.diffusion.amount = 0.4;
+        let effects = |s: &Step| matches!(s, Step::Op(Stage::Effects(_)));
+        for p in [Purpose::Viewport, export(), Purpose::Reduced] {
+            let steps = stages(&edit, &p, &raw(0), None).steps;
+            let at = steps
+                .iter()
+                .position(effects)
+                .expect("the effects are a step");
+            let dehaze = steps
+                .iter()
+                .position(|s| matches!(s, Step::Op(Stage::Dehaze(_))))
+                .unwrap();
+            let pre = steps
+                .iter()
+                .position(|s| matches!(s, Step::Keep(Keep::PreSharpen)))
+                .unwrap();
+            assert!(dehaze < at && at < pre, "{p:?}");
+        }
+        assert!(
+            !stages(&edit, &Purpose::ModelsSee, &raw(0), None)
+                .steps
+                .iter()
+                .any(effects)
+        );
+        let gain = |e: &Edit| {
+            stages(e, &Purpose::Viewport, &raw(0), None)
+                .ops()
+                .find_map(|s| match s {
+                    Stage::Effects(o) => Some(o.gain),
+                    _ => None,
+                })
+                .unwrap()
+        };
+        // The Diffusion alone reads no threshold: an Exposure move gives
+        // the same list, so nothing before the finish walks again.
+        let mut brighter = edit.clone();
+        brighter.light.exposure += 1.0;
+        assert_eq!(gain(&edit), 1.0);
+        assert_eq!(
+            stages(&edit, &Purpose::Viewport, &raw(0), None),
+            stages(&brighter, &Purpose::Viewport, &raw(0), None)
+        );
+        // With the Bloom on, its threshold follows the Exposure.
+        edit.effects.bloom.amount = 0.4;
+        brighter.effects.bloom.amount = 0.4;
+        assert!((gain(&brighter) / gain(&edit) - 2.0).abs() < 1e-5);
+        // An effect switched off is its Amount at zero: the step the
+        // Bloom's Amount at zero gives, and none with all three off.
+        let mut zero = edit.clone();
+        zero.effects.bloom.amount = 0.0;
+        let mut off = edit.clone();
+        off.effects.bloom.enabled = false;
+        for p in [Purpose::Viewport, export(), Purpose::Reduced] {
+            assert_eq!(
+                stages(&off, &p, &raw(0), None),
+                stages(&zero, &p, &raw(0), None)
+            );
+        }
+        off.effects.halation.enabled = false;
+        off.effects.diffusion.enabled = false;
+        let mut undehazed = plain.clone();
+        undehazed.detail.dehaze = 0.3;
+        assert!(
+            !stages(&off, &Purpose::Viewport, &raw(0), None)
+                .steps
+                .iter()
+                .any(effects)
+        );
+        assert_eq!(
+            stages(&off, &Purpose::Viewport, &raw(0), None),
+            stages(&undehazed, &Purpose::Viewport, &raw(0), None)
+        );
+    }
+
     #[test]
     fn the_sample_is_tapped_for_a_finish_on_the_cpu() {
         use greycard_edit::mask::{Component, Shape};
@@ -2485,7 +3680,31 @@ mod tests {
         assert_eq!(on, Place::Gpu, "Markesteijn has a device version");
         assert!(matches!(
             stage,
+            Step::Op(Stage::Demosaic(DemosaicMethod::Markesteijn3Bilinear, _))
+        ));
+        let (on, stage) = place(
+            &with(Demosaic::Markesteijn3),
+            &Purpose::Viewport,
+            &xtrans(),
+            true,
+        )
+        .unwrap();
+        assert_eq!(on, Place::Gpu);
+        assert!(matches!(
+            stage,
             Step::Op(Stage::Demosaic(DemosaicMethod::Markesteijn3, _))
+        ));
+        let (on, stage) = place(
+            &with(Demosaic::Mimizan),
+            &Purpose::Viewport,
+            &xtrans(),
+            true,
+        )
+        .unwrap();
+        assert_eq!(on, Place::Gpu);
+        assert!(matches!(
+            stage,
+            Step::Op(Stage::Demosaic(DemosaicMethod::Mimizan, _))
         ));
     }
 
@@ -2728,12 +3947,14 @@ mod tests {
         let mut lens = greycard_core::opcodes::WarpPlane::identity();
         lens.radial[2] = 0.03;
         *warp = Some(Box::new(WarpOptions {
-            warps: vec![Warp {
-                planes: vec![lens],
-                center_x: 0.5,
-                center_y: 0.5,
-                reciprocal: false,
-            }],
+            ops: vec![greycard_core::opcodes::PostOp::Warp(
+                greycard_core::opcodes::Warp {
+                    planes: vec![lens],
+                    center_x: 0.5,
+                    center_y: 0.5,
+                    reciprocal: false,
+                },
+            )],
             area: MapPlacement {
                 x: 8,
                 y: 8,
@@ -2742,6 +3963,84 @@ mod tests {
             },
         }));
         facts
+    }
+
+    /// Vignetting Off takes the file's gain maps out of its prepare and
+    /// its warp, so a base made with them is never another's; on a
+    /// file with none, Off and Auto share one, and on a file whose
+    /// list is its map alone, Off has no warp step.
+    #[test]
+    fn vignetting_off_moves_the_base_of_a_file_with_a_gain_map_only() {
+        let auto = everything();
+        let mut off = everything();
+        off.lens.vignetting = false;
+        let map = greycard_core::opcodes::GainMap {
+            top: 0,
+            left: 0,
+            bottom: 4016,
+            right: 6016,
+            plane: 0,
+            planes: 3,
+            row_pitch: 1,
+            col_pitch: 1,
+            points_v: 1,
+            points_h: 1,
+            spacing_v: 1.0,
+            spacing_h: 1.0,
+            origin_v: 0.0,
+            origin_h: 0.0,
+            map_planes: 1,
+            gains: vec![1.5],
+        };
+        let mut shaded = phone();
+        let InputKind::Raw { warp, shading, .. } = &mut shaded.input else {
+            unreachable!()
+        };
+        let w = warp.as_mut().unwrap();
+        w.ops
+            .insert(0, greycard_core::opcodes::PostOp::GainMap(map.clone()));
+        *shading = true;
+        assert!(!same_base(&auto, &off, &shaded, None));
+        assert!(same_base(&auto, &off, &phone(), None));
+        assert!(same_base(&auto, &off, &raw(0), None));
+        assert!(same_base(&auto, &off, &picture(0), None));
+        let warp_of = |e: &Edit, f: &Facts| {
+            stages(e, &Purpose::Viewport, f, None)
+                .ops()
+                .find_map(|s| match s {
+                    Stage::Warp(w) => Some(w.ops.clone()),
+                    _ => None,
+                })
+        };
+        assert_eq!(warp_of(&auto, &shaded).unwrap().len(), 2);
+        assert_eq!(warp_of(&off, &shaded), warp_of(&auto, &phone()));
+        let mut map_alone = shaded.clone();
+        let InputKind::Raw { warp, .. } = &mut map_alone.input else {
+            unreachable!()
+        };
+        warp.as_mut().unwrap().ops.truncate(1);
+        assert!(warp_of(&auto, &map_alone).is_some());
+        assert!(warp_of(&off, &map_alone).is_none());
+
+        // A merge reads its frames with their maps whatever the
+        // reference edit's Vignetting says.
+        let merge = Purpose::MergeInput(MergeInput {
+            white: None,
+            reconstruct: true,
+            denoiser: None,
+            ca: MergeCa::Own,
+            lens: Vec::new(),
+        });
+        let merged = stages(&off, &merge, &shaded, None);
+        assert_eq!(merged, stages(&auto, &merge, &shaded, None));
+        let Some(Stage::Prepare(prepare)) = merged.ops().next() else {
+            unreachable!("a raw's list starts at its prepare")
+        };
+        assert!(prepare.settings.file_shading);
+        assert!(merged.ops().any(|s| matches!(
+            s,
+            Stage::Warp(w) if w.ops.iter().any(|op| matches!(op, greycard_core::opcodes::PostOp::GainMap(_)))
+        )));
     }
 
     /// The file's warp runs on camera RGB: after the demosaic and the
@@ -2784,7 +4083,7 @@ mod tests {
         assert!(at(&stages(&edit, &Purpose::Viewport, &raw(0), None)).is_none());
         assert!(
             !Stage::Warp(Box::new(WarpOptions {
-                warps: vec![],
+                ops: vec![],
                 area: MapPlacement {
                     x: 0,
                     y: 0,
@@ -2891,6 +4190,48 @@ mod tests {
         assert!(!s.ops().any(|o| matches!(o, Stage::Ca(_))));
     }
 
+    /// The aberration's mode says which corrections of it run: by
+    /// hand, the amounts alone, neither the measurement nor the
+    /// profile's; Auto, both, as with no mode. The profile's other corrections
+    /// stay through each, and a merge's frame follows it too.
+    #[test]
+    fn the_aberrations_mode_turns_the_measurement_off() {
+        use greycard_edit::LensMode;
+        let (db, shot) = rf50();
+        let mut facts = raw(0);
+        facts.identity.shot = shot;
+        let merge = Purpose::MergeInput(MergeInput {
+            white: None,
+            reconstruct: false,
+            denoiser: None,
+            ca: MergeCa::Own,
+            lens: Vec::new(),
+        });
+        let measures = |s: &Steps| s.ops().any(|o| matches!(o, Stage::Ca(_)));
+        for (mode, measured) in [
+            (None, true),
+            (Some(LensMode::Auto), true),
+            (Some(LensMode::Manual), false),
+        ] {
+            let mut edit = Edit::default();
+            edit.lens.ca_red = 0.001;
+            edit.lens.ca_mode = mode;
+            let s = stages(&edit, &Purpose::Viewport, &facts, Some(&db));
+            assert_eq!(measures(&s), measured, "{mode:?}");
+            let lens = s
+                .ops()
+                .find_map(|o| match o {
+                    Stage::Lens(c) => c.first().copied(),
+                    _ => None,
+                })
+                .expect("the profile's correction");
+            assert!(lens.distortion.is_some() && lens.vignetting.is_some());
+            assert_eq!(lens.chromatic_aberration, edit.lens.manual_ca(), "{mode:?}");
+            let s = stages(&edit, &merge, &facts, None);
+            assert_eq!(measures(&s), measured, "a merge's frame, {mode:?}");
+        }
+    }
+
     /// A file that corrects its own lens has the last word on it: under
     /// the file's own lens, its profile gives up the distortion to a
     /// warp, and the lateral aberration (the profile's and the automatic
@@ -2942,13 +4283,26 @@ mod tests {
         let InputKind::Raw { warp: Some(w), .. } = &mut each.input else {
             unreachable!()
         };
-        let plane = w.warps[0].planes[0].clone();
-        w.warps[0].planes = vec![plane.clone(), plane.clone(), plane];
+        let greycard_core::opcodes::PostOp::Warp(first_warp) = &mut w.ops[0] else {
+            unreachable!()
+        };
+        let plane = first_warp.planes[0].clone();
+        first_warp.planes = vec![plane.clone(), plane.clone(), plane];
         let (colors, ca) = lens_of(&each);
         let colors = colors.expect("the vignetting stays");
         assert!(colors.distortion.is_none() && colors.chromatic_aberration.is_none());
         assert!(colors.vignetting.is_some());
         assert!(!ca, "the file corrects each color");
+
+        // A file with a gain map stands the profile's vignetting down.
+        let mut shaded = with_shot(raw(0));
+        if let InputKind::Raw { shading, .. } = &mut shaded.input {
+            *shading = true;
+        }
+        let (shaded_lens, _) = lens_of(&shaded);
+        let shaded_lens = shaded_lens.expect("distortion stays");
+        assert!(shaded_lens.distortion.is_some());
+        assert!(shaded_lens.vignetting.is_none());
 
         // A lens picked by hand keeps all it asks for.
         let mut picked = Edit::default();
@@ -2994,6 +4348,31 @@ mod tests {
             o,
             Stage::Lens(c) if c.len() == 1 && c[0].vignetting.is_none()
         )));
+
+        // A merge another program made: no lens step for the file's own
+        // lens, its section standing down whole; one picked by hand
+        // still corrects.
+        let merge = |mut f: Facts| {
+            f.identity.shot.merged = true;
+            f
+        };
+        let s = stages(
+            &edit,
+            &Purpose::Viewport,
+            &merge(with_shot(raw(0))),
+            Some(&db),
+        );
+        assert!(!s.ops().any(|o| matches!(o, Stage::Lens(_))), "{s:?}");
+        let s = stages(
+            &picked,
+            &Purpose::Viewport,
+            &merge(with_shot(raw(0))),
+            Some(&db),
+        );
+        assert!(
+            s.ops()
+                .any(|o| matches!(o, Stage::Lens(c) if c[0].distortion.is_some()))
+        );
     }
 
     /// An edit from before the chroma blend, its blend seeded low from
@@ -3168,7 +4547,7 @@ mod tests {
                 Stage::Demosaic(m, _) => Some(*m),
                 _ => None,
             });
-            assert_eq!(method, Some(DemosaicMethod::Markesteijn3));
+            assert_eq!(method, Some(DemosaicMethod::Markesteijn3Bilinear));
             assert!(stand_in.ops().any(Stage::demosaics_on_device));
         }
         let reduced = stages(&edit, &Purpose::Reduced, &xtrans(), None);
@@ -3318,12 +4697,15 @@ mod tests {
                 crop: (6000, 4000),
                 tag: Orientation::Normal,
                 warp: None,
+                shading: false,
                 merged,
                 headroom: 0.0,
                 makers: None,
                 own_render: false,
                 lens_corrected: false,
                 monochrome: false,
+                white: None,
+                gains: None,
             },
             ..raw(0)
         };
@@ -3346,6 +4728,35 @@ mod tests {
         };
         assert!(denoises(&linear(false)));
         assert!(!denoises(&linear(true)));
+    }
+
+    /// Another RGB mosaic, the 4x2 RGBGBGRG of a converted Super CCD
+    /// frame: bilinear whatever the edit names, no learned denoiser
+    /// (it has a Bayer network and an X-Trans one), and a reduced bin
+    /// of two, whose every cell holds each color.
+    #[test]
+    fn another_rgb_mosaic_takes_bilinear_and_no_learned_denoiser() {
+        use greycard_core::raw::CfaColor::{Blue as B, Green as G, Red as R};
+        let mut facts = raw(0);
+        if let InputKind::Raw { pattern, .. } = &mut facts.input {
+            *pattern = Some(CfaPattern::new(4, 2, vec![R, G, B, G, B, G, R, G]).unwrap());
+        }
+        let mut learned = everything();
+        learned.noise.learned = greycard_edit::Learned::Best;
+        let s = stages(&learned, &Purpose::Viewport, &facts, None);
+        assert!(!s.ops().any(|o| matches!(o, Stage::Learned(_))));
+        assert!(s.skipped.contains(&(
+            LEARNED_DENOISER,
+            Skip::Unavailable("the learned denoiser needs a Bayer or X-Trans mosaic")
+        )));
+        assert!(
+            s.ops()
+                .any(|o| matches!(o, Stage::Demosaic(DemosaicMethod::Bilinear, _))),
+            "{:?}",
+            s.steps
+        );
+        let reduced = stages(&Edit::default(), &Purpose::Reduced, &facts, None);
+        assert!(reduced.ops().any(|o| *o == Stage::Bin(2)));
     }
 
     #[test]
@@ -3435,6 +4846,44 @@ mod tests {
     /// a mask's amount, but which bands the masks ask for is the
     /// develop's, as are the demosaic and the Detail section. A mask's
     /// refined edge is neither, nor a learned shape added to a mask.
+    /// Compared without waiting (the window's way), a film stage that
+    /// cannot be made so is no answer: two edits of one pair whose match
+    /// is not found yet, the Exposure alone apart, or a film on and off
+    /// before the pack's read answers, are never taken as alike.
+    #[test]
+    fn a_film_unresolved_without_waiting_is_not_alike() {
+        let pack = crate::film::made_pack();
+        let facts = raw(0);
+        let mut a = Edit::default();
+        a.film.enabled = true;
+        // A pair no test matches: the slide printed on the film.
+        a.film.negative = "test_slide".into();
+        a.film.paper = "test_film".into();
+        let mut b = a.clone();
+        b.film.exposure = 1.0;
+        let alike =
+            |a: &Edit, b: &Edit| crate::film::without_waiting(|| same_develop(a, b, &facts, None));
+        crate::film::with_read(Some(Some(pack.clone())), || {
+            assert!(crate::film::base_known(&pack, "test_slide", "test_film").is_none());
+            assert_eq!(alike(&a, &b), None, "no match yet: no answer");
+            assert_eq!(alike(&a, &a), None);
+        });
+        let mut off = a.clone();
+        off.film.enabled = false;
+        crate::film::with_read(None, || {
+            assert_eq!(alike(&a, &off), None, "the read still out");
+            // Neither acting: the film asks nothing of the read.
+            assert_eq!(alike(&off, &off), Some(true));
+        });
+        // With a base recorded, the stages are made and compared.
+        a.film.base = Some(0.0);
+        b.film.base = Some(0.0);
+        crate::film::with_read(Some(Some(pack)), || {
+            assert_eq!(alike(&a, &b), Some(false));
+            assert_eq!(alike(&a, &a), Some(true));
+        });
+    }
+
     #[test]
     fn same_develop_reads_the_lists_to_the_finish() {
         let facts = raw(0);

@@ -68,7 +68,7 @@ struct Rig {
     worker: Worker,
     heard: std::sync::mpsc::Receiver<Said>,
     ctx: greycard_gpu::Context,
-    dir: std::path::PathBuf,
+    dir: crate::testing::Scratch,
     a: std::path::PathBuf,
     b: std::path::PathBuf,
     go: Option<std::sync::mpsc::Sender<()>>,
@@ -103,7 +103,7 @@ impl Rig {
                     iterations: sharpen.map_or(0, |s| s.iterations),
                     texture: match image {
                         Developed::Texture(t) => Some(t),
-                        Developed::Halves(_) => None,
+                        Developed::Halves(_) | Developed::Reduced { .. } => None,
                     },
                 },
                 Outcome::EditedKept { .. } => Said::Kept,
@@ -249,6 +249,33 @@ fn develop(edit: &Edit, generation: u64) -> Job {
         turn: 0,
         of: None,
     }
+}
+
+/// A held slider's reduced picture is never the edit's kept: a save of
+/// that very edit waits for the develop in full after it.
+#[test]
+fn a_save_waits_past_a_held_slider_s_picture() {
+    let Some(rig) = Rig::new(None, "Cam", false) else {
+        skipped("a save past a held slider's picture");
+        return;
+    };
+    let edit = clarity(0.4);
+    rig.worker.send(Job::DevelopHeld {
+        edit: edit.clone(),
+        generation: 2,
+        turn: 0,
+        of: None,
+        factor: 2,
+    });
+    assert_eq!(rig.next().developed(), Some((2, true, 0)), "reduced");
+    rig.save(&edit);
+    rig.quiet();
+    assert!(rig.kept(&edit).is_none());
+    rig.worker.send(develop(&edit, 3));
+    assert_eq!(rig.next().developed(), Some((3, false, 20)));
+    assert!(matches!(rig.next(), Said::Kept));
+    assert!(rig.kept(&edit).is_some());
+    rig.end();
 }
 
 /// Whether the pixel at `x`, `y` is in a tile `seen`'s part touches.
@@ -872,4 +899,48 @@ fn an_open_forgets_what_the_window_showed() {
     assert_eq!(worker.seen(), Some(FIT), "the new frame's view");
     worker.stop_all(std::time::Duration::from_secs(60));
     crate::testing::remove_dir_retry(&dir);
+}
+
+/// The before and after view's promise, on the develop's side: the
+/// Original's develop aside of an edit is that edit's own develop,
+/// settled, to the byte. Where the edit changes nothing, the two
+/// pictures it puts side by side are one picture.
+#[test]
+fn an_aside_is_the_edits_own_develop_to_the_byte() {
+    for (name, edit) in [
+        ("the frame's own", twenty()),
+        ("with clarity", clarity(0.4)),
+    ] {
+        let Some(rig) = Rig::new(Some(FIT), "Cam", false) else {
+            skipped("an aside to the byte");
+            return;
+        };
+        rig.worker.send(develop(&edit, 2));
+        let first = rig.next();
+        let settled = match first.developed() {
+            Some((2, true, _)) => rig.next(),
+            Some((2, false, _)) => first,
+            _ => panic!("{name}: {first:?}"),
+        };
+        assert_eq!(settled.developed(), Some((2, false, 20)), "{name}");
+        let edits = rig.rows(&settled);
+        rig.worker.send(Job::DevelopAside {
+            edit: edit.clone(),
+            generation: 3,
+            turn: 0,
+            of: None,
+        });
+        let aside = rig.next();
+        assert_eq!(aside.developed().map(|d| d.0), Some(3), "{name}");
+        let asides = rig.rows(&aside);
+        assert_eq!(edits.len(), asides.len(), "{name}");
+        let differ = edits
+            .chunks(8)
+            .zip(asides.chunks(8))
+            .filter(|(a, b)| a != b)
+            .count();
+        assert_eq!(differ, 0, "{name}: {differ} of {} pixels differ", W * H);
+        rig.quiet();
+        rig.end();
+    }
 }

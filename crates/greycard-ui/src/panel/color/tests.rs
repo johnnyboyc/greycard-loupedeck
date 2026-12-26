@@ -166,6 +166,9 @@ fn the_sliders_follow_the_chosen_wheel(app: &App, state: &Rc<Shared>, prefix: &s
     assert_eq!(app.get_grade_big(), 1);
     assert_eq!(app.get_grade_range(), 1, "the marker follows the enlarging");
     assert_eq!(sliders(app), before[1]);
+    // The enlarged wheel comes in above the row and can push past the
+    // view's foot, where it is not found: scrolled into view first.
+    crate::testing::by_id(app, "GradingSection::big-wheel");
     assert_eq!(
         crate::testing::count_id(app, "GradingSection::big-wheel"),
         1
@@ -567,7 +570,7 @@ fn keys_leave_the_wheels_alone(app: &App) {
 #[test]
 fn a_drag_whose_wheel_went_to_cull_hears_no_keys() {
     let (app, _state, _worker, (cx, cy)) = mid_drag();
-    crate::testing::press(&app, "c");
+    crate::testing::open_loupe(&app);
     assert_eq!(app.get_panel_tab(), crate::panel::cull::CULL_TAB);
     release_at(&app, (cx, cy));
     crate::testing::press(&app, "d");
@@ -1138,11 +1141,11 @@ fn a_dead_switch_takes_the_click() {
 /// through a real worker, each frame arriving with a white of its
 /// own, as from a paste or a sync, and the first mask's too.
 struct Mono {
-    dir: std::path::PathBuf,
     app: App,
     state: Rc<Shared>,
     _worker: Rc<Worker>,
     heard: std::sync::mpsc::Receiver<Outcome>,
+    dir: crate::testing::Scratch,
 }
 
 // Whites the panel's sliders hold exactly, so a save that reads
@@ -1545,13 +1548,16 @@ fn a_monochrome_frames_mask_white_balance_rests() {
         app,
         "WhiteBalanceSection::follow-global-toggle"
     ));
-    assert!(!control_enabled(app, "WhiteBalanceSection::neutral-button"));
+    assert!(!control_enabled(
+        app,
+        "WhiteBalanceSection::mask-neutral-button"
+    ));
     m.drag(TEMPERATURE);
     m.drag(TINT);
     m.double_click(TEMPERATURE);
     crate::testing::click_switch_by_id(app, "WhiteBalanceSection::follow-global-toggle");
     m.settle();
-    let (at, size) = crate::testing::by_id(app, "WhiteBalanceSection::neutral-button");
+    let (at, size) = crate::testing::by_id(app, "WhiteBalanceSection::mask-neutral-button");
     crate::testing::click(app, at.x + size.width / 2.0, at.y + size.height / 2.0);
     crate::testing::press(app, "w");
     let folded = app.get_collapsed_wb();
@@ -1593,7 +1599,10 @@ fn a_monochrome_frames_mask_white_balance_rests() {
         app,
         "WhiteBalanceSection::follow-global-toggle"
     ));
-    assert!(control_enabled(app, "WhiteBalanceSection::neutral-button"));
+    assert!(control_enabled(
+        app,
+        "WhiteBalanceSection::mask-neutral-button"
+    ));
     let before = m.moved();
     m.drag(TEMPERATURE);
     assert_ne!(m.moved(), before);
@@ -2092,6 +2101,9 @@ fn marker_rim_at_1x(enabled: bool) -> (usize, f32) {
     app.window()
         .set_size(slint::LogicalSize::new(1200.0, 3000.0));
     app.global::<crate::Theme>().set_name("Charcoal".into());
+    // A panel width at which the wheel's picture is a whole 90 px, so
+    // the rim is not smeared across pixel edges.
+    app.set_right_size(338.0);
     let _st = develop_panel(&app);
     let (hue, strength) = (200.0, 0.5);
     app.set_grade_hues(grade_model(&[hue, 0.0, 0.0]));

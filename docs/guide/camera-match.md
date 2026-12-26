@@ -4,7 +4,7 @@ Every raw file carries a JPEG the camera made from it, in the picture
 style you had set: Canon's Faithful or Standard, Fujifilm's Provia or
 Reala Ace, Nikon's Neutral, Sony's Standard, Panasonic's Natural,
 Olympus's Natural.
-**Fit this camera's look…** learns that rendering from your own raws
+**Fit this camera's look...** learns that rendering from your own raws
 and keeps it as a look you can put on any frame. Use it when you like
 how your camera's JPEGs look and want that as a starting point for
 your raws.
@@ -32,12 +32,14 @@ a slider, you get the camera's rendering of the changed picture.
 
 - **Canon `.CR3`, Fujifilm `.RAF`, Nikon `.NEF`, Sony `.ARW`,
   Panasonic `.RW2`, Olympus and OM System `.ORF` and `.ORI`,
-  Hasselblad `.3FR`, or Leica M11 `.DNG` raws.** greycard reads the
-  picture style, or a Leica's film style, from these. A Hasselblad has
+  Hasselblad `.3FR`, Leica M11 `.DNG`, or Ricoh GR `.DNG` raws.**
+  greycard reads the picture style, a Leica's film style, or a GR's
+  Image Control from these. A Hasselblad has
   none, only the camera's own rendering, so its frames whose JPEG is
   sRGB group by the body alone. A Leica is read only from an M11's own
   DNG; another Leica, or a DNG another program wrote, is not fitted
-  yet. Other makers' raws, and Canon's older `.CR2`, are not fitted
+  yet. A Ricoh is read from a GR III, GR IIIx, or GR IV's own DNG; a
+  Pentax body is not fitted yet. Other makers' raws, and Canon's older `.CR2`, are not fitted
   yet. A library
   indexed before a maker was read reads that maker's frames again on
   its next pass.
@@ -67,20 +69,22 @@ sample.
 | Camera | Tone settings |
 |---|---|
 | Canon | Auto Lighting Optimizer, Highlight Tone Priority |
-| Fujifilm | Dynamic Range above 100% (set, or chosen by Auto), D-Range Priority, Highlight Tone or Shadow Tone not at 0 |
+| Fujifilm | Dynamic Range above 100% (set, or chosen by Auto), D-Range Priority, Highlight Tone or Shadow Tone not at 0, Color not at 0 (on color simulations), Color Chrome Effect, Color Chrome FX Blue *(a DR100 recipe of 20 or more frames with the same Color, Color Chrome, and Highlight/Shadow Tone settings gets its own named group and look)* |
 | Nikon | Active D-Lighting, Contrast or Saturation set to A |
 | Sony | Dynamic Range Optimizer (any level or Auto) |
 | Panasonic | Intelligent D-Range (Intelligent Exposure on older bodies) |
 | Olympus and OM System | Gradation at High Key, Low Key, or Auto, Highlight & Shadow Control (or the midtones) not at 0 |
+| Ricoh GR | Highlight Correction (On, or Auto when the camera applied it), Shadow Correction (any level or Auto), an Image Control parameter moved off 0, a white balance shift |
 
 Settings that render in place of the style, or draw over it, take the
 frame out of every group: it was not rendered in that style, so it is
-never used, and the sheet counts it with the raws that have no fixed
+never used, and the menu counts it with the raws that have no fixed
 picture style. So does a style that adapts to the scene itself.
 
 | Camera | Settings that replace the style |
 |---|---|
 | Canon | the Auto picture style |
+| Ricoh GR | the HDR Tone Image Control |
 | Nikon | the Auto Picture Control (and a custom one built on it), a scene mode, the Auto, scene and effects positions of the mode dial |
 | Sony | the scene modes, Intelligent Auto and Superior Auto, Auto HDR, a Picture Effect |
 | Panasonic | the scene modes and Intelligent Auto, the Auto photo style, HDR, a creative filter (Filter Settings) |
@@ -92,7 +96,7 @@ out of every group too, so a frame is never taken as fixed on a guess.
 ## Fitting a look
 
 1. Open a frame, ideally from the camera you want to fit.
-2. In the **LOOK** section, press **Fit this camera's look…**.
+2. In the **LOOK** section, press **Fit this camera's look...**.
 3. Choose where to look for frames: **Library** (every root of your
    [library](library.md)) or **This folder**. The library is the
    default when you have one, since it holds the most variety. A
@@ -152,6 +156,10 @@ run, with the count of frames done and the group under it; while a
 group's look is fitted, the bar holds and the words count the frames
 held out. **Stop** ends the run after the frame in hand, or after the
 group whose look is being fitted; the groups already done are kept.
+The run is also a job on the jobs list at the right of the top bar,
+with the same bar and words; the square on its row is the same Stop.
+You can close the menu while a run is going. It keeps running in the
+background, and opening **Fit this camera's look...** again returns to it.
 
 ### Reading the result
 
@@ -211,16 +219,22 @@ picture on that curve. A look can hold one table for each.
 Each fitted look's row names the curves it has ("per channel · AgX").
 A look with nothing for the open picture's curve is dimmed. If you pick
 it, the section says it is off for this picture and offers **Refit
-under AgX…** (or under per channel). That opens the sheet for just
+under AgX...** (or under per channel). That opens the menu for just
 that look's group, and the run adds a table for the picture's curve
 beside the one the look has.
 
 A refit needs the look's frames in the scope. If none are there, the
-sheet says so and **Fit** stays off.
+menu says so and **Fit** stays off.
+
+A new camera recipe group also carries a pencil button on the menu so
+you can give it a name of your own (such as "Reggie's Portra") before
+its first fit. If you rename an existing fitted look with **Rename...**
+in the **LOOK** section, later runs for the same camera and style
+update it in place under your name.
 
 ### Removing a look
 
-Pick the look and press **Remove this look…**. The sheet lists its
+Pick the look and press **Delete this look...**. The menu lists its
 files and says how many pictures in this folder (or the library) use
 it. **Move to the trash** removes every table of the look together.
 
@@ -247,12 +261,13 @@ show it as missing.
 
 - Picture styles are read from Canon CR3, Fujifilm RAF, Nikon NEF, Sony
   ARW, Panasonic RW2, and Olympus and OM System ORF and ORI, and
-  film styles from a Leica M11's own DNG. A
+  film styles from a Leica M11's own DNG, and Image Controls from a
+  Ricoh GR's own DNG. A
   Hasselblad has one rendering, the camera's own: a 3FR whose JPEG is
   sRGB is fitted under the body's name, one in another color space is
   not fitted.
 - Canon's per-style contrast, saturation and color tone settings,
-  Fujifilm's Color, Color Chrome and Clarity, a Nikon Picture Control's
+  Fujifilm's Clarity, a Nikon Picture Control's
   sharpening, contrast, saturation and hue steps, Sony's contrast,
   saturation and Creative Look settings, a Panasonic Photo Style's
   own adjustments, an Olympus Picture Mode's saturation, contrast,
@@ -264,6 +279,12 @@ show it as missing.
   mix them; a high held-out error on that group is the sign. Photo
   styles the camera writes that greycard has no name for (some newer
   ones, such as the Leica looks and the cine styles) are not fitted.
+- A GR's Image Controls are fitted for Standard, Vivid, Positive
+  Film, Retro, and Negative Film. The monotone styles, Bleach Bypass,
+  and Cross Processing are named but not fitted yet: greycard cannot
+  read their settings. A Custom slot or a user mode records
+  its base Image Control and its own settings, so its frames group
+  under the base, and a slot with any setting moved is not fixed.
 - Sony's Picture Profiles are not read, so a frame shot under one may
   still group under its Creative Style.
 - A look fitted under **AgX** lands a little further from the camera
@@ -272,7 +293,6 @@ show it as missing.
 - A fit that would tint greys is not written, and its line says
   "refused: the fit would tint greys it never saw". Fitting from more
   shoots, with neutral things in them, is the way past it.
-- While a run is going, the sheet stays open.
 
 For how the camera match was measured, see
 [camera-match.md](https://github.com/jessolmstead/greycard/blob/master/docs/camera-match.md).

@@ -65,15 +65,26 @@ fn at(app: &App, base: slint::LogicalPosition, f: (f32, f32)) -> (f32, f32) {
     (base.x + p.0, base.y + p.1)
 }
 
+/// Alt held through a [`drag`]: outside the crop, as inside it, a
+/// fresh crop drawn rather than the picture turned.
+fn draw(app: &App, path: &[(f32, f32)]) {
+    let alt: slint::SharedString = slint::platform::Key::Alt.into();
+    app.window()
+        .dispatch_event(slint::platform::WindowEvent::KeyPressed { text: alt.clone() });
+    drag(app, path);
+    app.window()
+        .dispatch_event(slint::platform::WindowEvent::KeyReleased { text: alt });
+}
+
 #[test]
-fn a_drag_outside_the_crop_draws_a_new_one_with_the_right_fractions() {
+fn alt_and_a_drag_outside_the_crop_draws_a_new_one_with_the_right_fractions() {
     let app = window(1);
     let (_state, base) = draw_setup(&app);
     // Well clear of the crop at the middle (0.4 to 0.6 each way),
     // to its near corner and past its far one.
     let press = at(&app, base, (0.05, 0.05));
     let to = at(&app, base, (0.9, 0.85));
-    drag(&app, &[press, to]);
+    draw(&app, &[press, to]);
     assert!(app.get_geo_has_crop());
     let got = (
         app.get_geo_crop_x(),
@@ -98,7 +109,7 @@ fn an_aspect_set_holds_while_a_crop_is_drawn() {
     app.set_aspect_name("1:1".into());
     let press = at(&app, base, (0.05, 0.05));
     let to = at(&app, base, (0.09, 0.45));
-    drag(&app, &[press, to]);
+    draw(&app, &[press, to]);
     assert!(app.get_geo_has_crop());
     let (w, h) = (app.get_geo_crop_w() * SW, app.get_geo_crop_h() * SH);
     assert!((w - h).abs() < 1.0, "{w} by {h} is not square");
@@ -133,6 +144,7 @@ fn a_drag_inside_the_crop_still_moves_it() {
     );
     assert!((app.get_geo_crop_w() - 0.2).abs() < 5e-3);
     assert!((app.get_geo_crop_h() - 0.2).abs() < 5e-3);
+    assert_eq!(app.get_geo_angle(), 0.0, "and the picture not turned");
 }
 
 #[test]
@@ -142,7 +154,7 @@ fn drawing_past_the_anchor_flips_the_rectangle() {
     let press = at(&app, base, (0.2, 0.2));
     let mid = at(&app, base, (0.35, 0.35));
     let past = at(&app, base, (0.05, 0.35));
-    drag(&app, &[press, mid, past]);
+    draw(&app, &[press, mid, past]);
     let got = (
         app.get_geo_crop_x(),
         app.get_geo_crop_y(),
@@ -170,7 +182,7 @@ fn a_press_off_the_picture_is_pulled_onto_it_not_wiped() {
     // and fall back to the whole frame, wiping the one set.
     let press = at(&app, base, (-0.05, -0.05));
     let to = at(&app, base, (0.5, 0.4));
-    drag(&app, &[press, to]);
+    draw(&app, &[press, to]);
     assert!(app.get_geo_has_crop());
     let (w, h) = (app.get_geo_crop_w(), app.get_geo_crop_h());
     assert!(w > 0.3 && w < 0.6 && h > 0.2 && h < 0.5, "{w} by {h}");
@@ -186,7 +198,7 @@ fn a_press_in_a_corner_a_turn_cut_away_is_pulled_onto_the_picture() {
     app.set_geo_angle(3.0);
     let press = at(&app, base, (0.005, 0.005));
     let to = at(&app, base, (0.5, 0.4));
-    drag(&app, &[press, to]);
+    draw(&app, &[press, to]);
     assert!(app.get_geo_has_crop());
     let (w, h) = (app.get_geo_crop_w(), app.get_geo_crop_h());
     assert!(w > 0.0 && h > 0.0 && w < 0.6 && h < 0.5, "{w} by {h}");
@@ -336,6 +348,7 @@ fn a_right_click_outside_the_crop_still_opens_the_frame_menu() {
 fn a_pointer_cancel_mid_draw_clears_the_anchor() {
     let app = window(1);
     let (state, base) = draw_setup(&app);
+    app.set_crop_draw_armed(true);
     let press = at(&app, base, (0.05, 0.05));
     let to = at(&app, base, (0.5, 0.4));
     let button = slint::platform::PointerEventButton::Left;
@@ -365,6 +378,371 @@ fn a_pointer_cancel_mid_draw_clears_the_anchor() {
         state.borrow().develop.crop_draw.is_none(),
         "the cancel let go of the anchor"
     );
+}
+
+/// The window points of an arc about `center` (window pixels), 120
+/// pixels out, from `from` degrees counter-clockwise on the screen
+/// through `by` more, in 5° steps: a drag sweeping `by` about it.
+fn arc(center: (f32, f32), from: f32, by: f32) -> Vec<(f32, f32)> {
+    let steps = (by.abs() / 5.0).ceil() as usize;
+    (0..=steps)
+        .map(|i| {
+            let b = (from + by * i as f32 / steps as f32).to_radians();
+            (center.0 + 120.0 * b.cos(), center.1 - 120.0 * b.sin())
+        })
+        .collect()
+}
+
+/// The middle of the crop on screen, in window pixels, as the
+/// overlay's rectangle has it.
+fn crop_middle(app: &App, base: slint::LogicalPosition) -> (f32, f32) {
+    (
+        base.x + app.get_crop_left() + app.get_crop_width() / 2.0,
+        base.y + app.get_crop_top() + app.get_crop_height() / 2.0,
+    )
+}
+
+/// How far a source point turned on screen, counter-clockwise, about
+/// the plane's middle, from one geometry to the next: what the eye
+/// sees the picture do.
+fn seen_turn(before: &greycard_edit::Geometry, after: &greycard_edit::Geometry) -> f32 {
+    let bearing = |g: &greycard_edit::Geometry| {
+        let (x, y) = g.to_plane((300.0, 100.0), SW, SH);
+        let (pw, ph) = g.plane_size(SW, SH);
+        (-(y - ph / 2.0)).atan2(x - pw / 2.0).to_degrees()
+    };
+    (bearing(after) - bearing(before) + 540.0).rem_euclid(360.0) - 180.0
+}
+
+/// A drag outside the crop with nothing in hand turns the picture by
+/// the angle the pointer sweeps about the crop's middle: counter-
+/// clockwise up, clockwise down, across the bearing's seam behind the
+/// middle (165° to 185°) with no jump, and the way the pointer went
+/// on screen with the frame mirrored or turned a quarter too. The
+/// crop is refitted on the slider's path, and the grid it lays goes
+/// with the release.
+#[test]
+fn a_drag_outside_the_crop_turns_the_picture_by_its_sweep() {
+    for (flip, turns) in [(false, 0), (true, 0), (true, 1), (false, 3)] {
+        for by in [20.0f32, -15.0] {
+            let app = window(1);
+            let (state, base) = draw_setup(&app);
+            app.set_geo_flip(flip);
+            app.set_geo_turns(turns);
+            let before = super::read_geometry(&app);
+            drag(&app, &arc(crop_middle(&app, base), 165.0, by));
+            let after = super::read_geometry(&app);
+            let case = format!("flip {flip}, turns {turns}, by {by}");
+            assert!((after.angle - by).abs() < 0.05, "{case}: {}", after.angle);
+            assert!(
+                (seen_turn(&before, &after) - by).abs() < 0.05,
+                "{case}: seen {}",
+                seen_turn(&before, &after)
+            );
+            assert!(app.get_geo_has_crop(), "{case}: the crop kept");
+            assert!(!app.get_angle_moving(), "{case}: no grid after it");
+            assert!(state.borrow().develop.crop_turn.is_none(), "{case}");
+            assert!(
+                state.borrow().develop.crop_draw.is_none(),
+                "{case}: nothing drawn"
+            );
+        }
+    }
+}
+
+/// The pivot is the crop's middle where the overlay's rectangle has
+/// it, so a crop away from the view's middle turns by the sweep about
+/// its own middle. The rectangle is the render step's, worked out at
+/// any zoom and pan, so the turn reads no zoom or pan of its own.
+#[test]
+fn a_turn_pivots_on_the_crop_where_the_view_shows_it() {
+    let app = window(1);
+    let (_state, base) = draw_setup(&app);
+    crop_at(&app, [0.55, 0.5, 0.2, 0.25]);
+    drag(&app, &arc(crop_middle(&app, base), 150.0, -25.0));
+    assert!(
+        (app.get_geo_angle() + 25.0).abs() < 0.05,
+        "{}",
+        app.get_geo_angle()
+    );
+}
+
+/// A turn stops at the slider's ends, and a drag carried on past one
+/// and back comes back where it left, as the slider's own drag does.
+#[test]
+fn a_turn_stops_at_the_sliders_ends() {
+    let app = window(1);
+    let (_state, base) = draw_setup(&app);
+    let middle = crop_middle(&app, base);
+    drag(&app, &arc(middle, 200.0, 80.0));
+    assert_eq!(app.get_geo_angle(), 45.0);
+    app.set_geo_angle(-40.0);
+    drag(&app, &arc(middle, 200.0, -30.0));
+    assert_eq!(app.get_geo_angle(), -45.0);
+    app.set_geo_angle(0.0);
+    let mut there_and_back = arc(middle, 200.0, 80.0);
+    there_and_back.extend(arc(middle, 280.0, -50.0));
+    drag(&app, &there_and_back);
+    assert!(
+        (app.get_geo_angle() - 30.0).abs() < 0.05,
+        "{}",
+        app.get_geo_angle()
+    );
+}
+
+/// Shift makes a turn a tenth as fine, as it does a slider's drag,
+/// taken or let go in the middle of one.
+#[test]
+fn shift_turns_a_tenth_as_far() {
+    let mut turn = super::Turn::new((0.0, 0.0), (100.0, 0.0), 2.0);
+    let at = |deg: f32| {
+        let b = deg.to_radians();
+        (100.0 * b.cos(), -100.0 * b.sin())
+    };
+    assert!((turn.moved(at(10.0), false) - 12.0).abs() < 1e-4);
+    assert!((turn.moved(at(30.0), true) - 14.0).abs() < 1e-4);
+    assert!((turn.moved(at(20.0), false) - 4.0).abs() < 1e-4);
+    // Through the window, with Shift held.
+    let app = window(1);
+    let (_state, base) = draw_setup(&app);
+    let shift: slint::SharedString = slint::platform::Key::Shift.into();
+    app.window()
+        .dispatch_event(slint::platform::WindowEvent::KeyPressed {
+            text: shift.clone(),
+        });
+    drag(&app, &arc(crop_middle(&app, base), 200.0, 30.0));
+    app.window()
+        .dispatch_event(slint::platform::WindowEvent::KeyReleased { text: shift });
+    assert!(
+        (app.get_geo_angle() - 3.0).abs() < 0.05,
+        "{}",
+        app.get_geo_angle()
+    );
+}
+
+/// Near the crop's middle the pointer turns nothing: the angle holds
+/// while it is there, and where it comes out the bearing is taken
+/// afresh, so passing by the middle to the far side is no half turn.
+#[test]
+fn a_pointer_near_the_middle_turns_nothing() {
+    let at = |deg: f32, r: f32| {
+        let b = deg.to_radians();
+        (r * b.cos(), -r * b.sin())
+    };
+    let mut turn = super::Turn::new((0.0, 0.0), at(0.0, 100.0), 0.0);
+    assert!((turn.moved(at(10.0, 100.0), false) - 10.0).abs() < 1e-4);
+    // In past the middle, a few pixels off it, and out on the far side.
+    assert!((turn.moved(at(10.0, 20.0), false) - 10.0).abs() < 1e-4);
+    assert!((turn.moved(at(190.0, 5.0), false) - 10.0).abs() < 1e-4);
+    assert!((turn.moved(at(170.0, 100.0), false) - 10.0).abs() < 1e-4);
+    // And on from there by its sweep.
+    assert!((turn.moved(at(180.0, 100.0), false) - 20.0).abs() < 1e-4);
+    // Pressed near the middle: the turn starts where the pointer leaves.
+    let mut turn = super::Turn::new((0.0, 0.0), at(0.0, 10.0), 5.0);
+    assert!((turn.moved(at(90.0, 100.0), false) - 5.0).abs() < 1e-4);
+    assert!((turn.moved(at(80.0, 100.0), false) + 5.0).abs() < 1e-4);
+}
+
+/// A window with `count` frames, the first open over a source of `SW`
+/// by `SH` at zoom 1, on the Crop tab in crop mode with a small crop
+/// at the middle, and the viewport's top left.
+fn turn_setup(
+    count: usize,
+) -> (
+    App,
+    Rc<crate::Shared>,
+    Rc<crate::worker::Worker>,
+    slint::LogicalPosition,
+) {
+    let app = window(count);
+    let (state, worker) = crate::testing::state_for(&app, crate::testing::folder(count));
+    app.invoke_select(0);
+    {
+        let mut st = state.borrow_mut();
+        st.develop.source_size = (SW as u32, SH as u32);
+        st.develop.shown_size = (SW as u32, SH as u32);
+        st.develop.shown_turn = Some((0, crate::panel::edit::current_turn(&st)));
+        st.develop.zoom = 1.0;
+    }
+    app.set_panel_tab("Crop".into());
+    app.set_crop_mode(true);
+    crop_at(&app, [0.4, 0.4, 0.2, 0.2]);
+    let base = ElementHandle::find_by_element_type_name(&app, "Viewport")
+        .next()
+        .expect("the viewport is on screen")
+        .absolute_position();
+    (app, state, worker, base)
+}
+
+/// A left press at `path[0]` and a move through the rest, not let go.
+fn press_through(app: &App, path: &[(f32, f32)]) {
+    use slint::platform::{PointerEventButton, WindowEvent};
+    let p = |q: (f32, f32)| slint::LogicalPosition::new(q.0, q.1);
+    app.window().dispatch_event(WindowEvent::PointerMoved {
+        position: p(path[0]),
+    });
+    app.window().dispatch_event(WindowEvent::PointerPressed {
+        position: p(path[0]),
+        button: PointerEventButton::Left,
+    });
+    for &q in &path[1..] {
+        app.window()
+            .dispatch_event(WindowEvent::PointerMoved { position: p(q) });
+    }
+}
+
+fn release_at(app: &App, q: (f32, f32)) {
+    app.window()
+        .dispatch_event(slint::platform::WindowEvent::PointerReleased {
+            position: slint::LogicalPosition::new(q.0, q.1),
+            button: slint::platform::PointerEventButton::Left,
+        });
+}
+
+/// Culling entered in the middle of a turn puts the turn down with
+/// the other tools, the grid and the hold with it: the release after
+/// it neither ends culling nor turns anything.
+#[test]
+fn culling_entered_mid_turn_puts_the_turn_down() {
+    let (app, state, _worker, base) = turn_setup(1);
+    let path = arc(crop_middle(&app, base), 200.0, -10.0);
+    press_through(&app, &path);
+    assert!(state.borrow().develop.crop_turn.is_some(), "turning");
+    {
+        let mut st = state.borrow_mut();
+        crate::panel::cull::enter_developed(&mut st, &app);
+    }
+    {
+        let st = state.borrow();
+        assert!(st.develop.crop_turn.is_none(), "put down");
+        assert!(st.culling.developed.is_some(), "in culling");
+    }
+    assert!(!app.get_angle_moving(), "no grid");
+    assert!(!app.global::<crate::SliderHold>().get_held(), "no hold");
+    release_at(&app, *path.last().unwrap());
+    assert!(
+        state.borrow().culling.developed.is_some(),
+        "the release did not leave culling"
+    );
+}
+
+/// Another frame opened in the middle of a turn (an arrow key with the
+/// button held) puts the turn down: the moves after it set nothing on
+/// the new frame.
+#[test]
+fn another_frame_opened_mid_turn_puts_the_turn_down() {
+    let (app, state, _worker, base) = turn_setup(2);
+    let middle = crop_middle(&app, base);
+    press_through(&app, &arc(middle, 200.0, -10.0));
+    assert!((app.get_geo_angle() + 10.0).abs() < 0.05, "turned first");
+    app.invoke_select(1);
+    assert!(state.borrow().develop.crop_turn.is_none(), "put down");
+    assert!(!app.get_angle_moving());
+    assert_eq!(app.get_geo_angle(), 0.0, "the new frame's own angle");
+    let on = arc(middle, 190.0, -20.0);
+    for &q in &on {
+        app.window()
+            .dispatch_event(slint::platform::WindowEvent::PointerMoved {
+                position: slint::LogicalPosition::new(q.0, q.1),
+            });
+    }
+    release_at(&app, *on.last().unwrap());
+    assert_eq!(app.get_geo_angle(), 0.0, "nothing set on the new frame");
+}
+
+/// A turn is one step in the history however long it rests on the
+/// way, named as the Angle slider's step is ("Straighten"), and the
+/// grid lies over the crop while it moves.
+#[test]
+fn a_turn_is_one_step_named_as_the_angles() {
+    use slint::platform::{PointerEventButton, WindowEvent};
+    let (app, state, _worker, base) = turn_setup(1);
+    rest();
+    let steps = state.borrow().sidecars[0].history.len();
+    let path = arc(crop_middle(&app, base), 200.0, -12.0);
+    let p = |i: usize| slint::LogicalPosition::new(path[i].0, path[i].1);
+    let button = PointerEventButton::Left;
+    app.window()
+        .dispatch_event(WindowEvent::PointerMoved { position: p(0) });
+    app.window().dispatch_event(WindowEvent::PointerPressed {
+        position: p(0),
+        button,
+    });
+    for i in 1..path.len() {
+        app.window()
+            .dispatch_event(WindowEvent::PointerMoved { position: p(i) });
+        assert!(app.get_angle_moving(), "the grid while it moves");
+        rest();
+        assert_eq!(
+            state.borrow().sidecars[0].history.len(),
+            steps,
+            "no step while it is held"
+        );
+    }
+    app.window().dispatch_event(WindowEvent::PointerReleased {
+        position: p(path.len() - 1),
+        button,
+    });
+    assert!(!app.get_angle_moving(), "the grid goes at the release");
+    rest();
+    let st = state.borrow();
+    let line = &st.sidecars[0];
+    assert_eq!(line.history.len(), steps + 1, "one step");
+    assert!((line.current().geometry.angle + 12.0).abs() < 0.05);
+    let said = greycard_edit::history::describe_step(
+        line.history.last().expect("the step before").edit(),
+        line.current(),
+        line.current_label(),
+        &line.snapshots,
+    );
+    assert_eq!(said, "Straighten -12.0°");
+}
+
+/// With Draw in hand a drag outside draws a crop, and with the level
+/// in hand it draws the level's line, as before: neither turns the
+/// picture by the sweep.
+#[test]
+fn draw_or_the_level_in_hand_keeps_a_drag_outside_as_it_was() {
+    let app = window(1);
+    let (state, base) = draw_setup(&app);
+    app.set_crop_draw_armed(true);
+    drag(
+        &app,
+        &[at(&app, base, (0.05, 0.05)), at(&app, base, (0.3, 0.25))],
+    );
+    crop_is(&app, [0.05, 0.05, 0.25, 0.2]);
+    assert_eq!(app.get_geo_angle(), 0.0, "Draw: not turned");
+    // The level: a line 3° up from the left levels the picture by -3°,
+    // where a sweep about the crop's middle would have said otherwise.
+    app.set_level_mode(true);
+    let from = at(&app, base, (0.05, 0.1));
+    let to = (from.0 + 200.0, from.1 - 200.0 * 3f32.to_radians().tan());
+    drag(
+        &app,
+        &[from, ((from.0 + to.0) / 2.0, (from.1 + to.1) / 2.0), to],
+    );
+    assert!(
+        (app.get_geo_angle() + 3.0).abs() < 0.05,
+        "{}",
+        app.get_geo_angle()
+    );
+    assert!(!app.get_level_mode(), "the level put down");
+    assert!(state.borrow().develop.crop_turn.is_none());
+}
+
+/// A click outside the crop that never drags turns nothing and takes
+/// no hold: it zooms, as before (`a_plain_click_outside_the_crop_still_zooms`).
+#[test]
+fn a_click_outside_the_crop_turns_nothing() {
+    let app = window(1);
+    let (state, base) = draw_setup(&app);
+    let p = at(&app, base, (0.1, 0.1));
+    crate::testing::click(&app, p.0, p.1);
+    assert_eq!(app.get_geo_angle(), 0.0);
+    assert!(!app.get_angle_moving());
+    assert!(!app.global::<crate::SliderHold>().get_held());
+    assert!(state.borrow().develop.crop_turn.is_none());
+    crop_is(&app, [0.4, 0.4, 0.2, 0.2]);
 }
 
 /// The crop set to `c` (fractions of the plane) and the overlay's
@@ -709,9 +1087,47 @@ fn pick(app: &App, name: &str) {
     app.invoke_geometry_changed();
 }
 
-/// The Portrait switch, clicked where it is drawn.
+/// The orientation button, clicked where it is drawn: the crop stood
+/// up, or laid down. Greyed, the click does nothing.
 fn click_portrait(app: &App) {
-    crate::testing::click_switch_by_id(app, "CropSection::portrait-toggle");
+    crate::testing::click_id(app, "CropSection::portrait-toggle");
+}
+
+/// The pointer resting on the orientation button: the window's tip
+/// then.
+fn orientation_tip(app: &App) -> String {
+    use slint::platform::WindowEvent;
+    crate::testing::settle(app);
+    let (at, size) = crate::testing::by_id(app, "CropSection::portrait-toggle");
+    let middle = slint::LogicalPosition::new(at.x + size.width / 2.0, at.y + size.height / 2.0);
+    app.window()
+        .dispatch_event(WindowEvent::PointerMoved { position: middle });
+    slint::platform::update_timers_and_animations();
+    i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(800));
+    slint::platform::update_timers_and_animations();
+    let tip = app.get_tip_text().to_string();
+    app.window().dispatch_event(WindowEvent::PointerMoved {
+        position: slint::LogicalPosition::new(0.0, 0.0),
+    });
+    slint::platform::update_timers_and_animations();
+    tip
+}
+
+/// The orientation button takes the keys: clicked, it holds the focus,
+/// and Space or Return flips it as a click does.
+#[test]
+fn the_orientation_button_is_flipped_from_the_keys() {
+    let app = window(1);
+    let (_state, _worker) = retouch_state(&app);
+    app.set_panel_tab("Crop".into());
+    pick(&app, "3:2");
+    assert!(!app.get_portrait());
+    click_portrait(&app);
+    assert!(app.get_portrait(), "the click stood it up");
+    crate::testing::press(&app, " ");
+    assert!(!app.get_portrait(), "Space laid it down");
+    crate::testing::press(&app, slint::platform::Key::Return);
+    assert!(app.get_portrait(), "Return stood it up");
 }
 
 /// A frame shot on end, 4000 by 6000 as it is developed: a named
@@ -944,6 +1360,19 @@ fn a_tall_develop_shows_a_tall_crop_outline_on_screen() {
         h > 0.0 && (w / h - 1.5).abs() < 1e-2,
         "{w} by {h} on screen"
     );
+    // The Navigator previews the crop: the same 3:2 box, in fractions
+    // of the 4000 by 6000 picture, inside it.
+    let (x, y, nw, nh) = (
+        app.get_nav_crop_x(),
+        app.get_nav_crop_y(),
+        app.get_nav_crop_w(),
+        app.get_nav_crop_h(),
+    );
+    assert!(
+        ((nw * 4000.0) / (nh * 6000.0) - 1.5).abs() < 1e-2,
+        "{x} {y} {nw} {nh}"
+    );
+    assert!(x >= -1e-4 && y >= -1e-4 && x + nw <= 1.0001 && y + nh <= 1.0001);
 }
 
 /// The Portrait switch says whether the crop is tall, under
@@ -1604,6 +2033,50 @@ fn straighten_levels_the_dominant_line_once() {
     assert_eq!(app.get_geo_angle(), 0.0);
 }
 
+/// A search that panics on its thread lets Auto level go: a press
+/// while a search holds it does nothing, and the next press after the
+/// panic levels the frame.
+#[test]
+fn a_search_that_panics_leaves_auto_level_working() {
+    let app = window(1);
+    let (state, _worker) = crate::testing::state_for(&app, crate::testing::folder(1));
+    app.invoke_select(0);
+    let (w, h) = (600usize, 400usize);
+    {
+        let mut st = state.borrow_mut();
+        st.develop.source_size = (w as u32, h as u32);
+        st.develop.shown_size = (w as u32, h as u32);
+        st.develop.shown_turn = Some((0, crate::panel::edit::current_turn(&st)));
+    }
+    let (s, c) = 3.0f32.to_radians().sin_cos();
+    let picture: Vec<[f32; 3]> = (0..w * h)
+        .map(|i| {
+            let (x, y) = ((i % w) as f32 - 300.0, (i / w) as f32 - 200.0);
+            let v = 0.05 + 0.35 / (1.0 + (-(x * s + y * c) / 0.7).exp());
+            [v; 3]
+        })
+        .collect();
+    let press = || {
+        super::STRAIGHTEN_PICTURE.with(|p| *p.borrow_mut() = Some((picture.clone(), w)));
+        app.invoke_straightened();
+    };
+    super::STRAIGHTEN_PICTURE.with(|p| *p.borrow_mut() = Some((picture.clone(), w)));
+    let read = super::straighten_read(&state.borrow()).expect("a picture to read");
+    let busy = super::Straightening::take().expect("no search under way");
+    // Held: a press waits.
+    press();
+    assert_eq!(app.get_geo_angle(), 0.0);
+    super::STRAIGHTEN_PICTURE.with(|p| p.borrow_mut().take());
+    let searched = std::thread::spawn(move || {
+        let _land = super::straighten_job(busy, read, |_| panic!("the search failed"));
+    })
+    .join();
+    assert!(searched.is_err(), "the search panicked");
+    press();
+    let angle = app.get_geo_angle();
+    assert!((angle + 3.0).abs() < 0.1, "the next press levels: {angle}");
+}
+
 /// Under a keystone a line's angle on the screen depends on where
 /// it is: Straighten levels the line where it lies, a quarter of
 /// the way down here, not a line through the middle.
@@ -1648,13 +2121,102 @@ fn straighten_levels_the_line_where_it_lies() {
     assert!((app.get_geo_angle() - first).abs() < 0.1);
 }
 
-/// A crop the view's whole width has its side handles at the
-/// view's edges, where the Hide panel arrows sit, and one its whole
-/// height its bottom handle under the strip's: with the crop in
-/// hand the arrows move off them, so a press there is the handle's,
-/// and the arrow still works where it went.
+/// Auto perspective reads the picture's upright and level lines and
+/// sets what made them lean: a facade's uprights and courses drawn
+/// through a turn of 2 and a vertical tilt of 12 stand true again. A
+/// second press changes nothing, and a picture with no lines sets
+/// nothing and says so.
 #[test]
-fn a_crops_edge_handles_are_not_under_the_edge_arrows() {
+fn auto_perspective_stands_a_facade_up() {
+    let app = window(1);
+    let (state, _worker) = crate::testing::state_for(&app, crate::testing::folder(1));
+    app.invoke_select(0);
+    let (w, h) = (600usize, 400usize);
+    {
+        let mut st = state.borrow_mut();
+        st.develop.source_size = (w as u32, h as u32);
+        st.develop.shown_size = (w as u32, h as u32);
+        st.develop.shown_turn = Some((0, crate::panel::edit::current_turn(&st)));
+    }
+    let leaning = greycard_edit::geometry::Geometry {
+        angle: 2.0,
+        vertical: 12.0,
+        ..Default::default()
+    };
+    let (fw, fh) = (w as f32, h as f32);
+    // Lines straight on the plane, taken to the source.
+    let mut lines = Vec::new();
+    for x in [90.0, 210.0, 390.0, 510.0] {
+        lines.push([(x, 20.0), (x, 380.0)]);
+    }
+    for y in [60.0, 200.0, 340.0] {
+        lines.push([(20.0, y), (580.0, y)]);
+    }
+    let lines: Vec<[(f32, f32); 2]> = lines
+        .iter()
+        .map(|l| l.map(|p| leaning.to_source(p, fw, fh)))
+        .collect();
+    // Dark bars three pixels wide on a light ground.
+    let picture: Vec<[f32; 3]> = (0..w * h)
+        .map(|i| {
+            let (x, y) = ((i % w) as f32, (i / w) as f32);
+            let mut v = 0.6f32;
+            for [(x0, y0), (x1, y1)] in &lines {
+                let (dx, dy) = (x1 - x0, y1 - y0);
+                let t = (((x - x0) * dx + (y - y0) * dy) / (dx * dx + dy * dy)).clamp(0.0, 1.0);
+                let d = (x - x0 - t * dx).hypot(y - y0 - t * dy);
+                v -= 0.5 / (1.0 + ((d - 1.5) / 0.4).exp());
+            }
+            [v.max(0.02); 3]
+        })
+        .collect();
+    let wait = || {
+        i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(
+            crate::panel::edit::SAVE_MS + 100,
+        ))
+    };
+    wait();
+    let steps = state.borrow().sidecars[0].history.len();
+    let press = |picture: Vec<[f32; 3]>| {
+        super::STRAIGHTEN_PICTURE.with(|p| *p.borrow_mut() = Some((picture, w)));
+        app.invoke_perspective_auto();
+        wait();
+    };
+    press(picture.clone());
+    let got = [
+        app.get_geo_angle(),
+        app.get_geo_vertical(),
+        app.get_geo_horizontal(),
+        app.get_geo_shear(),
+    ];
+    for (got, want) in got.iter().zip([2.0, 12.0, 0.0, 0.0]) {
+        assert!((got - want).abs() < 0.3, "{got:?}, not {want}");
+    }
+    // The uprights stand on one plane x, end to end.
+    let geometry = super::read_geometry(&app);
+    for [a, b] in &lines[..4] {
+        let (a, b) = (geometry.to_plane(*a, fw, fh), geometry.to_plane(*b, fw, fh));
+        assert!((a.0 - b.0).abs() < 1.5, "{a:?} {b:?}");
+    }
+    assert_eq!(state.borrow().sidecars[0].history.len(), steps + 1);
+    press(picture);
+    assert_eq!(state.borrow().sidecars[0].history.len(), steps + 1);
+    app.invoke_undo();
+    assert_eq!(app.get_geo_vertical(), 0.0);
+    press(vec![[0.2; 3]; w * h]);
+    assert_eq!(app.get_geo_vertical(), 0.0);
+    assert!(
+        app.get_status().starts_with("perspective not set"),
+        "{}",
+        app.get_status()
+    );
+}
+
+/// A crop the view's whole width has its side handles at the view's
+/// edges, and one its whole height its bottom handle over the strip's
+/// bar. Nothing lies over them, so a press there is the handle's.
+#[test]
+fn a_crops_edge_handles_take_their_presses() {
     let app = window(1);
     let (_state, _worker) = retouch_state(&app);
     let view = ElementHandle::find_by_element_type_name(&app, "Viewport")
@@ -1677,13 +2239,10 @@ fn a_crops_edge_handles_are_not_under_the_edge_arrows() {
         crate::testing::click(&app, x, mid);
         assert_eq!(*pressed.borrow(), [id], "the side handle at {x}");
     }
-    assert!(!app.get_right_hidden());
-    let (at, arrow) = crate::testing::by_id(&app, "App::right-arrow");
-    crate::testing::click(&app, at.x + arrow.width / 2.0, at.y + arrow.height / 2.0);
-    assert!(app.get_right_hidden(), "the arrow, moved, still works");
-    // A crop the view's whole height: its bottom handle is under
-    // the strip's arrow, which moves along the foot the same way.
-    app.set_right_hidden(false);
+    assert!(!app.get_left_hidden());
+    // A crop the view's whole height: its bottom handle is unobstructed
+    // because the filmstrip collapse control sits in StripBar (and the
+    // expand handle sits below the viewport).
     app.set_crop_left(size.width / 2.0 - 100.0);
     app.set_crop_top(0.0);
     app.set_crop_width(200.0);
@@ -1692,12 +2251,10 @@ fn a_crops_edge_handles_are_not_under_the_edge_arrows() {
     crate::testing::click(&app, base.x + size.width / 2.0, base.y + size.height - 5.0);
     assert_eq!(*pressed.borrow(), [5], "the bottom handle");
     assert!(!app.get_strip_hidden());
-    let (at, arrow) = crate::testing::by_id(&app, "App::strip-arrow");
-    crate::testing::click(&app, at.x + arrow.width / 2.0, at.y + arrow.height / 2.0);
-    assert!(
-        app.get_strip_hidden(),
-        "the strip's arrow, moved, still works"
-    );
+    crate::testing::click_id(&app, "StripBar::strip-collapse");
+    assert!(app.get_strip_hidden(), "the strip bar hides the strip");
+    crate::testing::click_id(&app, "App::bottom-strip");
+    assert!(!app.get_strip_hidden(), "the bottom handle restores it");
 }
 
 /// One frame of a 4:3 source, sidecars written, in the Crop tab
@@ -1710,7 +2267,7 @@ fn four_three(
     App,
     Rc<crate::Shared>,
     std::path::PathBuf,
-    std::path::PathBuf,
+    crate::testing::Scratch,
 ) {
     let dir = crate::testing::scratch_dir(name);
     let raw = dir.join("P1010001.ORF");
@@ -1912,7 +2469,7 @@ fn a_late_fit_due_on_one_frame_is_not_made_on_another() {
     app.invoke_select(0);
     press_crop(&app);
     assert!(state.borrow().develop.crop_fit_due.is_some());
-    app.invoke_cull_toggled();
+    crate::testing::cull_toggled(&app);
     app.invoke_select(1);
     app.invoke_cull_leave();
     assert_eq!(state.borrow().current, Some(1));
@@ -2052,6 +2609,33 @@ fn a_turn_slider_set_lays_the_grid_until_it_rests() {
     }
 }
 
+/// The Strength slider shows the frame's strength; the wheel sets the
+/// geometry's and lays the grid until the slider rests, and Reset all
+/// puts it back at full.
+#[test]
+fn the_strength_slider_sets_the_geometry_and_lays_the_grid() {
+    use greycard_edit::geometry::FULL_STRENGTH;
+    let (app, _state, _worker) = crop_tab();
+    let mut g = super::read_geometry(&app);
+    assert_eq!(g.strength, FULL_STRENGTH, "a new edit's");
+    g.vertical = 15.0;
+    g.strength = 50.0;
+    super::show_geometry(&g, &app);
+    assert_eq!(app.get_geo_strength(), 50.0);
+    let id = "PerspectiveSection::strength";
+    wheel(&app, id, App::get_geo_strength);
+    assert_eq!(grids(&app), 1, "the grid while it moves");
+    let read = super::read_geometry(&app);
+    assert!(
+        read.strength > 50.0 && read.strength <= FULL_STRENGTH && read.vertical == 15.0,
+        "{read:?}"
+    );
+    wait(2500);
+    assert_eq!(grids(&app), 0, "the grid goes when it rests");
+    app.invoke_geometry_reset();
+    assert_eq!(super::read_geometry(&app).strength, FULL_STRENGTH);
+}
+
 /// One perspective slider resting while another still moves leaves
 /// the grid on; it goes when both rest.
 #[test]
@@ -2176,91 +2760,19 @@ fn a_turn_slider_dropped_mid_move_leaves_no_grid() {
     }
 }
 
-/// A drag of the crop's bottom handle down past the strip's arrow
-/// leaves the arrow where it was until the handle is let go: the
-/// arrow steps off the handles by where the crop is, and read live
-/// it hopped aside and back each time the moving edge crossed its
-/// band. Once the handle is down, it steps off as before.
-#[test]
-fn the_strip_arrow_stays_put_while_a_crop_handle_is_held() {
-    use slint::platform::{PointerEventButton, WindowEvent};
-    let app = window(1);
-    let (_state, _worker) = retouch_state(&app);
-    let view = ElementHandle::find_by_element_type_name(&app, "Viewport")
-        .next()
-        .expect("the viewport is on screen");
-    let (base, size) = (view.absolute_position(), view.size());
-    app.set_crop_mode(true);
-    app.set_crop_left(size.width / 2.0 - 100.0);
-    app.set_crop_top(0.0);
-    app.set_crop_width(200.0);
-    let start = size.height - 100.0;
-    app.set_crop_height(start);
-    // The crop follows the handle, as the render step would set it.
-    {
-        let weak = app.as_weak();
-        app.on_crop_dragged(move |i, _dx, dy| {
-            assert_eq!(i, 5, "the bottom handle is the one dragged");
-            let app = weak.upgrade().unwrap();
-            app.set_crop_height((start + dy).min(size.height));
-        });
-    }
-    app.on_crop_pressed(|_| {});
-    app.on_crop_released(|| {});
-    let arrow_x = || {
-        ElementHandle::find_by_element_id(&app, "App::strip-arrow")
-            .next()
-            .expect("the strip's arrow is on screen")
-            .absolute_position()
-            .x
-    };
-    let rest = arrow_x();
-    let x = base.x + size.width / 2.0;
-    let at = |y: f32| slint::LogicalPosition::new(x, base.y + y);
-    let button = PointerEventButton::Left;
-    app.window().dispatch_event(WindowEvent::PointerMoved {
-        position: at(start),
-    });
-    app.window().dispatch_event(WindowEvent::PointerPressed {
-        position: at(start),
-        button,
-    });
-    // Down past the foot and back up over it, through the band where
-    // the arrow steps aside, a few pixels at a time.
-    let mut path: Vec<f32> = (0..=30).map(|k| start + 4.0 * k as f32).collect();
-    path.extend((0..=20).map(|k| size.height + 20.0 - 4.0 * k as f32));
-    path.extend((0..=10).map(|k| size.height - 60.0 + 6.0 * k as f32));
-    for &y in &path {
-        app.window()
-            .dispatch_event(WindowEvent::PointerMoved { position: at(y) });
-        assert_eq!(arrow_x(), rest, "the arrow held still at y {y}");
-    }
-    let last = *path.last().unwrap();
-    app.window().dispatch_event(WindowEvent::PointerReleased {
-        position: at(last),
-        button,
-    });
-    assert!(
-        (app.get_crop_height() - size.height).abs() < 1.0,
-        "the drag ended at the foot"
-    );
-    assert_ne!(arrow_x(), rest, "let go, the arrow steps off the handle");
-}
-
 /// The handles taken away mid-drag, by the camera's JPEG standing in
-/// or by the Original key, end the drag as a release would: the
-/// held handle is gone and hears no release, and the arrows were
-/// left reading the crop at the press for good. With the handles
-/// back, the strip's arrow steps off the crop as it stands.
+/// or by the Original key, end the drag as a release would: the held
+/// handle is gone and hears no release, so the drop is said once, with
+/// the handles, and nothing is left waiting on it.
 #[test]
-fn a_crop_drag_the_camera_jpeg_ends_lets_the_arrows_go() {
+fn a_crop_drag_the_camera_jpeg_ends_is_dropped_once() {
     handles_leave_mid_drag("placeholder");
 }
 
-/// [`a_crop_drag_the_camera_jpeg_ends_lets_the_arrows_go`] under the
+/// [`a_crop_drag_the_camera_jpeg_ends_is_dropped_once`] under the
 /// Original key.
 #[test]
-fn a_crop_drag_the_original_ends_lets_the_arrows_go() {
+fn a_crop_drag_the_original_ends_is_dropped_once() {
     handles_leave_mid_drag("original");
 }
 
@@ -2289,14 +2801,6 @@ fn handles_leave_mid_drag(trigger: &str) {
         app.on_crop_released(move || *released.borrow_mut() += 1);
     }
     app.on_crop_dragged(|_, _, _| {});
-    let arrow_x = || {
-        ElementHandle::find_by_element_id(&app, "App::strip-arrow")
-            .next()
-            .expect("the strip's arrow is on screen")
-            .absolute_position()
-            .x
-    };
-    let rest = arrow_x();
     let gone = |on: bool| match trigger {
         "placeholder" => app.set_placeholder(on),
         _ => app.set_original_on(on),
@@ -2322,13 +2826,6 @@ fn handles_leave_mid_drag(trigger: &str) {
         *released.borrow(),
         1,
         "{trigger}: the drag ended once, with the handles"
-    );
-    // The crop's foot onto the strip's arrow: it steps aside.
-    app.set_crop_height(size.height);
-    assert_ne!(
-        arrow_x(),
-        rest,
-        "{trigger}: the arrow reads the crop as it stands"
     );
 }
 
@@ -2596,42 +3093,33 @@ fn an_undo_across_a_crop_over_a_fill_develops() {
     assert_eq!(generation(&state), before + 2);
 }
 
-/// The Portrait switch says what a click turns the picked ratio into,
-/// by the ratio: wide to tall when off, and back when on.
+/// The orientation button says what a click turns the picked ratio
+/// into, by the ratio, and under Free and 1:1 it is greyed and says
+/// why.
 #[test]
-fn the_portrait_switch_says_what_it_does() {
+fn the_orientation_row_says_what_it_does() {
     let app = window(1);
     let (_state, _worker) = retouch_state(&app);
     app.set_panel_tab("Crop".into());
-    let tip = |app: &App| {
-        crate::testing::by_id(app, "CropSection::portrait-toggle");
-        i_slint_backend_testing::ElementHandle::find_by_element_id(
-            app,
-            "CropSection::portrait-toggle",
-        )
-        .next()
-        .and_then(|e| e.accessible_description())
-        .unwrap_or_default()
-        .to_string()
-    };
+    let tip = orientation_tip;
     pick(&app, "Free");
-    assert_eq!(tip(&app), "Pick a ratio to turn it upright.");
+    assert_eq!(tip(&app), "Pick a ratio to turn it upright");
     pick(&app, "1:1");
     assert!(
         !app.get_portrait_live(),
         "a square is the same either way up"
     );
-    assert_eq!(tip(&app), "A square is the same either way up.");
+    assert_eq!(tip(&app), "A square is the same either way up");
     pick(&app, "5:4");
-    assert_eq!(tip(&app), "Stands 5:4 up as 4:5.");
+    assert_eq!(tip(&app), "Stands 5:4 up as 4:5");
     click_portrait(&app);
-    assert_eq!(tip(&app), "Lays 4:5 down as 5:4.");
+    assert_eq!(tip(&app), "Lays 4:5 down as 5:4");
     pick(&app, "7:5");
-    assert_eq!(tip(&app), "Lays 5:7 down as 7:5.");
+    assert_eq!(tip(&app), "Lays 5:7 down as 7:5");
     click_portrait(&app);
-    assert_eq!(tip(&app), "Stands 7:5 up as 5:7.");
+    assert_eq!(tip(&app), "Stands 7:5 up as 5:7");
     pick(&app, "Custom");
-    assert_eq!(tip(&app), "Stands the crop up, or lays it down.");
+    assert_eq!(tip(&app), "Stands the crop up, or lays it down");
 }
 
 /// Under 1:1 the switch is greyed, so a flag left on there said
@@ -2997,4 +3485,58 @@ fn reset_all_turns_the_switch_off() {
         super::read_geometry(&app),
         greycard_edit::Geometry::default()
     );
+}
+
+/// A list in the panel keeps no keys once it closes: after a pick, or
+/// Escape, a digit is not the list's letter, Space does not open it
+/// again and an arrow steps the frame.
+#[test]
+fn the_panels_lists_hand_the_keys_back() {
+    use slint::platform::Key;
+    use std::cell::Cell;
+    let app = window(3);
+    app.window()
+        .set_size(slint::LogicalSize::new(1500.0, 1200.0));
+    let (_state, _worker) = crate::testing::state_for(&app, crate::testing::folder(3));
+    super::show_aspects(&app, &[]);
+    app.set_panel_tab("Crop".into());
+    let steps = Rc::new(Cell::new(0));
+    let counted = steps.clone();
+    app.on_step(move |by, _| counted.set(counted.get() + by));
+    let after_the_list = || {
+        i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(20));
+        slint::platform::update_timers_and_animations();
+    };
+    let list_up = || crate::testing::count_labeled(&app, "16:9");
+
+    // A pick from the keys.
+    crate::testing::click_id(&app, "CropSection::aspect-box");
+    assert_eq!(list_up(), 1, "the list is up");
+    crate::testing::press(&app, Key::DownArrow);
+    crate::testing::press(&app, Key::Return);
+    after_the_list();
+    assert_eq!(list_up(), 0, "the list is away");
+    let picked = app.get_aspect_name();
+    assert_ne!(picked, "Free", "a row was picked");
+    crate::testing::press(&app, "1");
+    crate::testing::press(&app, "5");
+    assert_eq!(app.get_aspect_name(), picked, "a digit picks no aspect");
+    crate::testing::press(&app, " ");
+    crate::testing::press(&app, Key::Return);
+    assert_eq!(list_up(), 0, "Space and Return are not the list's");
+    crate::testing::press(&app, Key::RightArrow);
+    assert_eq!(steps.get(), 1, "Right is the window's");
+
+    // Put away with Escape: the same.
+    crate::testing::click_id(&app, "CropSection::aspect-box");
+    assert_eq!(list_up(), 1, "the list is up");
+    crate::testing::press(&app, Key::Escape);
+    after_the_list();
+    assert_eq!(list_up(), 0, "the list is away");
+    crate::testing::press(&app, "1");
+    assert_eq!(app.get_aspect_name(), picked, "a digit picks no aspect");
+    crate::testing::press(&app, " ");
+    assert_eq!(list_up(), 0, "Space is not the list's");
+    crate::testing::press(&app, Key::RightArrow);
+    assert_eq!(steps.get(), 2, "Right is the window's");
 }

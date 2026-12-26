@@ -2,15 +2,16 @@
 // location, typed in the window and written to every frame chosen, as
 // a rating key writes its stars (`panel/words.rs`).
 
-import { LineEdit } from "std-widgets.slint";
+
 import { Theme } from "../theme.slint";
 import { KeywordChip, FrameTexts, FrameMarks } from "../structs.slint";
-import { Section, Typing, Folds } from "../controls.slint";
+import { Section, Typing, Folds, TextField } from "../controls.slint";
 
 // A keyword on the selection: the word, and a cross that takes it off
 // every frame. One that only some of the frames carry is dimmed, and
 // a click on its word puts it on the rest.
 component WordChip inherits Rectangle {
+    // The word as it reads (`KeywordChip::shown`).
     in property <string> word;
     in property <bool> all;
     callback removed();
@@ -72,7 +73,7 @@ component WordChip inherits Rectangle {
 // frames say and gives the keys back, so the next 1 to 5 is a rating
 // again. One line: a line feed pasted is a space (Slint's own), and a
 // caption read from a file keeps its lines until it is typed over.
-component WordField inherits LineEdit {
+component WordField inherits TextField {
     /// What the frames chosen say, which Esc puts back.
     in property <string> shown;
     in property <bool> mixed;
@@ -120,6 +121,10 @@ export component MetaSection inherits Section {
     /// which of them differ.
     in property <FrameTexts> frame-texts;
     in property <FrameMarks> frame-texts-mixed;
+    /// Where the frames chosen were taken, in words: read-only, set by
+    /// a geotag or Paste position; empty for none, Mixed where two
+    /// differ.
+    in property <string> frame-position;
     /// The fields' texts and which were typed in since they were last
     /// put out or sent; the window's own, so a click on a frame can
     /// send them first (`commit-texts` in app.slint).
@@ -141,7 +146,6 @@ export component MetaSection inherits Section {
     callback focus-keys();
 
     title: @tr("METADATA");
-    icon: @image-url("../icons/pencil.svg");
     collapsed <=> root.collapsed-metadata;
 
     // The completion `i` or, below zero, what is typed: put on and
@@ -167,7 +171,7 @@ export component MetaSection inherits Section {
         dirty <=> root.texts-dirty.title;
         shown: root.frame-texts.title;
         mixed: root.frame-texts-mixed.title;
-        accessible-label: @tr("Frame title");
+        name: @tr("Frame title");
         enabled: root.frame-meta-on;
         sent(t) => { root.text-edited(0, t); }
         focus-keys => { root.focus-keys(); }
@@ -180,7 +184,7 @@ export component MetaSection inherits Section {
         dirty <=> root.texts-dirty.caption;
         shown: root.frame-texts.caption;
         mixed: root.frame-texts-mixed.caption;
-        accessible-label: @tr("Caption");
+        name: @tr("Caption");
         enabled: root.frame-meta-on;
         sent(t) => { root.text-edited(1, t); }
         focus-keys => { root.focus-keys(); }
@@ -206,17 +210,17 @@ export component MetaSection inherits Section {
             height: self.preferred-height;
             spacing: Theme.space-1;
             for chip in root.frame-keywords: WordChip {
-                word: chip.word;
+                word: chip.shown;
                 all: chip.all;
                 removed => { root.keyword-removed(chip.word); root.focus-keys(); }
                 spread => { root.keyword-added(chip.word); root.focus-keys(); }
             }
         }
     }
-    keyword-field := LineEdit {
+    keyword-field := TextField {
         text <=> root.keyword-text;
         // Metadata: the keyword field's hint
-        accessible-label: @tr("Add keywords");
+        name: @tr("Add keywords");
         enabled: root.frame-meta-on;
         placeholder-text: @tr("Add keywords");
         edited(t) => { root.keyword-typed(t); }
@@ -342,7 +346,7 @@ export component MetaSection inherits Section {
         dirty <=> root.texts-dirty.sublocation;
         shown: root.frame-texts.sublocation;
         mixed: root.frame-texts-mixed.sublocation;
-        accessible-label: @tr("Sublocation");
+        name: @tr("Sublocation");
         enabled: root.frame-meta-on;
         sent(t) => { root.text-edited(2, t); }
         focus-keys => { root.focus-keys(); }
@@ -355,7 +359,7 @@ export component MetaSection inherits Section {
         dirty <=> root.texts-dirty.city;
         shown: root.frame-texts.city;
         mixed: root.frame-texts-mixed.city;
-        accessible-label: @tr("City");
+        name: @tr("City");
         enabled: root.frame-meta-on;
         sent(t) => { root.text-edited(3, t); }
         focus-keys => { root.focus-keys(); }
@@ -368,7 +372,7 @@ export component MetaSection inherits Section {
         dirty <=> root.texts-dirty.state;
         shown: root.frame-texts.state;
         mixed: root.frame-texts-mixed.state;
-        accessible-label: @tr("State/Province");
+        name: @tr("State/Province");
         enabled: root.frame-meta-on;
         sent(t) => { root.text-edited(4, t); }
         focus-keys => { root.focus-keys(); }
@@ -381,13 +385,24 @@ export component MetaSection inherits Section {
         dirty <=> root.texts-dirty.country;
         shown: root.frame-texts.country;
         mixed: root.frame-texts-mixed.country;
-        accessible-label: @tr("Country");
+        name: @tr("Country");
         enabled: root.frame-meta-on;
         sent(t) => { root.text-edited(5, t); }
         focus-keys => { root.focus-keys(); }
     }
+    // Where the frames were taken, read-only: a geotag or the frame
+    // menu's Paste position sets it.
+    if root.frame-position != "": Rectangle { height: Theme.space-1; }
+    // METADATA section: the read-only line of the frames' GPS position
+    if root.frame-position != "": FieldName { text: @tr("metadata" => "Position"); }
+    if root.frame-position != "": Text {
+        text: root.frame-position;
+        color: Theme.text-secondary;
+        font-size: Theme.font-sm;
+        wrap: word-wrap;
+    }
     if root.set-count > 1: Text {
-        text: @tr("What is typed goes on all {n} frame chosen; a dimmed word is on some of them." | "What is typed goes on all {n} frames chosen; a dimmed word is on some of them." % root.set-count);
+        text: @tr("What is typed goes on all {n} frame selected; a dimmed keyword is on some of them." | "What is typed goes on all {n} frames selected; a dimmed keyword is on some of them." % root.set-count);
         color: Theme.text-muted;
         font-size: Theme.font-xs;
         wrap: word-wrap;

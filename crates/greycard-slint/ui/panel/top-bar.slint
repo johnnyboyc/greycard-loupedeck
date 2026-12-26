@@ -1,0 +1,499 @@
+// Top bar across the window above the strips and body. On the left are
+// back and forward buttons for screen history (`panel::visited`), with
+// back aligned above the module strip and each dimmed when unavailable.
+// On the right, in order, are running jobs (what they are doing in
+// words, then the ring of how far they have got), Export with its menu,
+// a rule, a newer release while there is one, and the Help menu. The
+// jobs' list and Export's menu open under the bar on a click.
+
+import { PopMenu, PopItem, PopLine, PopSub, PopHead } from "../kit/menu.slint";
+import { Theme } from "../theme.slint";
+import { JobRow } from "../structs.slint";
+import { ExportMenuState } from "../stores/export-menu.slint";
+import { PanelButton } from "../kit/button.slint";
+import { ScrollPane } from "../kit/scroll.slint";
+import { StripIcon, StripCard } from "sidebars.slint";
+import { Ring, JobLine } from "jobs.slint";
+
+// The jobs' button: what the jobs are doing in two parts, the second
+// quieter, and the ring, red once a job has failed. The ring is last,
+// so in the right-aligned bar it stays where it is as the words change.
+component JobsButton inherits Rectangle {
+    in property <int> running;
+    in property <bool> failed;
+    in property <float> share;
+    in property <string> label;
+    in property <string> label-more;
+    in property <bool> lit;
+    callback clicked();
+    width: row.preferred-width;
+    height: Theme.strip-button;
+    border-radius: Theme.radius-md;
+    background: root.lit ? Theme.selection : (ta.has-hover ? Theme.hover : transparent);
+    animate background { duration: Theme.quick; }
+    accessible-role: button;
+    // Jobs: the top bar's jobs button, and how many are running
+    accessible-label: @tr("Jobs: {n} running" | "Jobs: {n} running" % root.running);
+    accessible-description: root.label-more == "" ? root.label
+        : root.label == "" ? root.label-more
+        : root.label + " · " + root.label-more;
+    accessible-action-default => { root.clicked(); }
+    row := HorizontalLayout {
+        padding-left: Theme.space-2;
+        padding-right: Theme.space-2;
+        spacing: Theme.space-2;
+        if root.label != "": jobs-words := Text {
+            accessible-role: none;
+            text: root.label;
+            font-size: Theme.font-sm;
+            color: root.failed && root.running == 0 ? Theme.warn-red : Theme.text;
+            vertical-alignment: center;
+        }
+        if root.label-more != "": jobs-words-more := Text {
+            accessible-role: none;
+            text: root.label-more;
+            font-size: Theme.font-sm;
+            color: Theme.text-secondary;
+            vertical-alignment: center;
+        }
+        ring := Ring {
+            y: (parent.height - self.height) / 2;
+            share: root.running > 0 ? root.share : 1;
+            ink: root.running > 0 ? Theme.accent : root.failed ? Theme.warn-red : Theme.text-muted;
+        }
+    }
+    ta := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => {
+            root.dismissed = true;
+            root.clicked();
+        }
+        changed has-hover => { if (!self.has-hover) { root.dismissed = false; } }
+    }
+    property <bool> dismissed: false;
+    StripCard {
+        // The top bar's jobs button's card
+        label: @tr("Jobs");
+        hovered: ta.has-hover;
+        dismissed: root.dismissed;
+        below: true;
+        anchor-w: root.width;
+        anchor-h: root.height;
+    }
+}
+
+export component TopBar inherits Rectangle {
+    /// The jobs list, its count running, a failure among it, and the
+    /// share of the running work done (-1 for none).
+    in property <[JobRow]> jobs;
+    in property <int> jobs-running;
+    in property <bool> jobs-failed;
+    in property <float> jobs-share;
+    /// What the jobs are doing, in two parts ("Exporting", "+1 · 2
+    /// pending"), and whether there are any: with none, no button.
+    in property <string> jobs-label;
+    in property <string> jobs-label-more;
+    in property <bool> jobs-any;
+    callback job-stopped(int);
+    callback job-dismissed(int);
+    changed jobs-any => {
+        if (!root.jobs-any) {
+            jobs-list.close();
+        }
+    }
+    /// Export button state: enabled when `can-export()` holds, and the number
+    /// of selected frames for the menu title.
+    in property <bool> export-enabled;
+    in property <int> export-count: 1;
+    /// Whether the keys are the Export button's (Tab reaches it).
+    out property <bool> export-focused: export-button.focused;
+    /// Fired right before the Export menu opens so `App` can focus `keys`.
+    callback export-opening();
+    /// Separate callbacks per row type so preset names cannot collide with
+    /// built-in actions.
+    callback export-dialog-picked();
+    callback export-last-picked();
+    callback export-quick-picked(id: string);
+    callback export-preset-picked(name: string);
+    // Reuse the Export dialog's title for the menu heading and accessible label.
+    property <string> export-title: root.export-count > 1
+        ? @tr("Export {n} frame" | "Export {n} frames" % root.export-count) : @tr("Export");
+    function export-show() {
+        if (!root.export-enabled) {
+            return;
+        }
+        root.export-opening();
+        ExportMenuState.opening();
+        export-menu.open(root.width - Theme.space-2 - export-menu.menu-width, root.height + Theme.space-1);
+    }
+    // Close the menu if exporting becomes unavailable while it is open.
+    changed export-enabled => {
+        if (!self.export-enabled) {
+            export-menu.shut-it();
+        }
+    }
+    // Watch `ExportMenuState.asked` so `--sheet export-menu` can open the menu.
+    property <bool> export-asked: ExportMenuState.asked;
+    changed export-asked => {
+        if (self.export-asked) {
+            ExportMenuState.asked = false;
+            root.export-show();
+        }
+    }
+    /// Navigate back (true) or forward through screen history, and whether
+    /// each direction is available.
+    callback visit(bool);
+    in property <bool> back-on;
+    in property <bool> forward-on;
+    in property <string> back-key: "Alt+Left";
+    in property <string> forward-key: "Alt+Right";
+    /// Set by Rust (`--sheet jobs`) to show the list; cleared at once.
+    in-out property <bool> jobs-shown;
+    changed jobs-shown => {
+        if (self.jobs-shown) {
+            self.jobs-shown = false;
+            jobs-list.show();
+        }
+    }
+    /// Help menu item chosen: "keys", "guide", or "report".
+    callback help-picked(string);
+    /// Fired when the Help button is clicked so the window can focus keys.
+    callback help-opened();
+    /// Set by Rust (e.g. `--sheet help`) to open the Help menu; `help-taken` clears it.
+    in property <bool> help-asked;
+    callback help-taken();
+    changed help-asked => {
+        if (self.help-asked) {
+            root.help-taken();
+            help-menu.open(0, 0);
+        }
+    }
+    /// Version string of a newer release, or "" when none is available.
+    in property <string> update-version;
+    callback update-open();
+    callback update-dismissed();
+
+    background: Theme.base;
+    accessible-role: groupbox;
+    // Top bar landmark for screen readers
+    accessible-label: @tr("Top bar");
+    Rectangle {
+        y: parent.height - 1px;
+        height: 1px;
+        background: Theme.border;
+    }
+    HorizontalLayout {
+        alignment: start;
+        // The first button sits above the module strip's column, as the
+        // last one at the right sits above the tool strip's.
+        padding-left: (Theme.sidebar-strip - Theme.strip-button) / 2;
+        spacing: Theme.space-1;
+        back-button := StripIcon {
+            y: (parent.height - self.height) / 2;
+            entry: {
+                id: "visit-back",
+                // Top bar button that goes back to the previous screen
+                name: @tr("Back"),
+                key: root.back-key,
+                icon: @image-url("../icons/arrow-left.svg"),
+            };
+            checkable: false;
+            card-below: true;
+            card-start: true;
+            enabled: root.back-on;
+            chosen => { root.visit(true); }
+        }
+        forward-button := StripIcon {
+            y: (parent.height - self.height) / 2;
+            entry: {
+                id: "visit-forward",
+                // Top bar button that goes forward again after going
+                // back
+                name: @tr("Forward"),
+                key: root.forward-key,
+                icon: @image-url("../icons/arrow-right.svg"),
+            };
+            checkable: false;
+            card-below: true;
+            card-start: true;
+            enabled: root.forward-on;
+            chosen => { root.visit(false); }
+        }
+    }
+    right-row := HorizontalLayout {
+        alignment: end;
+        // Align the rightmost button's center with the right tool strip.
+        padding-right: (Theme.sidebar-strip - Theme.strip-button) / 2;
+        spacing: Theme.space-1;
+        if root.jobs-any: jobs-button := JobsButton {
+            y: (parent.height - self.height) / 2;
+            running: root.jobs-running;
+            failed: root.jobs-failed;
+            share: root.jobs-share;
+            label: root.jobs-label;
+            label-more: root.jobs-label-more;
+            lit: jobs-list.is-open;
+            clicked => { jobs-list.show(); }
+        }
+        // Export menu trigger. No shortcut on the hover card because
+        // Ctrl+Shift+E opens the Export dialog directly, not this menu.
+        export-button := StripIcon {
+            y: (parent.height - self.height) / 2;
+            entry: {
+                id: "export",
+                name: @tr("Export"),
+                key: "",
+                icon: @image-url("../icons/share.svg"),
+            };
+            checkable: false;
+            expandable: true;
+            spoken: root.export-title;
+            card-below: true;
+            enabled: root.export-enabled;
+            focusable: true;
+            lit: export-menu.shown;
+            chosen => { root.export-show(); }
+        }
+        // Divider separating Export from Update and Help.
+        Rectangle {
+            width: Theme.space-2 * 2 + 1px;
+            Rectangle {
+                y: (parent.height - self.height) / 2;
+                width: 1px;
+                height: 16px;
+                background: Theme.border;
+            }
+        }
+        if root.update-version != "": Rectangle {
+            y: (parent.height - self.height) / 2;
+            width: update-button.width;
+            height: update-button.height;
+            update-button := StripIcon {
+                entry: {
+                    id: "update",
+                    // Top bar update popup: a newer version is available; {} is its version
+                    name: @tr("{} is available", root.update-version),
+                    key: "",
+                    icon: @image-url("../icons/circle-arrow-up.svg"),
+                };
+                checkable: false;
+                card-below: true;
+                lit: update-list.is-open;
+                chosen => { update-list.show(); }
+            }
+            Rectangle {
+                x: parent.width - self.width - 3px;
+                y: 3px;
+                width: 7px;
+                height: 7px;
+                border-radius: 3.5px;
+                background: Theme.accent;
+            }
+        }
+        help := StripIcon {
+            y: (parent.height - self.height) / 2;
+            entry: {
+                id: "help",
+                name: @tr("Help"),
+                key: "",
+                icon: @image-url("../icons/circle-help.svg"),
+            };
+            checkable: false;
+            spoken: @tr("Help menu");
+            card-below: true;
+            chosen => {
+                root.help-opened();
+                help-menu.open(0, 0);
+            }
+        }
+    }
+    // The jobs' list, under the bar's right end.
+    jobs-list := PopupWindow {
+        width: min(360px, root.width - 2 * Theme.space-2);
+        x: root.width - self.width - Theme.space-2;
+        y: root.height + Theme.space-1;
+        close-policy: close-on-click-outside;
+        Rectangle {
+            background: Theme.raised;
+            border-radius: Theme.radius-lg;
+            border-width: 1px;
+            border-color: Theme.border-strong;
+            drop-shadow-blur: 24px;
+            drop-shadow-color: #00000080;
+            VerticalLayout {
+                padding: Theme.space-3;
+                if root.jobs.length > 0: ScrollPane {
+                    height: min(jobs-rows.preferred-height, 360px);
+                    jobs-rows := VerticalLayout {
+                        spacing: Theme.space-3;
+                        for job in root.jobs: JobLine {
+                            job: job;
+                            stopped(id) => { root.job-stopped(id); }
+                            dismissed(id) => { root.job-dismissed(id); }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    update-list := PopupWindow {
+        width: min(320px, root.width - 2 * Theme.space-2);
+        x: root.width - self.width - Theme.space-2;
+        y: root.height + Theme.space-1;
+        close-policy: close-on-click-outside;
+        Rectangle {
+            background: Theme.raised;
+            border-radius: Theme.radius-lg;
+            border-width: 1px;
+            border-color: Theme.border-strong;
+            drop-shadow-blur: 24px;
+            drop-shadow-color: #00000080;
+            HorizontalLayout {
+                padding: Theme.space-1 + 2px;
+                update-row := Rectangle {
+                    height: 40px;
+                    border-radius: Theme.radius-md;
+                    background: update-ta.has-hover ? Theme.hover : transparent;
+                    accessible-role: button;
+                    accessible-label: @tr("{} is available", root.update-version);
+                    accessible-action-default => { root.update-open(); update-list.close(); }
+                    update-ta := TouchArea {
+                        mouse-cursor: MouseCursor.pointer;
+                        clicked => { root.update-open(); update-list.close(); }
+                    }
+                    HorizontalLayout {
+                        padding-left: Theme.space-2;
+                        padding-right: Theme.space-1;
+                        spacing: Theme.space-2;
+                        Image {
+                            source: @image-url("../icons/sparkles.svg");
+                            colorize: Theme.accent-text;
+                            width: 16px;
+                            height: 16px;
+                            y: (parent.height - self.height) / 2;
+                        }
+                        Text {
+                            // Top bar update popup: a newer version is available; {} is its version
+                            text: @tr("{} is available", root.update-version);
+                            font-size: Theme.font-sm;
+                            color: Theme.text;
+                            vertical-alignment: center;
+                            horizontal-stretch: 1;
+                            overflow: elide;
+                        }
+                        update-dismiss := PanelButton {
+                            y: (parent.height - self.height) / 2;
+                            icon: @image-url("../icons/x.svg");
+                            accessible-role: button;
+                            // Top bar update popup: dismisses the version notice
+                            accessible-label: @tr("Not now: do not offer {} again", root.update-version);
+                            words: @tr("Not now");
+                            width: Theme.control-height;
+                            horizontal-stretch: 0;
+                            clicked => { root.update-dismissed(); update-list.close(); }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    // Export menu popover anchored to the top bar's right edge.
+    export-menu := PopMenu {
+        x: 0px;
+        y: 0px;
+        width: 0px;
+        height: 0px;
+        menu-width: min(340px, root.width - 2 * Theme.space-2);
+        popover: true;
+        export-head := PopHead {
+            title: true;
+            text: root.export-title.to-uppercase();
+        }
+        export-dialog-row := PopItem {
+            code: "dialog";
+            text: @tr("Export...");
+            // The Export menu: under Export..., what its dialog is for
+            detail: @tr("Choose format, size, and more");
+            hint: ExportMenuState.dialog-key;
+            icon: @image-url("../icons/sliders-horizontal.svg");
+            icon-size: 16px;
+            activated => { root.export-dialog-picked(); }
+        }
+        if ExportMenuState.last: export-last-row := PopItem {
+            code: "last";
+            text: @tr("Export with the last settings");
+            detail: ExportMenuState.last-detail;
+            place: ExportMenuState.last-place;
+            hint: ExportMenuState.last-key;
+            icon: @image-url("../icons/rotate-cw-clock.svg");
+            icon-size: 16px;
+            activated => { root.export-last-picked(); }
+        }
+        PopLine { }
+        export-quick-head := PopHead {
+            // The Export menu: over the two exports that need no settings
+            text: @tr("QUICK EXPORT");
+        }
+        for quick in ExportMenuState.quick: export-quick-row := PopItem {
+            code: quick.id;
+            text: quick.name;
+            detail: quick.detail;
+            place: quick.place;
+            icon: @image-url("../icons/image.svg");
+            // Visually distinguish Small JPEG with a smaller icon.
+            icon-size: quick.id == "small" ? 11px : 16px;
+            activated => { root.export-quick-picked(quick.id); }
+        }
+        if ExportMenuState.presets.length > 0: PopLine { }
+        if ExportMenuState.presets.length > 0: export-presets-head := PopHead {
+            // The Export menu: over the saved export presets
+            text: @tr("PRESETS");
+        }
+        for preset in ExportMenuState.presets: export-preset-row := PopItem {
+            code: "preset:" + preset.id;
+            text: preset.name;
+            detail: preset.detail;
+            place: preset.place;
+            icon: @image-url("../icons/bookmark.svg");
+            icon-size: 16px;
+            activated => { root.export-preset-picked(preset.id); }
+        }
+        if ExportMenuState.more.length > 0: export-more-row := PopSub {
+            // The Export menu: opens the presets not listed in it
+            text: @tr("More presets");
+            code: "more";
+            roomy: true;
+            popover: true;
+            sub-width: min(300px, root.width - 2 * Theme.space-2);
+            for preset in ExportMenuState.more: export-more-preset := PopItem {
+                code: "preset:" + preset.id;
+                text: preset.name;
+                detail: preset.detail;
+                place: preset.place;
+                icon: @image-url("../icons/bookmark.svg");
+                icon-size: 16px;
+                activated => { root.export-preset-picked(preset.id); }
+            }
+        }
+    }
+    help-menu := PopMenu {
+        x: help.x;
+        y: root.height;
+        width: 0px;
+        height: 0px;
+        PopItem {
+            // Help menu: opens the keyboard shortcuts sheet
+            text: @tr("Keys (?)");
+            activated => { root.help-picked("keys"); }
+        }
+        PopItem {
+            text: @tr("User guide");
+            activated => { root.help-picked("guide"); }
+        }
+        PopLine { }
+        PopItem {
+            text: @tr("Report a problem...");
+            activated => { root.help-picked("report"); }
+        }
+    }
+}

@@ -5,7 +5,7 @@
 
 use std::path::Path;
 
-use greycard_core::exif::{Provenance, write_rgb16_tiff};
+use greycard_core::exif::{Position, Provenance, gps_directory, write_rgb16_tiff};
 use rawler::decoders::RawMetadata;
 use rawler::exif::Exif as RawExif;
 use rawler::formats::tiff::Rational;
@@ -49,6 +49,16 @@ pub fn write_frame_of(path: &Path, frame: &Frame<'_>, w: u32, h: u32, data: &[u1
     write_frame_of_with_subseconds(path, frame, w, h, data, None);
 }
 
+/// [`write_frame`] whose camera's GPS put it at `gps`.
+pub fn write_frame_at(path: &Path, frame: &Frame<'_>, seed: u16, gps: Position) {
+    let data: Vec<u16> = (0..36).map(|i| (i as u16).wrapping_add(seed)).collect();
+    let camera = Camera {
+        gps: Some(gps_directory(gps)),
+        ..Camera::default()
+    };
+    write_frame_with(path, frame, 4, 3, &data, camera);
+}
+
 fn write_frame_of_with_subseconds(
     path: &Path,
     frame: &Frame<'_>,
@@ -57,6 +67,31 @@ fn write_frame_of_with_subseconds(
     data: &[u16],
     subseconds: Option<&str>,
 ) {
+    let camera = Camera {
+        subseconds,
+        ..Camera::default()
+    };
+    write_frame_with(path, frame, w, h, data, camera);
+}
+
+/// What else a frame's camera recorded, beside its [`Frame`].
+#[derive(Default)]
+struct Camera<'a> {
+    /// The fractional capture second.
+    subseconds: Option<&'a str>,
+    /// Where its GPS put it.
+    gps: Option<rawler::exif::ExifGPS>,
+}
+
+fn write_frame_with(
+    path: &Path,
+    frame: &Frame<'_>,
+    w: u32,
+    h: u32,
+    data: &[u16],
+    camera: Camera<'_>,
+) {
+    let Camera { subseconds, gps } = camera;
     let metadata = RawMetadata {
         exif: RawExif {
             exposure_time: Some(Rational::new(frame.shutter.0, frame.shutter.1)),
@@ -66,6 +101,7 @@ fn write_frame_of_with_subseconds(
             sub_sec_time_original: subseconds.map(str::to_string),
             focal_length: Some(Rational::new(frame.focal.0, frame.focal.1)),
             lens_model: Some(frame.lens.into()),
+            gps,
             ..RawExif::default()
         },
         model: frame.model.into(),
@@ -190,6 +226,85 @@ pub fn camera_packet(rating: &str) -> Vec<u8> {
          </xmp:Rating></rdf:Description></rdf:RDF></x:xmpmeta>"
     )
     .into_bytes()
+}
+
+/// The XMP packet Lightroom writes into a JPEG or a DNG when it saves
+/// its metadata to the file: `title`, `caption`, the keywords in
+/// `dc:subject`, `rating` stars, and the label `label` as Lightroom
+/// spells one, each left out when empty.
+pub fn words_packet(
+    title: &str,
+    caption: &str,
+    keywords: &[&str],
+    rating: u8,
+    label: &str,
+) -> Vec<u8> {
+    let alt = |tag: &str, text: &str| {
+        if text.is_empty() {
+            String::new()
+        } else {
+            format!(
+                "<{tag}><rdf:Alt><rdf:li xml:lang=\"x-default\">{text}</rdf:li></rdf:Alt></{tag}>"
+            )
+        }
+    };
+    let subject = if keywords.is_empty() {
+        String::new()
+    } else {
+        let lis: String = keywords
+            .iter()
+            .map(|k| format!("<rdf:li>{k}</rdf:li>"))
+            .collect();
+        format!("<dc:subject><rdf:Bag>{lis}</rdf:Bag></dc:subject>")
+    };
+    let rated = if rating > 0 {
+        format!(" xmp:Rating=\"{rating}\"")
+    } else {
+        String::new()
+    };
+    let labeled = if label.is_empty() {
+        String::new()
+    } else {
+        format!(" xmp:Label=\"{label}\"")
+    };
+    format!(
+        "<?xpacket begin='\u{feff}' id='W5M0MpCehiHzreSzNTczkc9d'?>\n<x:xmpmeta \
+         xmlns:x=\"adobe:ns:meta/\"><rdf:RDF \
+         xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\"><rdf:Description \
+         rdf:about=\"\" xmlns:xmp=\"http://ns.adobe.com/xap/1.0/\" \
+         xmlns:dc=\"http://purl.org/dc/elements/1.1/\"{rated}{labeled}>{}{}{subject}\
+         </rdf:Description></rdf:RDF></x:xmpmeta>\n{}<?xpacket end='w'?>",
+        alt("dc:title", title),
+        alt("dc:description", caption),
+        " ".repeat(256),
+    )
+    .into_bytes()
+}
+
+/// A small JPEG with `packet` in its XMP segment (APP1, Adobe's
+/// header), the first segment after its start, as Lightroom writes one;
+/// none with no packet.
+pub fn write_jpeg_with_packet(path: &Path, packet: Option<&[u8]>) {
+    let picture = image::RgbImage::from_fn(48, 32, |x, y| {
+        image::Rgb([(x * 5) as u8, (y * 7) as u8, ((x + y) * 3) as u8])
+    });
+    let mut jpeg = Vec::new();
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 90)
+        .encode_image(&picture)
+        .unwrap();
+    let mut file = jpeg[..2].to_vec();
+    if let Some(packet) = packet {
+        let header = b"http://ns.adobe.com/xap/1.0/\0";
+        file.extend([0xff, 0xe1]);
+        file.extend(((2 + header.len() + packet.len()) as u16).to_be_bytes());
+        file.extend(header);
+        file.extend(packet);
+    }
+    file.extend(&jpeg[2..]);
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).unwrap();
+    }
+    std::fs::write(path, file).unwrap();
 }
 
 /// A small synthetic mosaic DNG of `size` samples, as
