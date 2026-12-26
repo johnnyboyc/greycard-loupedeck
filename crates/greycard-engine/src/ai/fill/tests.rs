@@ -149,9 +149,10 @@ fn the_fill_choices_run_where_their_models_are() {
     assert_eq!(unknown.default_choice(false), Best);
 }
 
-/// The remove makes a Fill drawn for it when its window fits and
-/// it can run; a bigger window is LaMa's; where it cannot run, the
-/// patch is left as it was; a patch drawn for LaMa stays LaMa's.
+/// The remove makes a Fill drawn for it when it can run, its window
+/// taken down however large, but a long thin stroke past four times its
+/// side is LaMa's; where it cannot run, the patch is left as it was; a
+/// patch drawn for LaMa stays LaMa's.
 #[test]
 fn the_engine_is_chosen_by_the_store_the_providers_and_the_window() {
     let window = |width, height| Window {
@@ -162,8 +163,10 @@ fn the_engine_is_chosen_by_the_store_the_providers_and_the_window() {
     };
     let gpu = [Provider::WebGpu, Provider::Cpu];
     let cpu = [Provider::Cpu];
+    // A wide hole's depth, which LaMa would see far coarser than its own.
+    const WIDE: f32 = 1000.0;
     let engine = |marked, have, providers: &[Provider], w| {
-        engine_for(marked, have, providers, w).map_err(|e| match e {
+        engine_for(marked, have, providers, w, WIDE).map_err(|e| match e {
             NoFill::Missing(m) => m.id,
             NoFill::NoGpu => "no GPU",
             NoFill::Failed(why) => panic!("{why}"),
@@ -189,22 +192,49 @@ fn the_engine_is_chosen_by_the_store_the_providers_and_the_window() {
         engine(true, true, &gpu, window(4096, 300)),
         Ok(Engine::Remove)
     );
+    // Past four times, still the remove's, taken down further (the
+    // owner's 102 MP frame, and most of a 150 MP one).
     assert_eq!(
         engine(true, true, &gpu, window(5000, 5000)),
-        Ok(Engine::Lama)
+        Ok(Engine::Remove)
     );
     assert_eq!(
-        engine(true, true, &gpu, window(300, 4097)),
-        Ok(Engine::Lama)
+        engine(true, true, &gpu, window(6928, 4856)),
+        Ok(Engine::Remove)
     );
+    assert_eq!(
+        engine(true, true, &gpu, window(15000, 10000)),
+        Ok(Engine::Remove)
+    );
+    // A thin stroke there is LaMa's, as is one LaMa would see more
+    // than four times finer; up to four times it is the remove's.
+    let thin = |w| engine_for(true, true, &gpu, w, 15.0).ok();
+    assert_eq!(thin(window(300, 4097)), Some(Engine::Lama));
+    assert_eq!(thin(window(8064, 96)), Some(Engine::Lama));
+    assert_eq!(thin(window(4096, 96)), Some(Engine::Remove));
     assert_eq!(engine(true, true, &cpu, window(2000, 2000)), Err("no GPU"));
     assert_eq!(engine(true, true, &cpu, window(500, 500)), Err("no GPU"));
     assert_eq!(engine(true, false, &cpu, window(500, 500)), Err("no GPU"));
     assert_eq!(engine(true, false, &gpu, window(500, 500)), Err(REMOVE.id));
     assert_eq!(
+        engine_for(true, false, &cpu, window(5000, 500), 15.0).ok(),
+        Some(Engine::Lama)
+    );
+    // Past four times, where the remove cannot run, LaMa's as it was
+    // before the remove took such windows; up to four times, left.
+    assert_eq!(
         engine(true, false, &cpu, window(5000, 500)),
         Ok(Engine::Lama)
     );
+    assert_eq!(
+        engine(true, true, &cpu, window(5000, 500)),
+        Ok(Engine::Lama)
+    );
+    assert_eq!(
+        engine(true, false, &gpu, window(5000, 500)),
+        Ok(Engine::Lama)
+    );
+    assert_eq!(engine(true, false, &gpu, window(4096, 500)), Err(REMOVE.id));
     for providers in [&gpu[..], &cpu[..]] {
         assert_eq!(
             engine(false, true, providers, window(500, 500)),
@@ -795,4 +825,169 @@ fn the_kept_fills_timed() {
             );
         }
     }
+}
+
+/// A frame's corner cut off over lit seamless paper, the set past the
+/// paper's edge under it: the remove's answer, which carries the set's
+/// straight edge on across the hole and sits 4% light beyond it, comes
+/// back as the paper carried on, within 2% RMS of it through blocks of
+/// 16 and 6% at the worst (the corner's tip), with no step at the
+/// edge, and with the frame's grain: its pixel-to-pixel spread within
+/// 20% of the paper's round the hole.
+#[test]
+fn a_frames_corner_over_paper_comes_back_as_the_paper() {
+    let (w, h) = (1024usize, 1024usize);
+    let normal = |i: usize, c: usize| {
+        let hash = |s: u64| {
+            let mut z = (i as u64)
+                .wrapping_mul(0x9E37_79B9_7F4A_7C15)
+                .wrapping_add(s.wrapping_mul(0xBF58_476D_1CE4_E5B9));
+            z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+            z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+            ((z ^ (z >> 31)) >> 11) as f64 / (1u64 << 53) as f64
+        };
+        let (u, v) = (hash(c as u64 + 1).max(1e-12), hash(c as u64 + 7));
+        ((-2.0 * u.ln()).sqrt() * (std::f64::consts::TAU * v).cos()) as f32
+    };
+    // The paper: a lamp's falloff, a stop darker into the corner, a
+    // little warmer to the right and cooler down. The set: dark and
+    // textured, its edge straight, wholly under the hole.
+    let paper = |x: f32, y: f32| {
+        let (dx, dy) = (x - 0.75, y - 0.7);
+        let l = 0.24 / (1.0 + (dx * dx + dy * dy) / 1.2).powf(1.2) * (1.0 - 0.04 * x * y);
+        [l * (1.0 + 0.05 * x), l, l * (0.96 - 0.04 * y)]
+    };
+    let leg = 0.56f32;
+    let on_set = |x: f32, y: f32| x / (0.8 * leg) + y / (0.8 * leg) < 1.0;
+    let mut image = WorkingImage::new(w, h);
+    for (i, px) in image.data.as_chunks_mut::<3>().0.iter_mut().enumerate() {
+        let (x, y) = ((i % w) as f32 / w as f32, (i / w) as f32 / h as f32);
+        let v = if on_set(x, y) {
+            let t = 1.0 + 0.25 * (x * 90.0).sin() * (y * 70.0).cos();
+            [0.045 * t, 0.038 * t, 0.03 * t]
+        } else {
+            paper(x, y)
+        };
+        for c in 0..3 {
+            px[c] = v[c] + (0.000_08 * v[c] + 2e-7).sqrt() * normal(i, c);
+        }
+    }
+    // The hole: the corner cut off by a diagonal, hard edged.
+    let rs = (leg * w as f32).ceil() as usize;
+    let cover: Vec<f32> = (0..rs * rs)
+        .map(|i| {
+            let (x, y) = ((i % rs) as f32 / w as f32, (i / rs) as f32 / h as f32);
+            f32::from(u8::from(x / leg + y / leg < 1.0))
+        })
+        .collect();
+    let region = Region {
+        x: 0,
+        y: 0,
+        width: rs,
+        height: rs,
+        cover,
+        ring: vec![0.0; rs * rs],
+    };
+    let (window, _) = window_for(&region, w, h);
+    assert_eq!((window.x, window.y), (0, 0));
+    let (ww, wh) = (window.width, window.height);
+    assert!(ww <= greycard_ai::remove::MAX && wh <= greycard_ai::remove::MAX);
+    let covered = |px: usize, py: usize| px < rs && py < rs && region.cover[py * rs + px] > 0.0;
+    let mut values = Vec::new();
+    let mut hole = Vec::new();
+    for py in 0..wh {
+        for px in 0..ww {
+            values.extend(
+                image.data[(py * w + px) * 3..][..3]
+                    .iter()
+                    .map(|&v| encode(v)),
+            );
+            hole.push(f32::from(u8::from(covered(px, py))));
+        }
+    }
+    let input = Rgbf::new(ww, wh, values);
+    // The remove's answer: the set carried on across the hole, the
+    // paper beyond its edge 4% light.
+    let mut decoded = input.clone();
+    for (i, _) in hole.iter().enumerate().filter(|(_, m)| **m > 0.0) {
+        let (x, y) = ((i % ww) as f32 / w as f32, (i / ww) as f32 / h as f32);
+        let v = if on_set(x, y) {
+            [0.045, 0.038, 0.03]
+        } else {
+            paper(x, y).map(|v| v * 1.04)
+        };
+        for c in 0..3 {
+            decoded.data[i * 3 + c] = encode(v[c]);
+        }
+    }
+    let made = greycard_ai::remove::composite(&input, &hole, &decoded).expect("an honest answer");
+    let mut out = Vec::with_capacity(rs * rs * 3);
+    for y in 0..rs {
+        for x in 0..rs {
+            out.extend(made.at(x, y).map(decode));
+        }
+    }
+    regrain(&mut out, &region, window, None, &image, 11).expect("the frame has noise");
+
+    // Through blocks of 16 of the hole's own pixels, against the paper.
+    const B: usize = 16;
+    let nb = rs.div_ceil(B);
+    let luma = |v: [f32; 3]| f64::from(0.2126 * v[0] + 0.7152 * v[1] + 0.0722 * v[2]);
+    let mut blocks = vec![(0.0f64, 0.0f64, 0usize, false); nb * nb];
+    for i in 0..rs * rs {
+        let (x, y) = (i % rs, i / rs);
+        let b = &mut blocks[(y / B) * nb + x / B];
+        if region.cover[i] > 0.0 {
+            b.0 += luma([out[i * 3], out[i * 3 + 1], out[i * 3 + 2]]);
+            b.1 += luma(paper(x as f32 / w as f32, y as f32 / h as f32));
+            b.2 += 1;
+        } else {
+            b.3 = true;
+        }
+    }
+    let (mut worst, mut sq, mut n, mut edge, mut edges) = (0.0f64, 0.0, 0, 0.0, 0);
+    for b in blocks.iter().filter(|b| b.2 * 2 >= B * B) {
+        let e = (b.0 / b.1).ln();
+        worst = worst.max(e.abs());
+        sq += e * e;
+        n += 1;
+        if b.3 {
+            edge += e;
+            edges += 1;
+        }
+    }
+    let rms = (sq / n as f64).sqrt();
+    let edge = edge / edges as f64;
+    assert!(rms < 0.02, "RMS {rms}");
+    assert!(worst < 0.06, "worst block {worst}");
+    assert!(edge.abs() < 0.004, "step {edge}");
+
+    // The grain: the spread of the luma's steps to the right, inside
+    // the hole away from its edge and in the paper round it.
+    let steps = |data: &[f32], width: usize, pick: &dyn Fn(usize, usize) -> bool| {
+        let mut v = Vec::new();
+        for y in 0..rs {
+            for x in 0..rs - 1 {
+                if pick(x, y) && pick(x + 1, y) {
+                    let at = |x: usize| {
+                        let i = (y * width + x) * 3;
+                        f64::from(data[i] + data[i + 1] + data[i + 2]) / 3.0
+                    };
+                    v.push(at(x + 1) - at(x));
+                }
+            }
+        }
+        (v.iter().map(|d| d * d).sum::<f64>() / v.len() as f64).sqrt()
+    };
+    let deep = |x: usize, y: usize| (x + y) as f32 / w as f32 <= leg - 0.08;
+    let round = |x: usize, y: usize| {
+        let s = (x + y) as f32 / w as f32;
+        s >= leg + 0.03 && s <= leg + 0.15
+    };
+    let inside = steps(&out, rs, &deep);
+    let frame = steps(&image.data, w, &round);
+    assert!(
+        (inside / frame - 1.0).abs() < 0.2,
+        "grain {inside} in the hole against {frame} round it"
+    );
 }

@@ -8,7 +8,9 @@ use greycard_edit::curve::Channel;
 use greycard_edit::geometry::Geometry;
 use slint::{ComponentHandle, Model, ModelRc, VecModel};
 
-use crate::panel::color::{preview_white, show_mixer_band, store_mixer_band, white_profile};
+use crate::panel::color::{
+    open_is_picture, preview_white, show_mixer_band, store_mixer_band, white_profile,
+};
 use crate::panel::crop::read_geometry;
 use crate::panel::cull::{control_over_frame, leave_cull};
 use crate::panel::curve::{
@@ -81,6 +83,12 @@ pub(crate) fn picture_up(develop: &mut owners::Develop, landed: &crate::panel::d
                 Some(full) => renderer.set_source_sized(texture.clone(), full),
                 None => renderer.set_source(texture.clone()),
             }
+            true
+        }
+        // A held slider's, drawn over the frame of the develop it is
+        // reduced from, so nothing of the view moves.
+        Developed::Reduced { texture, full } => {
+            renderer.set_source_sized(texture.clone(), *full);
             true
         }
     };
@@ -158,6 +166,16 @@ pub(crate) fn focus_arrived(st: &mut State, app: &App) {
     let Some(pending) = st.develop.focus_pending.clone() else {
         return;
     };
+    // With the zoom kept between frames, pressed before the frame's own
+    // picture was drawn: waited for while the view on its way to it is
+    // as the key left it.
+    if let Some(a) = st.current.and_then(|c| arriving_for(st, c)) {
+        let middle = (a.at.0 - 0.5).abs() < 1e-4 && (a.at.1 - 0.5).abs() < 1e-4;
+        if a.frame != pending.frame || (a.zoom - pending.level).abs() > 1e-3 || !middle {
+            st.develop.focus_pending = None;
+        }
+        return;
+    }
     let (iw, ih) = st.develop.image_size;
     let (cx, cy) = st.develop.center;
     let middle = (cx - iw as f32 / 2.0).abs() < 0.5 && (cy - ih as f32 / 2.0).abs() < 0.5;
@@ -202,7 +220,9 @@ pub(crate) struct OnShow {
 /// view carries its point across a change of geometry
 /// ([`carried_center`]), and a develop that replaces a picture standing
 /// in for it takes on the zoom chosen there (`cull::stood_view`) about
-/// the same place in the picture.
+/// the same place in the picture. With the zoom kept between frames, a
+/// frame's develop that no stand-in went before takes the view carried
+/// from the frame left ([`leaving`]).
 ///
 /// The picture is this frame's develop once it has landed, and until
 /// then the one still on the GPU, which `edit` is the held one for. A
@@ -262,18 +282,23 @@ pub(crate) fn frame_on_show(
     let carried = before
         .filter(|_| st.develop.zoom > 0.0 && st.develop.image_size != (0, 0))
         .and_then(|before| carried_center(&before, &laid, st.develop.center));
+    // The view carried from the frame left, with the zoom kept between
+    // frames: on this frame's own develop, where no stand-in took it
+    // (a stand-in laid out takes it first, `cull::lay_out_current`).
+    let arrived = take_arriving(st, &laid.of, frame.size);
     if let Some(stood) = stood {
         let (zoom, center) = stood_onto(&stood, &edit.geometry, (sw, sh), &frame, camera);
         st.develop.image_size = size;
         st.develop.zoom = zoom;
         st.develop.center = center;
-    } else if let Some(center) = carried {
+    } else if let Some(center) = arrived.or(carried) {
         st.develop.image_size = size;
         st.develop.center = center;
     } else if size != st.develop.image_size {
         st.develop.image_size = size;
         st.develop.center = (frame.size.0 / 2.0, frame.size.1 / 2.0);
     }
+    st.develop.centered_in = size;
     OnShow {
         source: (sw, sh),
         lag,
@@ -329,6 +354,260 @@ pub(crate) fn carried_center(
             y.clamp(0.0, now.frame.size.1),
         )
     })
+}
+
+/// The frame `to` about to be chosen, with the Settings switch to keep
+/// the zoom between frames: the view on the frame left, while zoomed,
+/// is carried to `to` (`Develop::arriving`), at `to`'s own place if it
+/// has one, and noted as the place of the frame left
+/// (`Develop::places`) if it was moved by hand there.
+/// Nothing at a fit, in a compare of two or four, or with the switch
+/// off, where a frame opens as it always has: fitted in Develop, and
+/// in Cull's loupe at the zoom and center it had.
+pub(crate) fn leaving(st: &mut State, app: &App, to: usize) {
+    if Some(to) == st.current {
+        return;
+    }
+    st.develop.readouts.clear();
+    app.set_rgb_readouts(ModelRc::default());
+    let comparing = st.culling.cull.as_ref().is_some_and(|c| c.compare > 1);
+    let left = if app.get_keep_zoom() && !comparing {
+        view_left(st)
+    } else {
+        None
+    };
+    st.develop.arriving = left.and_then(|(zoom, free, at)| {
+        let frame = st.key_of(to)?;
+        let at = st.develop.places.get(&frame).copied().unwrap_or(at);
+        Some(owners::Arriving {
+            frame,
+            zoom,
+            free,
+            at,
+        })
+    });
+    // Its camera picture, standing in, takes the zoom as the develop
+    // will, once its full-size copy is in (`cull::stand_in_most`).
+    st.develop.carried_stand_in = st
+        .develop
+        .arriving
+        .as_ref()
+        .map(|a| (a.frame.clone(), a.zoom));
+    st.develop.placed = None;
+}
+
+/// The zoom on the open frame, whether it was free, and the place as
+/// fractions of the frame laid out; none at a fit. The place is noted
+/// as the frame's own only where the view was moved by hand on it
+/// (`Develop::placed`): a frame passed through at the view carried to
+/// it has none, so it opens at the place carried the next time too. A
+/// frame chosen and left before its picture was laid out passes on the
+/// view on its way to it, as moved by hand meanwhile.
+fn view_left(st: &mut State) -> Option<(f32, bool, (f32, f32))> {
+    let from = st.current?;
+    let key = st.key_of(from)?;
+    let placed = st.develop.placed.as_ref() == Some(&key);
+    if let Some(a) = st.develop.arriving.as_ref().filter(|a| a.frame == key) {
+        let left = (a.zoom, a.free, a.at);
+        if placed {
+            st.develop.places.insert(key, left.2);
+        }
+        return Some(left);
+    }
+    if st.develop.zoom <= 0.0 {
+        return None;
+    }
+    // The loupe's picture in Cull, or standing in for a develop, is
+    // laid out by the loupe (`cull::lay_out_current`); a develop by
+    // the render (`frame_on_show`).
+    let loupe = st.culling.cull.is_some() || crate::panel::cull::standing_in(st) == Some(from);
+    let laid = if loupe {
+        st.culling.laid.as_ref()
+    } else {
+        st.develop.laid.as_ref()
+    }
+    .filter(|l| is_frame(&l.of, &key));
+    // A size of none waits to re-center the next layout, as after a
+    // develop of a new size not laid out yet: the center is still a
+    // point of the frame laid out last.
+    let size = match st.develop.image_size {
+        (iw, ih) if iw > 0 && ih > 0 => Some((iw as f32, ih as f32)),
+        _ => laid.map(|l| l.frame.size),
+    };
+    if let (Some(_), Some((iw, ih))) = (laid, size)
+        && iw > 0.0
+        && ih > 0.0
+    {
+        let (cx, cy) = st.develop.center;
+        let at = ((cx / iw).clamp(0.0, 1.0), (cy / ih).clamp(0.0, 1.0));
+        if placed {
+            st.develop.places.insert(key, at);
+        }
+        return Some((st.develop.zoom, st.develop.zoom_free, at));
+    }
+    None
+}
+
+/// Whether a frame laid out (`Laid::of`) is the frame `key` names.
+fn is_frame(
+    of: &Option<(PathBuf, Option<std::sync::Arc<str>>)>,
+    key: &crate::versions::Key,
+) -> bool {
+    of.as_ref()
+        .is_some_and(|(path, version)| *path == key.path && *version == key.version)
+}
+
+/// The view carried to `cell` (`leaving`), while it is the frame it
+/// was carried to.
+pub(crate) fn arriving_for(st: &State, cell: usize) -> Option<&owners::Arriving> {
+    let key = st.key_of(cell)?;
+    st.develop.arriving.as_ref().filter(|a| a.frame == key)
+}
+
+/// The view carried to the open frame, taken as its picture `of` is
+/// first laid out at `size`: the zoom goes in, and the place comes back
+/// as a point of the frame. None for another frame's picture, a
+/// picture held from the frame before or standing in for it, which
+/// leaves the view waiting for the frame's own.
+pub(crate) fn take_arriving(
+    st: &mut State,
+    of: &Option<(PathBuf, Option<std::sync::Arc<str>>)>,
+    size: (f32, f32),
+) -> Option<(f32, f32)> {
+    let open = st.current.and_then(|c| st.key_of(c))?;
+    let arriving = st.develop.arriving.as_ref()?;
+    if arriving.frame != open || !is_frame(of, &arriving.frame) {
+        return None;
+    }
+    let arriving = st.develop.arriving.take()?;
+    st.develop.zoom = arriving.zoom;
+    st.develop.zoom_free = arriving.free;
+    Some((arriving.at.0 * size.0, arriving.at.1 * size.1))
+}
+
+/// How the view was moved, for [`view_taken`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Moved {
+    /// By hand, the center from here: a pan, or a zoom about a point.
+    From((f32, f32)),
+    /// By hand, to a place of the picture on screen whatever it was at:
+    /// the navigator, the focus point.
+    To,
+    /// By hand, to a fit.
+    Fit,
+    /// By what is left of a scroll begun on the frame before, the
+    /// center from here: no choice of a place on this frame.
+    Glide((f32, f32)),
+}
+
+/// The size of the picture on screen, which the view's center is a
+/// point of: the size laid out last while `image_size` is cleared to
+/// center the next picture. None before any is laid out: the empty
+/// view is one pixel.
+fn view_size(st: &State) -> Option<(f32, f32)> {
+    [st.develop.image_size, st.develop.centered_in]
+        .into_iter()
+        .find(|(w, h)| *w > 1 && *h > 1)
+        .map(|(w, h)| (w as f32, h as f32))
+}
+
+/// The view was moved (a zoom, a fit, a pan) on the frame chosen, called
+/// once it has: by hand, the frame's place is its own from here
+/// (`view_left`). With the zoom kept between frames, a move made before
+/// the frame's own picture is laid out is made on the picture of the
+/// frame before, still on screen, and moves the view on its way to the
+/// frame by as much: a pan goes on from the frame's own place, not from
+/// the one the other frame is seen at. The zoom is then the one carried.
+/// A fit arrives fitted.
+pub(crate) fn view_taken(st: &mut State, app: &App, moved: Moved) {
+    let key = st.current.and_then(|c| st.key_of(c));
+    if !matches!(moved, Moved::Glide(_)) {
+        st.develop.placed = key.clone();
+    }
+    let carried = st.develop.arriving.take();
+    let comparing = st.culling.cull.as_ref().is_some_and(|c| c.compare > 1);
+    let Some(frame) = key.filter(|_| app.get_keep_zoom() && !comparing) else {
+        return;
+    };
+    if moved == Moved::Fit || (carried.is_none() && own_picture_laid(st, &frame)) {
+        return;
+    }
+    // With no develop landed yet there is no picture to hold, and the
+    // view is fitted until the frame's own is in
+    // (`browser::open::hold_outgoing`): no fit asked for, and the zoom
+    // carried stands.
+    let (zoom, free) = match &carried {
+        _ if st.develop.zoom > 0.0 => (st.develop.zoom, st.develop.zoom_free),
+        Some(a) => (a.zoom, a.free),
+        None => return,
+    };
+    let (cx, cy) = st.develop.center;
+    let at = match (view_size(st), carried, moved) {
+        (Some((w, h)), Some(a), Moved::From((x, y)) | Moved::Glide((x, y))) => {
+            (a.at.0 + (cx - x) / w, a.at.1 + (cy - y) / h)
+        }
+        // The view fitted for want of a picture to hold shows no place.
+        (_, Some(a), _) if st.develop.zoom <= 0.0 => a.at,
+        (Some((w, h)), ..) => (cx / w, cy / h),
+        (None, carried, _) => carried.map_or((0.5, 0.5), |a| a.at),
+    };
+    st.develop.carried_stand_in = Some((frame.clone(), zoom));
+    st.develop.arriving = Some(owners::Arriving {
+        frame,
+        zoom,
+        free,
+        at: (at.0.clamp(0.0, 1.0), at.1.clamp(0.0, 1.0)),
+    });
+}
+
+/// How long the touchpad rests between two scrolls: events nearer than
+/// this are one scroll, its glide after the fingers left included.
+const SCROLL_REST: std::time::Duration = std::time::Duration::from_millis(150);
+
+/// A touchpad's pan at `now`: whether it is the rest of a scroll begun
+/// on another frame than the open one.
+fn scroll_glides(st: &mut State, now: std::time::Instant) -> bool {
+    let open = st.current.and_then(|c| st.key_of(c));
+    let began = match st.develop.scrolled.take() {
+        Some((last, frame)) if now.saturating_duration_since(last) < SCROLL_REST => frame,
+        _ => open.clone(),
+    };
+    let glides = began != open;
+    st.develop.scrolled = Some((now, began));
+    glides
+}
+
+/// With the zoom kept between frames, whether the camera picture of
+/// another frame still stands in for the open one: the focus point it
+/// has is not the open frame's.
+fn another_stands_in(st: &State, app: &App) -> bool {
+    app.get_keep_zoom()
+        && st.culling.cull.is_none()
+        && crate::panel::cull::standing_in(st).is_some_and(|f| Some(f) != st.current)
+}
+
+/// Whether the picture on screen is the open frame's own, `key`'s,
+/// laid out: the loupe's in Cull or standing in, else its develop.
+fn own_picture_laid(st: &State, key: &crate::versions::Key) -> bool {
+    if st.culling.cull.is_some() || crate::panel::cull::standing_in(st) == st.current {
+        st.develop.image_size != (0, 0)
+            && st
+                .culling
+                .laid
+                .as_ref()
+                .is_some_and(|l| is_frame(&l.of, key))
+    } else {
+        own_develop(st).is_some()
+    }
+}
+
+/// The Settings switch to keep the zoom between frames turned off, or
+/// the crop opened or closed: the view on its way to the frame chosen
+/// is dropped, and its camera picture standing in is held to its own
+/// pixels.
+pub(crate) fn view_not_carried(st: &mut State) {
+    st.develop.arriving = None;
+    st.develop.carried_stand_in = None;
 }
 
 /// A point of a source `w` by `h` on the same source turned `quarters`
@@ -504,7 +783,37 @@ pub(crate) fn white_from_neutral(
 ) -> Result<(), NeutralMiss> {
     let base = own_white(&st)?;
     if let Some((own, shown)) = base.picture {
-        return picture_from_neutral(st, app, px, own, shown);
+        if open_is_picture(&st) {
+            return picture_from_neutral(st, app, px, own, shown);
+        }
+        // A converting raw Negative: the white stage on the
+        // positive left its own and shown lights here, but the
+        // panel's sliders are a raw's kelvin, not a picture's
+        // offset. The light that makes the patch grey is the
+        // Custom white to store.
+        let light = greycard_edit::white::picture_neutral(px, shown).ok_or(NeutralMiss::NoWhite)?;
+        if st.develop.target.is_some() && app.get_panel_tab() == "Masks" {
+            let Some((temperature, tint)) =
+                crate::panel::color::local_from_light(&mut st, app, light)
+            else {
+                return Err(NeutralMiss::NoWhite);
+            };
+            app.set_local_wb_on(true);
+            app.set_local_wb_kept(true);
+            app.set_local_temperature(temperature);
+            app.set_local_tint(tint);
+            drop(st);
+            app.invoke_stop_placing();
+            app.invoke_view_changed();
+            return Ok(());
+        }
+        app.set_as_shot(false);
+        app.set_temperature((light.cct as f32).clamp(2000.0, 12000.0));
+        app.set_tint((light.duv as f32).clamp(-0.05, 0.05));
+        drop(st);
+        app.invoke_stop_placing();
+        app.invoke_develop_changed();
+        return Ok(());
     }
     // Through the profile the develop used, not the file's own: a
     // neutral read through other matrices comes back as another
@@ -820,12 +1129,13 @@ pub(crate) fn show_crop_on_view(st: &State, app: &App, geometry: &Geometry) {
         app.get_view_height().max(1) as u32,
     );
     let zoom = effective_zoom(st, vw, vh);
+    let center = drawn_center(st, vw, vh);
     let c = geometry.effective_crop(sw, sh, camera_crop(st));
     let (pw, ph) = geometry.plane_size(sw, sh);
     let to_view = |fx: f32, fy: f32| {
         (
-            ((fx - frame.origin.0 - st.develop.center.0) * zoom + vw as f32 / 2.0) / scale,
-            ((fy - frame.origin.1 - st.develop.center.1) * zoom + vh as f32 / 2.0) / scale,
+            ((fx - frame.origin.0 - center.0) * zoom + vw as f32 / 2.0) / scale,
+            ((fy - frame.origin.1 - center.1) * zoom + vh as f32 / 2.0) / scale,
         )
     };
     let (l, t) = to_view(c.x * pw, c.y * ph);
@@ -834,6 +1144,11 @@ pub(crate) fn show_crop_on_view(st: &State, app: &App, geometry: &Geometry) {
     app.set_crop_top(t);
     app.set_crop_width(r - l);
     app.set_crop_height(b - t);
+    let (fw, fh) = (frame.size.0.max(1.0), frame.size.1.max(1.0));
+    app.set_nav_crop_x((c.x * pw - frame.origin.0) / fw);
+    app.set_nav_crop_y((c.y * ph - frame.origin.1) / fh);
+    app.set_nav_crop_w(c.w * pw / fw);
+    app.set_nav_crop_h(c.h * ph / fh);
     // Which handles and what of each side stand off the picture is a
     // matter of the crop on its picture alone, the same at any zoom and
     // wherever the view is panned: worked out when one of those has
@@ -930,10 +1245,11 @@ pub(crate) enum Picking {
 }
 
 /// The dropper in hand put down, with its hint; whether it was the
-/// defringe's, whose pass then wants its develop back. Part of the
-/// one way a tool on the picture is put down (`mask::put_down`), and
-/// by itself where only the dropper goes: a tab its button is not on,
-/// or another frame letting go of the mask it was a mask's.
+/// defringe's or the negative's, whose pass then wants its develop
+/// back. Part of the one way a tool on the picture is put down
+/// (`mask::put_down`), and by itself where only the dropper goes: a
+/// tab its button is not on, or another frame letting go of the mask
+/// it was a mask's.
 #[must_use]
 pub(crate) fn dropper_down(st: &mut State, app: &App) -> bool {
     st.develop.picking = None;
@@ -943,7 +1259,7 @@ pub(crate) fn dropper_down(st: &mut State, app: &App) -> bool {
     }
     app.set_picking("".into());
     crate::panel::deliver::drop_hint(app, st);
-    kind == "Defringe"
+    kind == "Defringe" || kind == "Negative"
 }
 
 /// Whether the dropper `kind`'s button is on the panel's `tab`, with a
@@ -954,6 +1270,8 @@ pub(crate) fn dropper_on_tab(kind: &str, tab: &str, masked: bool) -> bool {
     match kind {
         "White" | "Curve" | "Mixer" => tab == "Develop" || (tab == "Masks" && masked),
         "Defringe" => tab == "Develop",
+        "Negative" => tab == "Film",
+        "Focus" | "Vignette" => tab == "Effects",
         "Range" => tab == "Masks" && masked,
         _ => false,
     }
@@ -994,6 +1312,29 @@ pub(crate) fn dropper_reads_develop(st: &State) -> bool {
         && crate::panel::cull::standing_in(st).is_none()
 }
 
+/// Whether a dropper whose read needs its own develop may sample
+/// now: the picture on the GPU is the develop the open frame's edit
+/// currently asks for, not an earlier one. The Negative and
+/// Defringe droppers read the scan with the conversion off, which
+/// the pick asked for when it was taken up; until that develop
+/// lands, the texture is the converted picture the dropper must
+/// not read — a pick in that window is how a C-41 base came back
+/// blue-highest. Nor while another develop is still asked for and
+/// not yet sent: the debounce holds it back, and the generation
+/// has not risen for it yet. Nor where no develop could be asked
+/// for at all, which would leave the gate open on a picture no
+/// dropper's develop ever made. The other droppers read the
+/// picture on screen, so any develop of the frame is the right one
+/// for them.
+pub(crate) fn dropper_develop_current(st: &State, kind: &str) -> bool {
+    if kind != "Negative" && kind != "Defringe" {
+        return true;
+    }
+    st.develop.drawn_generation == st.develop.generation
+        && !st.develop.debounce.running()
+        && crate::panel::edit::develops_here(st)
+}
+
 /// What the status line says to a dropper pressed before the open
 /// frame's develop is up; the Neutral dropper's words are its
 /// [`NeutralMiss::Waiting`]'s.
@@ -1004,6 +1345,9 @@ pub(crate) fn waiting_said(kind: &str) -> String {
         "Curve" => tr!("curve"),
         "Range" => tr!("color range"),
         "Defringe" => tr!("defringe"),
+        "Focus" => tr!("Lens blur"),
+        "Negative" => tr!("negative"),
+        "Vignette" => tr!("Vignette"),
         _ => tr!("color mixer"),
     };
     tr!("{what}: wait for the develop", what = what)
@@ -1018,6 +1362,9 @@ pub(crate) fn picking_hint(kind: &str) -> String {
         "Defringe" => {
             tr!("defringe is off while picking; zoom to 1:1 and click a fringe; Esc to finish")
         }
+        "Focus" => tr!("Pick focus"),
+        "Negative" => tr!("click clear unexposed film; Esc to finish"),
+        "Vignette" => tr!("Pick center"),
         _ => {
             tr!(
                 "click a color for its band, drag up or down for saturation, sideways for hue; Esc to finish"
@@ -1026,6 +1373,9 @@ pub(crate) fn picking_hint(kind: &str) -> String {
     }
 }
 
+/// The history step a film base sample is recorded as.
+const SAMPLE_BASE_LABEL: &str = "Sample film base";
+
 /// Whether the open frame's size is known, which the view's mapping
 /// needs: until its first develop lands it has none, and the crop's
 /// fit on a source of no size is 0/0 (its aspect, its keystone), so a
@@ -1033,6 +1383,11 @@ pub(crate) fn picking_hint(kind: &str) -> String {
 /// through that panics in the renderer's tessellator; it waits.
 pub(crate) fn source_known(st: &State) -> bool {
     st.develop.source_size.0 > 0 && st.develop.source_size.1 > 0
+}
+
+/// The open frame's height over its width, its size known.
+pub(crate) fn source_aspect(st: &State) -> f32 {
+    st.develop.source_size.1 as f32 / st.develop.source_size.0 as f32
 }
 
 pub(crate) fn source_to_view(st: &State, app: &App, u: f32, v: f32) -> (f32, f32) {
@@ -1135,7 +1490,7 @@ impl ViewMap {
             source: (sw, sh),
             geometry,
             origin: frame.origin,
-            center: st.develop.center,
+            center: drawn_center(st, vw, vh),
         }
     }
 
@@ -1195,9 +1550,10 @@ pub(crate) fn view_to_source(st: &State, app: &App, x: f32, y: f32) -> (f32, f32
     } else {
         geometry.frame(sw, sh, camera_crop(st))
     };
+    let center = drawn_center(st, vw, vh);
     let r = (
-        (x * scale - vw as f32 / 2.0) / zoom + st.develop.center.0 + frame.origin.0,
-        (y * scale - vh as f32 / 2.0) / zoom + st.develop.center.1 + frame.origin.1,
+        (x * scale - vw as f32 / 2.0) / zoom + center.0 + frame.origin.0,
+        (y * scale - vh as f32 / 2.0) / zoom + center.1 + frame.origin.1,
     );
     let at = geometry.to_source(r, sw, sh);
     (at.0 / sw, at.1 / sw)
@@ -1234,7 +1590,7 @@ pub(crate) fn picture_at(st: &State, app: &App, x: f32, y: f32) -> bool {
         app.get_view_height().max(1) as u32,
     );
     let zoom = effective_zoom(st, view.0, view.1);
-    let (center, image) = (st.develop.center, st.develop.image_size);
+    let (center, image) = (drawn_center(st, view.0, view.1), st.develop.image_size);
     !zoom::in_view(view, zoom, center, image)
         || zoom::on_picture((x * scale, y * scale), view, zoom, center, image)
 }
@@ -1288,11 +1644,72 @@ fn view_in_frame(
     } else {
         geometry.frame(sw, sh, camera_crop(st))
     };
+    let center = drawn_center(st, vw, vh);
     let at = (
-        (x * scale - vw as f32 / 2.0) / zoom + st.develop.center.0,
-        (y * scale - vh as f32 / 2.0) / zoom + st.develop.center.1,
+        (x * scale - vw as f32 / 2.0) / zoom + center.0,
+        (y * scale - vh as f32 / 2.0) / zoom + center.1,
     );
     (at, frame.size)
+}
+
+/// The center the develop's view is drawn about in a view of `vw` by
+/// `vh` physical pixels: `develop.center` moved as the renderer moves
+/// it (`magnify::grid_center`), so the source position under each
+/// target pixel, the center plus the frame's origin as last laid out,
+/// is on the target's pixel grid, and a pointer is mapped to the
+/// picture pixel drawn under it, never its neighbor. `develop.center`
+/// itself stays where the pan left it, so a slow drag still adds up.
+///
+/// The center as it is wherever the viewport draws something other
+/// than the develop: the compare view, whose tiles each place their
+/// own frame; the culling loupe; and the camera's picture standing in
+/// for a develop in Develop (`cull::loupe_draws` covers it), which is
+/// drawn from a copy at its own scale, in its own tile, at a zoom held
+/// to the copy's 1:1 (`cull::tile_view`, `cull::stand_in_most`). Its
+/// drawn center is that copy's grid, not the develop's, and mapping
+/// through it would repeat the loupe's layout here. The raw center is
+/// off from the drawn one by under half a physical pixel, and the
+/// develop that lands in its place is mapped through its own.
+pub(crate) fn drawn_center(st: &State, vw: u32, vh: u32) -> (f32, f32) {
+    if compared(st) > 1 || crate::panel::cull::loupe_draws(st) {
+        return st.develop.center;
+    }
+    let origin = st
+        .develop
+        .laid
+        .as_ref()
+        .map_or((0.0, 0.0), |l| l.frame.origin);
+    greycard_viewport::render::magnify::grid_center(
+        st.develop.center,
+        origin,
+        effective_zoom(st, vw, vh),
+        (0, 0, vw, vh),
+    )
+}
+
+/// The center a zoom from `old` to `new` leaves, the point `p` from
+/// the view's (or its tile's) middle, physical pixels, held. About a
+/// pointer it is the drawn center ([`drawn_center`]) that is moved, so
+/// the frame pixel drawn under the pointer comes back under it, but
+/// for the new center's own put on the grid (under half a target
+/// pixel); the center a drag left can be half a frame pixel off it,
+/// which a zoom in from the fit multiplies. About the middle (the z and
+/// space keys) the center stays as it is, which `focus_arrived` and
+/// the loupe read as the middle the key left.
+pub(crate) fn zoomed_center(
+    st: &State,
+    (vw, vh): (u32, u32),
+    old: f32,
+    new: f32,
+    (px, py): (f32, f32),
+) -> (f32, f32) {
+    let middle = px.abs() < 1e-2 && py.abs() < 1e-2;
+    let from = if middle {
+        st.develop.center
+    } else {
+        drawn_center(st, vw, vh)
+    };
+    (from.0 + px / old - px / new, from.1 + py / old - py / new)
 }
 
 #[cfg(test)]
@@ -1317,6 +1734,184 @@ fn analyzed_at(st: &State, u: f32, v: f32, radius: f32) -> Option<scope::Reading
     st.develop.renderer.as_ref()?.analyzed_at(u, v, radius)
 }
 
+/// The scope's sampling area at a view position, in frame fractions.
+fn scope_sample_at(st: &State, app: &App, x: f32, y: f32) -> Option<(f32, f32, f32)> {
+    let ((u, v), (fw, _)) = view_to_frame(st, app, x, y)?;
+    let (vw, vh) = (
+        app.get_view_width().max(1) as u32,
+        app.get_view_height().max(1) as u32,
+    );
+    let radius =
+        HOVER_REACH * app.window().scale_factor() / effective_zoom(st, vw, vh) / fw.max(1.0);
+    Some((u, v, radius))
+}
+
+/// A point in the source at the frame's turn when it was pinned.
+pub(crate) struct Readout {
+    at: (f32, f32),
+    turn: u8,
+    color: Option<[f32; 3]>,
+}
+
+fn readout_point(point: &Readout, turn: u8) -> (f32, f32) {
+    match (turn % 4 + 4 - point.turn % 4) % 4 {
+        1 => (1.0 - point.at.1, point.at.0),
+        2 => (1.0 - point.at.0, 1.0 - point.at.1),
+        3 => (point.at.1, 1.0 - point.at.0),
+        _ => point.at,
+    }
+}
+
+fn can_add_readout(st: &State, app: &App, x: f32, y: f32) -> bool {
+    !(app.get_cull_mode()
+        || app.get_placeholder()
+        || app.get_original_on()
+        || st.develop.peek.is_some()
+        || own_develop(st) != Some(0)
+        || !source_known(st)
+        || on_original_half(app, x)
+        || view_to_frame(st, app, x, y).is_none())
+}
+
+/// Whether a view point (logical pixels) is left of the split's
+/// divider, on the Original, whose values a pin does not read: the
+/// view hides a pin there, and none is put or dragged there.
+fn on_original_half(app: &App, x: f32) -> bool {
+    app.get_beside_on()
+        && app.get_beside_split()
+        && app.get_beside_ready()
+        && x < app.get_view_width() as f32 / app.window().scale_factor() * app.get_beside_at()
+}
+
+fn add_readout(st: &mut State, app: &App, x: f32, y: f32) {
+    if !can_add_readout(st, app, x, y) {
+        tracing::warn!("cannot add an RGB readout until the photo's develop is shown");
+        return;
+    }
+    let (u, v) = view_to_source(st, app, x, y);
+    let (w, h) = st.develop.source_size;
+    let at = (u, v * w as f32 / h as f32);
+    if !at.0.is_finite() || !at.1.is_finite() {
+        tracing::warn!("cannot add an RGB readout at a non-finite photo position");
+        return;
+    }
+    st.develop.readouts.push(Readout {
+        at,
+        turn: current_turn(st),
+        color: None,
+    });
+    show_readouts(st, app);
+    app.window().request_redraw();
+}
+
+fn move_readout(st: &mut State, app: &App, id: i32, x: f32, y: f32) {
+    let Ok(i) = usize::try_from(id) else {
+        tracing::warn!(id, "cannot move an RGB readout with an invalid id");
+        return;
+    };
+    if i >= st.develop.readouts.len() || !x.is_finite() || !y.is_finite() {
+        tracing::warn!(
+            id,
+            x,
+            y,
+            "cannot move an RGB readout to an invalid position"
+        );
+        return;
+    }
+    let scale = app.window().scale_factor();
+    if !(0.0..app.get_view_width() as f32 / scale).contains(&x)
+        || !(0.0..app.get_view_height() as f32 / scale).contains(&y)
+        || !can_add_readout(st, app, x, y)
+    {
+        return;
+    }
+    let (u, v) = view_to_source(st, app, x, y);
+    let (w, h) = st.develop.source_size;
+    let at = (u, v * w as f32 / h as f32);
+    if !at.0.is_finite() || !at.1.is_finite() {
+        tracing::warn!("cannot move an RGB readout to a non-finite photo position");
+        return;
+    }
+    let turn = current_turn(st);
+    let point = &mut st.develop.readouts[i];
+    point.at = at;
+    point.turn = turn;
+    point.color = None;
+    show_readouts(st, app);
+    app.window().request_redraw();
+}
+
+/// Refresh the overlay from the same analysis picture the scopes use.
+pub(crate) fn show_readouts(st: &mut State, app: &App) {
+    let visible = !app.get_culling()
+        && !app.get_placeholder()
+        && st.develop.peek.is_none()
+        && own_develop(st) == Some(0)
+        && source_known(st);
+    let mut rows = Vec::new();
+    if visible && !st.develop.readouts.is_empty() {
+        let turn = current_turn(st);
+        let (w, h) = st.develop.source_size;
+        let map = ViewMap::of(st, app);
+        let scale = app.window().scale_factor();
+        let (vw, vh) = (
+            app.get_view_width() as f32 / scale,
+            app.get_view_height() as f32 / scale,
+        );
+        for i in 0..st.develop.readouts.len() {
+            let (u, v) = readout_point(&st.develop.readouts[i], turn);
+            let (x, y) = map.to_view(u, v * h as f32 / w as f32);
+            if !(0.0..vw).contains(&x) || !(0.0..vh).contains(&y) {
+                continue;
+            }
+            let Some((fx, fy, radius)) = scope_sample_at(st, app, x, y) else {
+                continue;
+            };
+            if let Some(reading) = analyzed_at(st, fx, fy, radius) {
+                st.develop.readouts[i].color = Some(reading.color);
+            }
+            let color = st.develop.readouts[i].color;
+            let value = |v: Option<f32>| -> slint::SharedString {
+                v.map_or_else(|| "--".into(), |v| scope::level(v).to_string().into())
+            };
+            rows.push(crate::RgbReadout {
+                id: i as i32,
+                x,
+                y,
+                red: value(color.map(|c| c[0])),
+                green: value(color.map(|c| c[1])),
+                blue: value(color.map(|c| c[2])),
+                luma: value(color.map(scope::luma)),
+                luma_only: st.develop.readouts_luma_only,
+            });
+        }
+    }
+    let shown = app.get_rgb_readouts();
+    let same = shown.row_count() == rows.len()
+        && rows.iter().enumerate().all(|(i, row)| {
+            shown.row_data(i).is_some_and(|old| {
+                old.id == row.id
+                    && old.x == row.x
+                    && old.y == row.y
+                    && old.red == row.red
+                    && old.green == row.green
+                    && old.blue == row.blue
+                    && old.luma == row.luma
+                    && old.luma_only == row.luma_only
+            })
+        });
+    if !same {
+        match shown.as_any().downcast_ref::<VecModel<crate::RgbReadout>>() {
+            Some(model) if model.row_count() == rows.len() => {
+                for (i, row) in rows.into_iter().enumerate() {
+                    model.set_row_data(i, row);
+                }
+            }
+            _ => app.set_rgb_readouts(ModelRc::new(VecModel::from(rows))),
+        }
+    }
+}
+
 /// The color under the pointer on the scopes: its marks and its
 /// levels, read from the analysis picture the scopes binned, so each
 /// mark sits on the trace it is part of. None off the picture, in
@@ -1328,20 +1923,7 @@ pub(crate) fn show_hover(st: &mut State, app: &App) {
         .develop
         .hover
         .filter(|_| !app.get_culling() && !app.get_placeholder())
-        .and_then(|(x, y)| {
-            let ((u, v), (fw, _)) = view_to_frame(st, app, x, y)?;
-            // A few screen pixels about the pointer, so the marks
-            // follow the picture's tones and not each blade of grass
-            // in it; at 1:1 that is under one analysis pixel.
-            let (vw, vh) = (
-                app.get_view_width().max(1) as u32,
-                app.get_view_height().max(1) as u32,
-            );
-            let radius = HOVER_REACH * app.window().scale_factor()
-                / effective_zoom(st, vw, vh)
-                / fw.max(1.0);
-            Some((u, v, radius))
-        });
+        .and_then(|(x, y)| scope_sample_at(st, app, x, y));
     let reading = at.and_then(|(u, v, radius)| analyzed_at(st, u, v, radius));
     let Some(reading) = reading else {
         // On the open frame's own develop, its analysis not back yet:
@@ -1371,14 +1953,16 @@ pub(crate) fn show_hover(st: &mut State, app: &App) {
         return;
     }
     st.develop.hover_shown = Some(shown);
-    let marks: Vec<ScopeMark> = scope::marks(st.develop.scope, reading.color, reading.across)
-        .into_iter()
-        .map(|m| ScopeMark {
-            x: m.x,
-            y: m.y,
-            channel: m.channel as i32,
-        })
-        .collect();
+    let vector_zoom = if app.get_vector_zoom() { 2.0 } else { 1.0 };
+    let marks: Vec<ScopeMark> =
+        scope::marks_with_zoom(st.develop.scope, reading.color, reading.across, vector_zoom)
+            .into_iter()
+            .map(|m| ScopeMark {
+                x: m.x,
+                y: m.y,
+                channel: m.channel as i32,
+            })
+            .collect();
     // The same rows moved where there are as many, so the marks glide
     // to the next color (the `.slint` side animates them) rather than
     // being made anew at it.
@@ -1397,7 +1981,7 @@ pub(crate) fn show_hover(st: &mut State, app: &App) {
     app.set_scope_marks_outside(!reading.selected);
 }
 
-/// How far about the pointer the readout reads, logical pixels.
+/// How far about the pointer or a pin the readout reads, logical pixels.
 const HOVER_REACH: f32 = 3.0;
 
 /// The pointer left the view: the color under it comes off the
@@ -1441,9 +2025,10 @@ pub(crate) fn view_to_plane(st: &State, app: &App, x: f32, y: f32) -> (f32, f32)
         geometry.frame(sw, sh, camera_crop(st))
     };
     let (pw, ph) = geometry.plane_size(sw, sh);
+    let center = drawn_center(st, vw, vh);
     let r = (
-        (x * scale - vw as f32 / 2.0) / zoom + st.develop.center.0 + frame.origin.0,
-        (y * scale - vh as f32 / 2.0) / zoom + st.develop.center.1 + frame.origin.1,
+        (x * scale - vw as f32 / 2.0) / zoom + center.0 + frame.origin.0,
+        (y * scale - vh as f32 / 2.0) / zoom + center.1 + frame.origin.1,
     );
     (r.0 / pw, r.1 / ph)
 }
@@ -1529,12 +2114,87 @@ fn pick_through(
     )
 }
 
-/// The zoom in words for the panel: fitted, or a percentage of 1:1.
-pub(crate) fn zoom_label(zoom: f32) -> slint::SharedString {
+/// The Navigator's Fit or Fill and the level a click zooms to, as the
+/// settings file has them; the third button starts at the click's. A
+/// file without one (one from before it) keeps the window's 1:1, so a
+/// click on the picture zooms to 1:1 as it did.
+pub(crate) fn show_zoom_prefs(app: &App, remembered: &crate::settings::Settings) {
+    app.set_fit_pref(if remembered.zoom_fill { "fill" } else { "fit" }.into());
+    if let Some(z) = remembered.user_zoom.filter(|z| z.is_finite() && *z > 0.0) {
+        let z = z.clamp(0.02, 16.0);
+        app.set_click_zoom(z);
+        app.set_user_zoom(z);
+    }
+}
+
+/// Whether the default view (`zoom == 0`) currently fills the viewport.
+/// Compare view and crop mode always stay on Fit.
+pub(crate) fn fills(st: &State) -> bool {
+    st.develop.fill && compared(st) <= 1 && !st.develop.crop_mode
+}
+
+/// Reports the glide destination during an active glide so intermediate frames
+/// do not overwrite the saved custom zoom.
+pub(crate) fn zoom_mode(st: &State, vw: u32, vh: u32) -> (&'static str, f32) {
+    let (asked, zoom) = match st.develop.zoom_glide {
+        Some(g) => (g.asked, g.to.0),
+        None => (st.develop.zoom, effective_zoom(st, vw, vh)),
+    };
+    if asked <= 0.0 {
+        return (if fills(st) { "fill" } else { "fit" }, zoom);
+    }
+    let mode = if (asked - 1.0).abs() < 1e-4 {
+        "100"
+    } else {
+        "custom"
+    };
+    (mode, zoom)
+}
+
+pub(crate) fn show_zoom_mode(st: &State, app: &App, vw: u32, vh: u32) {
+    let (mode, level) = zoom_mode(st, vw, vh);
+    if app.get_zoom_mode() != mode {
+        app.set_zoom_mode(mode.into());
+    }
+    if (app.get_zoom_level() - level).abs() > 1e-5 {
+        app.set_zoom_level(level);
+    }
+    if mode == "custom" && (app.get_user_zoom() - level).abs() > 1e-5 {
+        app.set_user_zoom(level);
+    }
+}
+
+/// The zoom in words for the panel: fitted, filled, or a percentage of 1:1.
+pub(crate) fn zoom_label(zoom: f32, fill: bool) -> slint::SharedString {
     if zoom > 0.0 {
         format!("{}%", (zoom * 100.0).round() as i32).into()
+    } else if fill {
+        tr!("zoom" => "Fill").into()
     } else {
         tr!("zoom" => "Fit").into()
+    }
+}
+
+/// The canvas's shade after one of its keys, and the shade the white
+/// and black keys go back to: `key` 0 the next shade round (black,
+/// the greys, white, black again), letting go of the one to go back
+/// to; 1 white, 2 black, and the same key again back to the shade
+/// before. One to the other (white, then black) still goes back to
+/// the shade before both; again with none to go back to, as on a
+/// white chosen by hand, goes to mid grey.
+pub(crate) fn canvas_keyed(choice: i32, back: Option<i32>, key: i32) -> (i32, Option<i32>) {
+    const MID_GREY: i32 = 2;
+    let last = crate::render::CANVAS_NAMES.len() as i32 - 1;
+    let choice = choice.clamp(0, last);
+    let target = match key {
+        1 => last,
+        2 => 0,
+        _ => return ((choice + 1) % (last + 1), None),
+    };
+    if choice == target {
+        (back.unwrap_or(MID_GREY), None)
+    } else {
+        (target, back.or(Some(choice)))
     }
 }
 
@@ -1549,9 +2209,75 @@ pub(crate) fn effective_zoom(st: &State, vw: u32, vh: u32) -> f32 {
     drawn_zoom(st, chosen_zoom(st, vw, vh), vw, vh)
 }
 
+thread_local! {
+    pub(crate) static GLIDES: std::cell::Cell<bool> = const { std::cell::Cell::new(!cfg!(test)) };
+}
+
+pub(crate) fn view_now(st: &State, app: &App) -> (f32, (f32, f32)) {
+    let (vw, vh) = (
+        app.get_view_width().max(1) as u32,
+        app.get_view_height().max(1) as u32,
+    );
+    (effective_zoom(st, vw, vh), st.develop.center)
+}
+
+pub(crate) fn glide_from(st: &mut State, app: &App, from: (f32, (f32, f32))) {
+    st.develop.zoom_glide = None;
+    let to = view_now(st, app);
+    if !GLIDES.with(std::cell::Cell::get) || from == to || from.0 <= 0.0 || to.0 <= 0.0 {
+        return;
+    }
+    st.develop.zoom_glide = Some(crate::owners::ZoomGlide {
+        from,
+        to,
+        asked: st.develop.zoom,
+        started: std::time::Instant::now(),
+        last: from,
+    });
+    st.develop.zoom = from.0;
+    st.develop.center = from.1;
+    app.window().request_redraw();
+}
+
+pub(crate) fn glide_step(st: &mut State, app: &App) {
+    glide_step_at(st, app, std::time::Instant::now());
+}
+
+pub(crate) fn glide_step_at(st: &mut State, app: &App, now: std::time::Instant) {
+    let Some(mut glide) = st.develop.zoom_glide else {
+        return;
+    };
+    if (st.develop.zoom, st.develop.center) != glide.last {
+        st.develop.zoom_glide = None;
+        return;
+    }
+    let t = now.saturating_duration_since(glide.started).as_secs_f32() / zoom::GLIDE.as_secs_f32();
+    if t >= 1.0 {
+        st.develop.zoom = glide.asked;
+        st.develop.center = glide.to.1;
+        st.develop.zoom_glide = None;
+        crop_follows_view(st, app);
+        return;
+    }
+    let (z, c) = zoom::between(glide.from, glide.to, t);
+    st.develop.zoom = z;
+    st.develop.center = c;
+    glide.last = (z, c);
+    st.develop.zoom_glide = Some(glide);
+    crop_follows_view(st, app);
+    app.window().request_redraw();
+}
+
 /// The zoom chosen, as `effective_zoom` but never held: what the
 /// develop lands at, and what a zoom about the cursor steps from.
 pub(crate) fn chosen_zoom(st: &State, vw: u32, vh: u32) -> f32 {
+    if st.develop.zoom <= 0.0 && fills(st) {
+        let (iw, ih) = st.develop.image_size;
+        if iw == 0 || ih == 0 {
+            return 1.0;
+        }
+        return zoom::fill(zoom_cell(st, vw, vh), (iw, ih)).clamp(0.02, 16.0);
+    }
     zoom::effective(
         st.develop.zoom,
         zoom_cell(st, vw, vh),
@@ -1562,7 +2288,7 @@ pub(crate) fn chosen_zoom(st: &State, vw: u32, vh: u32) -> f32 {
 /// The view's cell, matted on one frame alone.
 fn zoom_cell(st: &State, vw: u32, vh: u32) -> (u32, u32) {
     let cell = view_cell(st, vw, vh);
-    if st.develop.mat && compared(st) <= 1 {
+    if st.develop.mat && tiles_up(st) <= 1 {
         zoom::matted(cell)
     } else {
         cell
@@ -1619,10 +2345,18 @@ fn compared(st: &State) -> usize {
         .map_or(1, |c| c.compare)
 }
 
-/// [`zoom::cell`] for the state: how many frames the compare view
-/// is showing, if it is showing any.
+/// How many tiles the compare view draws: fewer than it was asked for
+/// where fewer frames are shown.
+fn tiles_up(st: &State) -> usize {
+    match st.culling.cull.as_ref() {
+        Some(cull) if cull.compare > 1 => cull.rows(&st.views.shown).len().max(1),
+        _ => 1,
+    }
+}
+
+/// [`zoom::cell`] for the state: the room of one tile of those drawn.
 pub(crate) fn view_cell(st: &State, vw: u32, vh: u32) -> (u32, u32) {
-    zoom::cell(vw, vh, compared(st))
+    zoom::cell(vw, vh, tiles_up(st))
 }
 
 /// The output the export sheet's color space `key` names, for the
@@ -1659,6 +2393,19 @@ fn shown_output(key: &str) -> export::Output {
         *last = Some((key.to_string(), output.clone()));
         output
     })
+}
+
+/// Linear sRGB to the primaries the develop's scopes read in, the
+/// export sheet's as the viewport shows them, rows; `None` for sRGB
+/// itself, whose encoded values the camera's JPEG already holds.
+pub(crate) fn srgb_to_output(app: &App) -> Option<[[f32; 3]; 3]> {
+    use greycard_core::color::{invert3, mul3};
+    let to = shown_output(app.get_export_space().as_str())
+        .in_color()
+        .matrix();
+    let m = mul3(to, invert3(export::Space::Srgb.matrix())?);
+    let identity = (0..3).all(|r| (0..3).all(|c| (m[r][c] - f32::from(r == c)).abs() < 1e-4));
+    (!identity).then_some(m)
 }
 
 /// The monitor's table on the renderer, for the panel's output
@@ -1830,6 +2577,16 @@ pub(crate) fn proof_settings(app: &App) -> Option<display::Proof> {
 }
 
 pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
+    // A develop slider let go: the rest that records its drag starts
+    // over from the release.
+    {
+        let (state, worker, app_weak) = (state.clone(), worker.clone(), app.as_weak());
+        app.global::<crate::SliderHold>().on_released(move || {
+            if let Some(app) = app_weak.upgrade() {
+                crate::panel::edit::slider_released(&mut state.borrow_mut(), &app, &worker);
+            }
+        });
+    }
     // A change the shader handles: redraw, and remember it.
     {
         let (state, worker, app_weak) = (state.clone(), worker.clone(), app.as_weak());
@@ -1845,13 +2602,41 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                 leave_cull(&mut st, &app, &worker, with);
                 return;
             }
+            // The Exposure where the develop reads it (the film spends
+            // it on the negative, and the finish puts none on the
+            // print; a Bloom's threshold): a develop control then, as
+            // the film's own Exposure is, Light's switch with it. The
+            // Exposure alone is asked about: a mask's Detail asks for
+            // its planes below. Asked before the Original is put away,
+            // which would develop the edit before the move. A mask's
+            // Light is the finish's alone.
+            let light = greycard_edit::Light {
+                enabled: app.get_light_enabled(),
+                exposure: app.get_exposure(),
+                ..st.develop.edit.light
+            };
+            if st.develop.target.is_none()
+                && light.effective().exposure != st.develop.edit.light.effective().exposure
+            {
+                let mut moved = st.develop.edit.clone();
+                moved.light = light;
+                if !crate::panel::history::same_develop(&moved, &st.develop.edit)
+                    && !crate::panel::beside::develops_alike(&st, &app, &moved, &st.develop.edit)
+                {
+                    crate::panel::mask::look_edited(&mut st, &app);
+                    crate::panel::look_preview::panel_moved(&st, &app);
+                    drop(st);
+                    app.invoke_develop_changed();
+                    return;
+                }
+            }
             crate::panel::cull::leave_developed(&mut st, &app);
             crate::panel::original::off(&mut st, &app, false);
             // A look control drawn by the shader alone (Exposure, the
             // tone sliders, the output sharpen, a mask's look): the
             // preview is redrawn on the card at every move, and the
             // worker's background work stands aside for it.
-            crate::panel::edit::moving(&worker);
+            crate::panel::edit::moving(&worker, crate::panel::drag::Shown::Next);
             crate::panel::mask::look_edited(&mut st, &app);
             crate::panel::look_preview::panel_moved(&st, &app);
             // A mask's Detail that needs a plane the develop has not
@@ -1877,7 +2662,8 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             // for `geometry-settled`.
             let geometry = read_geometry(&app);
             if !crate::panel::crop::geometry_held(&app)
-                && crate::panel::crop::fills_see_otherwise(&st, &geometry)
+                && (crate::panel::crop::fills_see_otherwise(&st, &geometry)
+                    || crate::panel::crop::negative_auto_sees_otherwise(&st, &geometry))
             {
                 st.develop.edit.geometry = geometry;
                 crate::panel::edit::develop_soon(
@@ -1890,6 +2676,64 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             }
             app.window().request_redraw();
             schedule_save(&mut st, app.as_weak());
+        });
+    }
+    {
+        let (state, app_weak) = (state.clone(), app.as_weak());
+        app.on_readout_can_add(move |x, y| {
+            app_weak
+                .upgrade()
+                .is_some_and(|app| can_add_readout(&state.borrow(), &app, x, y))
+        });
+    }
+    {
+        let (state, app_weak) = (state.clone(), app.as_weak());
+        app.on_readout_add(move |x, y| {
+            if let Some(app) = app_weak.upgrade() {
+                add_readout(&mut state.borrow_mut(), &app, x, y);
+            }
+        });
+    }
+    {
+        let (state, app_weak) = (state.clone(), app.as_weak());
+        app.on_readout_move(move |id, x, y| {
+            if let Some(app) = app_weak.upgrade() {
+                move_readout(&mut state.borrow_mut(), &app, id, x, y);
+            }
+        });
+    }
+    {
+        let (state, app_weak) = (state.clone(), app.as_weak());
+        app.on_readout_toggle_luma(move || {
+            if let Some(app) = app_weak.upgrade() {
+                let mut st = state.borrow_mut();
+                st.develop.readouts_luma_only = !st.develop.readouts_luma_only;
+                show_readouts(&mut st, &app);
+            }
+        });
+    }
+    {
+        let (state, app_weak) = (state.clone(), app.as_weak());
+        app.on_readout_remove(move |id| {
+            if let Some(app) = app_weak.upgrade() {
+                let mut st = state.borrow_mut();
+                if let Ok(i) = usize::try_from(id)
+                    && i < st.develop.readouts.len()
+                {
+                    st.develop.readouts.remove(i);
+                    show_readouts(&mut st, &app);
+                }
+            }
+        });
+    }
+    {
+        let (state, app_weak) = (state.clone(), app.as_weak());
+        app.on_readout_remove_all(move || {
+            if let Some(app) = app_weak.upgrade() {
+                let mut st = state.borrow_mut();
+                st.develop.readouts.clear();
+                show_readouts(&mut st, &app);
+            }
         });
     }
     // The scope the panel shows. The bins are taken again for it, so
@@ -1950,6 +2794,14 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                 app.window().request_redraw();
             }
         });
+        let (state_here, app_weak) = (state.clone(), app.as_weak());
+        app.on_vector_zoom_changed(move || {
+            if let Some(app) = app_weak.upgrade() {
+                let mut st = state_here.borrow_mut();
+                show_hover(&mut st, &app);
+                app.window().request_redraw();
+            }
+        });
         let app_weak = app.as_weak();
         app.on_warn_changed(move || {
             if let Some(app) = app_weak.upgrade() {
@@ -2002,9 +2854,23 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
         });
         // The canvas's color: a frame, the Rectangle behind the
         // viewport following it at once through `canvas-colors`.
+        // A shade chosen by hand lets go of the one a key would go
+        // back to.
         let app_weak = app.as_weak();
         app.on_canvas_changed(move || {
             if let Some(app) = app_weak.upgrade() {
+                app.set_canvas_back(-1);
+                app.window().request_redraw();
+            }
+        });
+        // The canvas's keys (`canvas_keyed`).
+        let app_weak = app.as_weak();
+        app.on_canvas_key(move |key| {
+            if let Some(app) = app_weak.upgrade() {
+                let back = Some(app.get_canvas_back()).filter(|b| *b >= 0);
+                let (choice, back) = canvas_keyed(app.get_canvas_choice(), back, key);
+                app.set_canvas_choice(choice);
+                app.set_canvas_back(back.unwrap_or(-1));
                 app.window().request_redraw();
             }
         });
@@ -2054,8 +2920,14 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                 let hint = picking_hint(kind.as_str());
                 crate::panel::deliver::show_hint(&app, &mut state.borrow_mut(), &hint);
                 // The defringe's dropper wants the pass's input on
-                // screen, not its output: see `edit_to_develop`.
-                if kind == "Defringe" {
+                // screen, not its output, and the negative's wants
+                // the scan with the conversion off: see
+                // `edit_to_develop`.
+                if kind == "Defringe" || kind == "Negative" {
+                    // That develop goes at once, not after the
+                    // sliders' rest: the pick a moment later must
+                    // read it, not the picture on screen.
+                    state.borrow_mut().develop.send_now = true;
                     app.invoke_develop_changed();
                 }
             }
@@ -2073,8 +2945,37 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             if picking == "White" && crate::panel::color::white_refused(&st, &app) {
                 return;
             }
-            if !dropper_reads_develop(&st) {
+            if !dropper_reads_develop(&st) || !dropper_develop_current(&st, picking.as_str()) {
                 crate::panel::deliver::show_hint(&app, &mut st, &waiting_said(picking.as_str()));
+                return;
+            }
+            // Pick focus reads the lens blur's map, not the picture: the
+            // Focus set, the tool put down.
+            if picking == "Focus" {
+                if !crate::panel::lens_blur::pick_focus(&st, &app, x, y) {
+                    if let Some(words) = crate::panel::lens_blur::pick_missed(&st) {
+                        crate::panel::deliver::show_hint(&app, &mut st, &words);
+                    }
+                    return;
+                }
+                drop(st);
+                app.invoke_stop_placing();
+                app.invoke_develop_changed();
+                return;
+            }
+            // Pick center takes the place, not the picture there: the
+            // vignette centered on it, the tool put down. A press off
+            // the picture leaves it in hand.
+            if picking == "Vignette" {
+                let Some(((u, v), _)) = view_to_frame(&st, &app, x, y) else {
+                    return;
+                };
+                tracing::info!("vignette center at ({u:.3}, {v:.3}) of the frame");
+                app.set_vignette_center_x(u);
+                app.set_vignette_center_y(v);
+                drop(st);
+                app.invoke_stop_placing();
+                app.invoke_view_changed();
                 return;
             }
             // The color pick's square is the size chosen beside it;
@@ -2164,8 +3065,47 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                         app.set_lens_defringe_green_center(hue);
                     }
                     // No word about it: the Center slider has moved,
-                    // and it carries the number.
+                    // and it carries the number. The move changes no
+                    // pixel — the pass is off while this dropper is
+                    // out — so it asks for no develop: a pick after
+                    // this one reads the same picture, and a develop
+                    // in between would only make it wait for the
+                    // same pixels. The move is still recorded, so
+                    // the sidecar keeps it.
+                    crate::panel::edit::schedule_save(&mut st, app.as_weak());
+                }
+                "Negative" => {
+                    // The base is the clear film's, read off the scan
+                    // with the conversion off: see `edit_to_develop`.
+                    // The sample is the 41x41 mean `sample_view_at`
+                    // reads at reach 20, not the median the conversion
+                    // would want: the viewport sampler reads a mean,
+                    // and a median needs an engine measurement that
+                    // does not exist yet.
+                    let Some(base) = sample_view_at(&st, &app, x, y, 20) else {
+                        return;
+                    };
+                    // A move on the panel the save has yet to record
+                    // is a step first, as a preset over it records
+                    // it; the sample itself is a step of its own,
+                    // under its name.
+                    crate::panel::edit::record_panel(&mut st, &app);
+                    app.set_negative_base_r(base[0]);
+                    app.set_negative_base_g(base[1]);
+                    app.set_negative_base_b(base[2]);
+                    app.set_negative_base_source("sampled".into());
+                    app.set_negative_base_color(
+                        crate::panel::edit::negative_base_swatch(base),
+                    );
+                    let edit = read_edit(&app, &st.develop.edit, st.develop.target);
+                    if let Some(c) = st.current
+                        && let Some(edit) = crate::panel::edit::panel_state(&mut st, edit)
+                        && let Some(mut line) = st.line_mut(c)
+                    {
+                        line.record_as(edit, Some(SAMPLE_BASE_LABEL.to_string()));
+                    }
                     drop(st);
+                    app.invoke_stop_placing();
                     app.invoke_develop_changed();
                 }
                 "Range" => {
@@ -2348,6 +3288,13 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                 level * factor
             }
             .clamp(0.02, 16.0);
+            // A step to a whole zoom is that level, on every tile of
+            // Compare, as if it were picked: its pixels are shown.
+            let whole = a_step(factor)
+                && app.get_actual_pixels()
+                && new > 0.999
+                && (new - new.round()).abs() < 1e-3;
+            let new = if whole { new.round() } else { new };
             // The image pixel under the cursor stays under the cursor,
             // in the compare view the one in the tile it is over: as
             // many tiles as the frame drew.
@@ -2358,11 +3305,12 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                 .filter(|c| c.compare > 1)
                 .map_or(1, |c| c.rows(&st.views.shown).len());
             let (px, py) = zoom::offset_in_tile(vw, vh, tiles, (x * scale, y * scale));
-            st.develop.center.0 += px / old - px / new;
-            st.develop.center.1 += py / old - py / new;
+            let from = st.develop.center;
+            st.develop.center = zoomed_center(&st, (vw, vh), old, new, (px, py));
             st.develop.zoom = new;
-            st.develop.zoom_free = true;
+            st.develop.zoom_free = !whole;
             st.develop.zoom_back = None;
+            view_taken(&mut st, &app, Moved::From(from));
             crop_follows_view(&st, &app);
             app.window().request_redraw();
         });
@@ -2378,8 +3326,11 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                 return;
             };
             let mut st = state.borrow_mut();
+            let from = view_now(&st, &app);
             st.develop.zoom_back = None;
+            let mut moved = Moved::From(st.develop.center);
             if level <= 0.0 {
+                moved = Moved::Fit;
                 st.develop.zoom = 0.0;
                 let (iw, ih) = st.develop.image_size;
                 st.develop.center = (iw as f32 / 2.0, ih as f32 / 2.0);
@@ -2393,11 +3344,12 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                 // the level chosen, which a stand-in is drawn under.
                 let old = effective_zoom(&st, vw, vh);
                 let (px, py) = (x * scale - vw as f32 / 2.0, y * scale - vh as f32 / 2.0);
-                st.develop.center.0 += px / old - px / level;
-                st.develop.center.1 += py / old - py / level;
+                st.develop.center = zoomed_center(&st, (vw, vh), old, level, (px, py));
                 st.develop.zoom = level;
                 st.develop.zoom_free = false;
             }
+            view_taken(&mut st, &app, moved);
+            glide_from(&mut st, &app, from);
             crop_follows_view(&st, &app);
             app.window().request_redraw();
         };
@@ -2438,19 +3390,22 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             if iw == 0 || ih == 0 {
                 return;
             }
+            // Through the center the picture is drawn about, as
+            // `picture_at` tests a press.
             let zoom = effective_zoom(&st, vw, vh);
             if !zoom::on_picture(
                 (x * scale, y * scale),
                 (vw, vh),
                 zoom,
-                st.develop.center,
+                drawn_center(&st, vw, vh),
                 (iw, ih),
             ) {
                 return;
             }
             let fitted = st.develop.zoom == 0.0;
+            let target = app.get_click_zoom().clamp(0.02, 16.0);
             drop(st);
-            zoom_to2(if fitted { 1.0 } else { 0.0 }, x, y);
+            zoom_to2(if fitted { target } else { 0.0 }, x, y);
         });
         // A middle click: 200% at the point, and at 200% back to the
         // zoom and the place it came from, or to fit when that was
@@ -2475,12 +3430,14 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             if iw == 0 || ih == 0 {
                 return;
             }
+            // Through the center the picture is drawn about, as
+            // `picture_at` tests a press.
             let zoom = effective_zoom(&st, vw, vh);
             if !zoom::on_picture(
                 (x * scale, y * scale),
                 (vw, vh),
                 zoom,
-                st.develop.center,
+                drawn_center(&st, vw, vh),
                 (iw, ih),
             ) {
                 return;
@@ -2494,7 +3451,10 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                         tracing::info!("middle click: back from 200% to {}", back.zoom);
                         st.develop.zoom = back.zoom;
                         st.develop.zoom_free = back.free;
-                        st.develop.center = back.center;
+                        // By as much as the way there moved it, where
+                        // the frame's own picture is still to come.
+                        let from = std::mem::replace(&mut st.develop.center, back.center);
+                        view_taken(&mut st, &app, Moved::From(from));
                         crop_follows_view(&st, &app);
                         app.window().request_redraw();
                     }
@@ -2546,19 +3506,30 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                 let mut st = state.borrow_mut();
                 st.develop.focus_pending = None;
                 if st.develop.zoom <= 0.0 {
-                    if let Some(center) = focus_target(&st, &app) {
+                    // With the zoom kept between frames, only from the
+                    // open frame's own picture as drawn: the point is in
+                    // its pixels, and the one of a frame still standing
+                    // in is not this one's.
+                    let own = !app.get_keep_zoom()
+                        || compared(&st) > 1
+                        || st
+                            .current
+                            .and_then(|c| st.key_of(c))
+                            .is_some_and(|key| own_picture_laid(&st, &key));
+                    if own && let Some(center) = focus_target(&st, &app) {
                         tracing::info!("zoom key: {level}:1 on the camera's focus point");
                         st.develop.zoom_back = None;
                         st.develop.zoom = level;
                         st.develop.zoom_free = false;
                         st.develop.center = center;
+                        view_taken(&mut st, &app, Moved::To);
                         crop_follows_view(&st, &app);
                         app.window().request_redraw();
                         return;
                     }
                     // Waited for only while the picture has not said:
                     // never in a compare view, nor once it said none.
-                    if !focus_answered(&st) {
+                    if !own || !focus_answered(&st) {
                         let culling = st.culling.cull.is_some();
                         st.develop.focus_pending =
                             st.current.and_then(|c| st.key_of(c)).map(|frame| {
@@ -2572,7 +3543,8 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                     // A loupe picture from the local previews read
                     // nothing of the file: its head is read now, one
                     // read a path; with none to be had, no wait.
-                    if st.develop.focus_pending.is_some()
+                    if !another_stands_in(&st, &app)
+                        && st.develop.focus_pending.is_some()
                         && crate::panel::cull::loupe_draws(&st)
                         && let Some(path) = crate::panel::cull::loupe_focus_owed(&st)
                         && !crate::focus_points::read_then(path)
@@ -2591,7 +3563,8 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
     }
     // The navigator: a press or drag puts that point of the frame at
     // the view's center, kept within the frame while it is larger
-    // than the view.
+    // than the view. Retarget an active glide rather than interrupting it
+    // on a quick second click.
     {
         let (state, app_weak) = (state.clone(), app.as_weak());
         app.on_navigate(move |fx, fy| {
@@ -2603,12 +3576,13 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                 app.get_view_width().max(1) as u32,
                 app.get_view_height().max(1) as u32,
             );
-            let zoom = effective_zoom(&st, vw, vh);
-            let (fw, fh) = (
-                st.develop.image_size.0 as f32,
-                st.develop.image_size.1 as f32,
-            );
-            let (shown_w, shown_h) = (vw as f32 / zoom, vh as f32 / zoom);
+            let glide = st.develop.zoom_glide;
+            let zoom = glide.map_or_else(|| effective_zoom(&st, vw, vh), |g| g.to.0);
+            let (cw, ch) = view_cell(&st, vw, vh);
+            let Some((fw, fh)) = view_size(&st) else {
+                return;
+            };
+            let (shown_w, shown_h) = (cw as f32 / zoom, ch as f32 / zoom);
             let place = |f: f32, frame: f32, shown: f32| {
                 if shown >= frame {
                     frame / 2.0
@@ -2616,7 +3590,21 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                     (f * frame).clamp(shown / 2.0, frame - shown / 2.0)
                 }
             };
-            st.develop.center = (place(fx, fw, shown_w), place(fy, fh, shown_h));
+            let center = (place(fx, fw, shown_w), place(fy, fh, shown_h));
+            match glide {
+                Some(g) => {
+                    st.develop.zoom_glide = Some(crate::owners::ZoomGlide {
+                        from: g.last,
+                        to: (g.to.0, center),
+                        started: std::time::Instant::now(),
+                        ..g
+                    });
+                }
+                None => {
+                    st.develop.center = center;
+                    view_taken(&mut st, &app, Moved::To);
+                }
+            }
             crop_follows_view(&st, &app);
             app.window().request_redraw();
         });
@@ -2650,8 +3638,10 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                 app.get_view_height().max(1) as u32,
             );
             let zoom = effective_zoom(&st, vw, vh);
+            let from = st.develop.center;
             st.develop.center.0 -= dx * scale / zoom;
             st.develop.center.1 -= dy * scale / zoom;
+            view_taken(&mut st, &app, Moved::From(from));
             crop_follows_view(&st, &app);
             app.window().request_redraw();
         });
@@ -2666,6 +3656,7 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                 return;
             };
             let mut st = state.borrow_mut();
+            let glides = scroll_glides(&mut st, std::time::Instant::now());
             let scale = app.window().scale_factor();
             let (vw, vh) = (
                 app.get_view_width().max(1) as u32,
@@ -2673,16 +3664,29 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             );
             let at = effective_zoom(&st, vw, vh);
             let (cw, ch) = view_cell(&st, vw, vh);
-            let (fw, fh) = (
-                st.develop.image_size.0 as f32,
-                st.develop.image_size.1 as f32,
+            let Some((fw, fh)) = view_size(&st) else {
+                return;
+            };
+            // Following Compare tiles pan by the same fraction of their
+            // own size, so allow panning to the edges of the largest
+            // following tile.
+            let (mw, mh) = crate::panel::cull::largest_following(&st, &app).unwrap_or((fw, fh));
+            let shown = (
+                zoom::shown_among(cw as f32 / at, fw, mw),
+                zoom::shown_among(ch as f32 / at, fh, mh),
             );
             let center = (
-                zoom::wheel_pan(st.develop.center.0, dx * scale / at, cw as f32 / at, fw),
-                zoom::wheel_pan(st.develop.center.1, dy * scale / at, ch as f32 / at, fh),
+                zoom::wheel_pan(st.develop.center.0, dx * scale / at, shown.0, fw),
+                zoom::wheel_pan(st.develop.center.1, dy * scale / at, shown.1, fh),
             );
             if center != st.develop.center {
-                st.develop.center = center;
+                let from = std::mem::replace(&mut st.develop.center, center);
+                let moved = if glides {
+                    Moved::Glide(from)
+                } else {
+                    Moved::From(from)
+                };
+                view_taken(&mut st, &app, moved);
                 crop_follows_view(&st, &app);
                 app.window().request_redraw();
             }
@@ -2695,9 +3699,66 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                 return;
             };
             let mut st = state.borrow_mut();
+            let from = view_now(&st, &app);
+            if st.develop.fill {
+                st.develop.fill = false;
+                crate::panel::prefs::keep(&st, |s| s.zoom_fill = false);
+            }
+            if app.get_fit_pref() != "fit" {
+                app.set_fit_pref("fit".into());
+            }
             st.develop.zoom = 0.0;
+            st.develop.zoom_back = None;
             let (iw, ih) = st.develop.image_size;
             st.develop.center = (iw as f32 / 2.0, ih as f32 / 2.0);
+            view_taken(&mut st, &app, Moved::Fit);
+            glide_from(&mut st, &app, from);
+            crop_follows_view(&st, &app);
+            app.window().request_redraw();
+        });
+    }
+    {
+        let (state, app_weak) = (state.clone(), app.as_weak());
+        app.on_zoom_at(move |fx, fy, level| {
+            let Some(app) = app_weak.upgrade() else {
+                return;
+            };
+            let from = {
+                let mut st = state.borrow_mut();
+                let from = view_now(&st, &app);
+                st.develop.zoom_glide = None;
+                st.develop.zoom = level.clamp(0.02, 16.0);
+                st.develop.zoom_free = false;
+                st.develop.zoom_back = None;
+                from
+            };
+            app.invoke_navigate(fx, fy);
+            let mut st = state.borrow_mut();
+            glide_from(&mut st, &app, from);
+            crop_follows_view(&st, &app);
+        });
+    }
+    {
+        let (state, app_weak) = (state.clone(), app.as_weak());
+        app.on_zoom_fill(move || {
+            let Some(app) = app_weak.upgrade() else {
+                return;
+            };
+            let mut st = state.borrow_mut();
+            let from = view_now(&st, &app);
+            if !st.develop.fill {
+                st.develop.fill = true;
+                crate::panel::prefs::keep(&st, |s| s.zoom_fill = true);
+            }
+            if app.get_fit_pref() != "fill" {
+                app.set_fit_pref("fill".into());
+            }
+            st.develop.zoom = 0.0;
+            st.develop.zoom_back = None;
+            let (iw, ih) = st.develop.image_size;
+            st.develop.center = (iw as f32 / 2.0, ih as f32 / 2.0);
+            view_taken(&mut st, &app, Moved::Fit);
+            glide_from(&mut st, &app, from);
             crop_follows_view(&st, &app);
             app.window().request_redraw();
         });

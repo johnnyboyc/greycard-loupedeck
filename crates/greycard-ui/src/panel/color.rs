@@ -8,7 +8,7 @@ use greycard_edit::mixer::BANDS;
 use greycard_edit::{Edit, LocalWhite, Tint, WhiteBalance, WhiteShift};
 use slint::{ComponentHandle, Model, ModelRc, VecModel};
 
-use crate::worker::Worker;
+use crate::worker::{WhiteBase, Worker};
 use crate::{App, Shared, State, finish, wheel};
 
 /// The panel's white balance key for an edit's white balance.
@@ -655,14 +655,58 @@ pub(crate) fn white_profile(st: &mut State) -> Option<CameraProfile> {
 }
 
 pub(crate) fn preview_white(st: &mut State, panel: WhiteKey) -> Matrix3 {
-    const IDENTITY: Matrix3 = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+    if open_is_picture(st) {
+        return white_from(st, panel, st.develop.base_white);
+    }
+    // Before the cache: resolving the profile is what notices a change
+    // of profile, and that empties the cache.
+    if white_profile(st).is_none() {
+        return IDENTITY;
+    }
+    if let Some((key, m)) = st.develop.white_cache
+        && key == panel
+    {
+        return m;
+    }
+    let m = white_from(st, panel, st.develop.base_white);
+    st.develop.white_cache = Some((panel, m));
+    m
+}
+
+const IDENTITY: Matrix3 = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+
+/// The matrix the viewport draws a develop made at the white `base`
+/// through, to show the white the sliders' `panel` names: the edit's
+/// develop's ([`preview_white`]), and the Original's beside it
+/// (`beside`), one arithmetic for both, so where the two are of one
+/// white the two matrices are one to the bit.
+pub(crate) fn white_from(st: &mut State, panel: WhiteKey, base: Option<WhiteBase>) -> Matrix3 {
+    // A converting Negative: the scan developed at As shot and the
+    // panel's white balance is a stage on the positive, so the
+    // preview is that stage's adaptation from the light the
+    // positive stands at to the one the sliders name, as a
+    // picture's is. The camera gains' matrix would preview a
+    // white balance on the scan, backwards through the conversion.
+    if !open_is_picture(st)
+        && let Some(base) = base
+        && base.picture.is_some()
+        && let Some(own) = base.temp_tint
+    {
+        let shown = base.picture.map_or(own, |(_, light)| light);
+        let light = match panel_white(panel, false) {
+            WhiteBalance::Custom { temperature, tint } => greycard_core::TempTint {
+                cct: temperature,
+                duv: tint,
+            },
+            _ => own,
+        };
+        return greycard_edit::white::adaptation(shown, light).unwrap_or(IDENTITY);
+    }
     // A picture, by its name: from the light it was developed at to
     // the one the sliders name, with no profile in it; nothing until
     // its own develop has said what that light was.
     if open_is_picture(st) {
-        return st
-            .develop
-            .base_white
+        return base
             .and_then(|b| b.picture)
             .and_then(|(own, shown)| {
                 greycard_edit::white::picture_light(&panel_white(panel, true), own)
@@ -670,21 +714,14 @@ pub(crate) fn preview_white(st: &mut State, panel: WhiteKey) -> Matrix3 {
             })
             .unwrap_or(IDENTITY);
     }
-    // Before the cache: resolving the profile is what notices a change
-    // of profile, and that empties the cache.
     let Some(profile) = white_profile(st) else {
         return IDENTITY;
     };
-    if let Some((key, m)) = st.develop.white_cache
-        && key == panel
-    {
-        return m;
-    }
-    let (Some(base), Some((frame, _))) = (st.develop.base_white, st.develop.frame.as_ref()) else {
+    let (Some(base), Some((frame, _))) = (base, st.develop.frame.as_ref()) else {
         return IDENTITY;
     };
     let white = panel_white(panel, false);
-    let m = match resolve_white_balance(frame, &profile, white.white_point()) {
+    match resolve_white_balance(frame, &profile, white.white_point()) {
         // The arithmetic a mask's own white balance is made with too,
         // so the preview and a local cannot read one white two ways.
         // The matrix to a resolved white reads no temperature; the
@@ -709,9 +746,7 @@ pub(crate) fn preview_white(st: &mut State, panel: WhiteKey) -> Matrix3 {
             tracing::debug!("preview white balance: {e}; identity");
             IDENTITY
         }
-    };
-    st.develop.white_cache = Some((panel, m));
-    m
+    }
 }
 
 /// What the masks' own white balances are made matrices from: the
@@ -733,6 +768,15 @@ pub(crate) fn local_white_shift(st: &mut State, panel: WhiteKey) -> Option<White
         return st.develop.shown_white.clone();
     }
     let global = global_white(st, panel);
+    // A converting raw Negative's positive stands at a white
+    // stage's light, as a picture's does: its masks' white
+    // balances are adaptations from the global light, not camera
+    // gains on the scan.
+    if !open_is_picture(st) && st.develop.base_white.is_some_and(|b| b.picture.is_some()) {
+        let shift = global.map(WhiteShift::picture);
+        st.develop.shown_white = shift.clone();
+        return shift;
+    }
     if open_is_picture(st) {
         let shift = picture_own(st).and(global).map(WhiteShift::picture);
         st.develop.shown_white = shift.clone();

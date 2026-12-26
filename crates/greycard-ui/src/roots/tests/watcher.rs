@@ -750,12 +750,16 @@ fn the_timer_passes_over_the_network_roots_that_answer() {
 fn the_timer_asks_and_stops_when_dropped() {
     let dir = scratch("poll");
     let (tx, rx) = std::sync::mpsc::channel();
-    let poll = Poll::start(vec![dir.clone()], Duration::from_millis(20), move |c| {
-        let _ = tx.send(c);
-    })
+    let poll = Poll::start(
+        vec![dir.to_path_buf()],
+        Duration::from_millis(20),
+        move |c| {
+            let _ = tx.send(c);
+        },
+    )
     .expect("a thread");
     let first = rx.recv_timeout(Duration::from_secs(10)).expect("a pass");
-    assert_eq!(first, vec![dir.clone()]);
+    assert_eq!(first, vec![dir.to_path_buf()]);
     drop(poll);
     // The thread goes, and its end of the channel with it.
     let deadline = Instant::now() + Duration::from_secs(10);
@@ -1034,6 +1038,86 @@ fn an_import_under_a_root_with_no_watcher_has_its_frames_indexed() {
     leave_indexed(state, worker, &dir);
 }
 
+/// A folder added that a root covers already (the root itself, or a
+/// folder under it) has its subtree walked now, as the launch pass walks
+/// a root: a frame written there unseen is indexed, one gone is marked
+/// missing. The roots stay as they were, and the status line says it is
+/// in the library. Under a root offline, nothing is walked.
+#[test]
+fn a_folder_added_under_a_root_is_walked_again() {
+    let dir = scratch("added-again");
+    let root = dir.join("photos");
+    let day = root.join("day");
+    std::fs::create_dir_all(&day).unwrap();
+    frames(&day, &["a.tif", "b.tif"]);
+    on(&root, None);
+    let (app, state, worker, rx) = indexed_window(&dir);
+    add(&state, &app, &worker, &root);
+    land_sent(&state, &app, &worker);
+    settle(&state, &app, &worker, &rx);
+    // No watcher over it: what changes now is seen by no one.
+    builds();
+    assert_eq!(state.borrow().views.library.counts, [2]);
+    write_frame(&day.join("c.tif"), &R5, 31);
+    write_frame(&day.join("d.tif"), &R6, 32);
+    std::fs::remove_file(day.join("a.tif")).unwrap();
+    // Offline, nothing.
+    state
+        .borrow_mut()
+        .views
+        .library
+        .offline
+        .insert(root.clone());
+    add(&state, &app, &worker, &day);
+    land_sent(&state, &app, &worker);
+    settle(&state, &app, &worker, &rx);
+    recount(&mut state.borrow_mut());
+    assert_eq!(state.borrow().views.library.counts, [2], "offline");
+    state.borrow_mut().views.library.offline.clear();
+    add(&state, &app, &worker, &day);
+    assert!(
+        app.get_status().starts_with("already in the library"),
+        "{}",
+        app.get_status()
+    );
+    land_sent(&state, &app, &worker);
+    settle(&state, &app, &worker, &rx);
+    recount(&mut state.borrow_mut());
+    assert_eq!(state.borrow().views.library.counts, [3]);
+    assert_eq!(
+        state.borrow().views.library.roots.list(),
+        std::slice::from_ref(&root)
+    );
+    assert!(builds().is_empty(), "the roots did not change");
+    leave_indexed(state, worker, &dir);
+}
+
+/// A root taken out and added back is walked at once, whole: a frame
+/// written while it was out is indexed.
+#[test]
+fn a_root_taken_out_and_added_back_is_walked_at_once() {
+    let dir = scratch("out-and-back");
+    let root = dir.join("photos");
+    std::fs::create_dir_all(root.join("day")).unwrap();
+    frames(&root.join("day"), &["a.tif"]);
+    on(&root, None);
+    let (app, state, worker, rx) = indexed_window(&dir);
+    add(&state, &app, &worker, &root);
+    land_sent(&state, &app, &worker);
+    settle(&state, &app, &worker, &rx);
+    builds();
+    remove(&state, &app, &worker, &root);
+    land_sent(&state, &app, &worker);
+    settle(&state, &app, &worker, &rx);
+    builds();
+    write_frame(&root.join("day").join("b.tif"), &R6, 33);
+    add(&state, &app, &worker, &root);
+    land_sent(&state, &app, &worker);
+    settle(&state, &app, &worker, &rx);
+    assert_eq!(state.borrow().views.library.counts, [2]);
+    leave_indexed(state, worker, &dir);
+}
+
 /// An added root is walked whether or not its watcher's build ever
 /// lands: the build watches every root again, and one whose watch hangs
 /// would hold a walk that waited on it for the session.
@@ -1161,7 +1245,6 @@ fn an_imports_folder_left_mid_pass_has_its_frames_indexed() {
 /// held at its first file until `release`; every file that walk looks
 /// at noted in `seen`.
 struct HeldLaunch {
-    dir: PathBuf,
     pictures: PathBuf,
     launched: Vec<PathBuf>,
     app: App,
@@ -1170,6 +1253,7 @@ struct HeldLaunch {
     rx: std::sync::mpsc::Receiver<crate::library::Told>,
     release: std::sync::mpsc::Sender<()>,
     seen: Arc<Mutex<Vec<PathBuf>>>,
+    dir: crate::testing::Scratch,
 }
 
 fn held_launch(what: &str) -> HeldLaunch {

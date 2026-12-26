@@ -27,6 +27,21 @@ use crate::render::Renderer;
 use crate::worker::{LensReport, WhiteBase};
 use crate::{MaskBox, MaskPick, PersonBox, Pt, ai, display, export, finish, panel, scope};
 
+/// A drag of Texture, Clarity, Structure, or Dehaze at fit, whose develops are
+/// reduced (`worker::Job::DevelopHeld`).
+#[derive(Debug, Default, Clone, Copy, PartialEq)]
+pub(crate) struct HeldReduced {
+    /// The factor its newest move is developed by; none for in full, as
+    /// every other slider's is.
+    pub(crate) by: Option<u32>,
+    /// The generation of the reduced develop sent last, until one in
+    /// full is: owed only while it is the window's, as anything else
+    /// that moves the generation on develops the edit itself.
+    pub(crate) owed: Option<u64>,
+    /// What the log has said of this drag's factor.
+    pub(crate) said: Option<Option<u32>>,
+}
+
 /// The develop side: the open frame and its edit, the develop out and
 /// the picture on the GPU, the viewport and its zoom, the tools in hand
 /// on the picture (crop, masks, parts, retouch), the panel's lists
@@ -90,8 +105,31 @@ pub(crate) struct Develop {
     pub(crate) shown_white: Option<greycard_edit::WhiteShift>,
     /// Holds a develop back until the sliders rest.
     pub(crate) debounce: slint::Timer,
+    /// The last develop `edit::send_develop` sent and not yet answered,
+    /// by its generation, and whether a held slider has moved since: in
+    /// flight only while it is the generation waited on
+    /// (`edit::in_flight`).
+    pub(crate) live: Option<(u64, bool)>,
+    /// The next develop goes at once rather than after the sliders'
+    /// rest: a dropper in hand reads the develop its own edit asks
+    /// for, so the pick a moment later must not read the picture on
+    /// screen. Set where the dropper is taken up, spent where the
+    /// develop is asked for (`panel::edit`).
+    pub(crate) send_now: bool,
+    /// What a held Detail slider has been drawn reduced by,
+    /// and the develop in full it owes (`edit::full_owed`).
+    pub(crate) held_reduced: HeldReduced,
     /// Holds a sidecar write back until the sliders rest.
     pub(crate) save_timer: slint::Timer,
+    /// The panel as the last change to it left it, what that change
+    /// moved, and the state it was made over (`edit::schedule_save`): a
+    /// change that moves another setting records it first, so two
+    /// settings moved within the rest are two steps.
+    pub(crate) moving: Option<crate::panel::edit::Moving>,
+    /// How long, in milliseconds, each change since the last rest took
+    /// to find the settings it moved (`edit::step_a_setting`): summed up
+    /// in the log at the rest, and kept only while the log takes debug.
+    pub(crate) checked: Vec<f64>,
     /// The image the viewport shows, in pixels, for fit and zoom.
     pub(crate) image_size: (u32, u32),
     /// The size each of the last few files opened develops at before
@@ -101,8 +139,12 @@ pub(crate) struct Develop {
     /// more than one, so a frame still on screen while the next opens
     /// keeps its size.
     pub(crate) opened_sizes: Vec<(PathBuf, Option<(u32, u32)>)>,
-    /// Display pixels per image pixel; 0 means fit to the view.
+    /// Display pixels per image pixel; 0 means the default view (Fit or Fill).
     pub(crate) zoom: f32,
+    /// Whether the default view (`zoom == 0`) fills the viewport instead of fitting.
+    pub(crate) fill: bool,
+    /// Whether crop mode is active (keeps the default view on Fit so edges and handles stay visible).
+    pub(crate) crop_mode: bool,
     /// The mat: a band of the canvas around the fitted picture, by
     /// its key, kept in the settings.
     pub(crate) mat: bool,
@@ -123,10 +165,36 @@ pub(crate) struct Develop {
     /// Where a middle click's 200% came from, until any other change
     /// of the zoom.
     pub(crate) zoom_back: Option<ZoomBack>,
+    pub(crate) zoom_glide: Option<ZoomGlide>,
     /// A zoom chosen on the picture standing in for the open frame's
     /// develop, carried onto that develop's frame when it is first
     /// laid out (`viewport::frame_on_show`).
     pub(crate) stood_view: Option<StoodView>,
+    /// With the Settings switch to keep the zoom between frames, the
+    /// view the frame chosen arrives at, until its picture is first
+    /// laid out (`viewport::leaving`).
+    pub(crate) arriving: Option<Arriving>,
+    /// With the same switch, the place each frame whose view was moved
+    /// by hand was left zoomed at, as fractions of its frame laid out,
+    /// for a return to it this session: never written anywhere.
+    pub(crate) places: HashMap<crate::versions::Key, (f32, f32)>,
+    /// The open frame, once its view was moved by hand (a zoom, a fit,
+    /// a pan) since it was chosen: only such a frame's place is kept
+    /// (`viewport::view_taken`).
+    pub(crate) placed: Option<crate::versions::Key>,
+    /// The size of the picture `center` is a point of, as it was last
+    /// laid out: `image_size` while that is not cleared to center the
+    /// next picture (`viewport::view_size`).
+    pub(crate) centered_in: (u32, u32),
+    /// When the touchpad last panned, and the frame open when that
+    /// scroll began: what is left of one begun on the frame before is
+    /// no move by hand of this one's (`viewport::Moved::Glide`).
+    pub(crate) scrolled: Option<(std::time::Instant, Option<crate::versions::Key>)>,
+    /// With the same switch, the frame a zoom was carried to (or chosen
+    /// on before its picture was up), and the zoom: its camera picture standing in is drawn at it once the
+    /// full-size copy is in (`cull::stand_in_most`), while the zoom is
+    /// still that one.
+    pub(crate) carried_stand_in: Option<(crate::versions::Key, f32)>,
     /// The zoom came from the wheel, a pinch, or the + and - keys, not
     /// a named level (a key, a click to 1:1, the zoom menu).
     pub(crate) zoom_free: bool,
@@ -152,6 +220,9 @@ pub(crate) struct Develop {
     /// which scope: a move that reads the same leaves the marks be,
     /// rather than restart their glide to where they already are.
     pub(crate) hover_shown: Option<(scope::Scope, scope::Reading)>,
+    pub(crate) readouts: Vec<crate::panel::viewport::Readout>,
+    /// The readouts' display mode for this run, across photos.
+    pub(crate) readouts_luma_only: bool,
     /// The curve point under the pointer while it is held.
     pub(crate) curve_drag: Option<usize>,
     /// The developed picture's size, the source of the geometry.
@@ -197,6 +268,8 @@ pub(crate) struct Develop {
     /// The anchor of a crop being drawn fresh from a press outside
     /// today's, fractions of the leveled plane, [`Crop`]'s own units.
     pub(crate) crop_draw: Option<(f32, f32)>,
+    /// A turn of the picture by a drag outside the crop, in flight.
+    pub(crate) crop_turn: Option<crate::panel::crop::Turn>,
     /// The aspect the crop opens under on a frame with no crop of its
     /// own (the Settings sheet's choice, `settings.crop_start`), and
     /// the aspect last picked from the list, which "Last used" opens
@@ -338,6 +411,16 @@ pub(crate) struct Develop {
     /// for: one there since lets the failed Depth shapes be asked again
     /// (`panel::mask::depth_offered_now`).
     pub(crate) depth_in_store: bool,
+    /// The map the open frame's lens blur was last given
+    /// (`panel::lens_blur`): what Pick focus reads and Show focus draws.
+    pub(crate) lens_depth: Option<greycard_engine::stages::DepthRef>,
+    /// Whether the open frame's last develop said its lens blur's map
+    /// is being made (`DepthReport::Pending`): what a Pick focus before
+    /// the map says.
+    pub(crate) lens_depth_pending: bool,
+    /// Show focus's overlay as last made, by the map's key, the focus
+    /// (Auto as `u32::MAX`), and the range, so a redraw uploads it once.
+    pub(crate) focus_shown: Option<((u64, u32, u32), greycard_render::finish::RasterRef)>,
     /// The shapes asked of the worker and not yet answered.
     pub(crate) asked: HashMap<Key, Shape>,
     /// The shapes the worker answered by failing (no runtime here, a
@@ -443,6 +526,9 @@ pub(crate) struct Develop {
     pub(crate) mask_handles: Rc<VecModel<Pt>>,
     /// A linear's lines on the view, one a handle, degrees.
     pub(crate) mask_line_angles: Rc<VecModel<f32>>,
+    /// A curved linear's lines on the view, one a handle, as a Path's
+    /// commands; none for a straight one.
+    pub(crate) mask_line_curves: Rc<VecModel<slint::SharedString>>,
     /// An object's boxes and picks on the view.
     pub(crate) mask_boxes: Rc<VecModel<MaskBox>>,
     pub(crate) mask_picks: Rc<VecModel<MaskPick>>,
@@ -489,6 +575,9 @@ pub(crate) struct Develop {
     /// The frame's Original on show in place of the edit, on its key,
     /// and the two pictures it swaps between.
     pub(crate) original: panel::original::Original,
+    /// The frame's Original beside its edit (Y), and the renderer it
+    /// is drawn on.
+    pub(crate) beside: panel::beside::Beside,
     /// The edit of the picture still on the GPU after another file was
     /// chosen: the viewport shows that picture under this look until
     /// the new file's develop lands, rather than the new look over the
@@ -507,12 +596,11 @@ pub(crate) struct Develop {
     /// shows while a shape is placed, and the toggle comes back after,
     /// unless it was thrown meanwhile.
     pub(crate) show_mask_kept: Option<bool>,
-    /// The look as the panel last showed it, and the mask's Opacity,
-    /// which acts as a look slider does, read back from the panel
+    /// The look as the panel last showed it, read back from the panel
     /// where it is written (`show_edit`) and where it is changed
     /// (`mask::look_edited`), so the next change can tell a look slider
-    /// from a shape control.
-    pub(crate) look_seen: RefCell<Option<(greycard_edit::Look, f32)>>,
+    /// from a shape control or the mask's Opacity.
+    pub(crate) look_seen: RefCell<Option<greycard_edit::Look>>,
     /// The detail planes the shown develop came with: a mask's Detail
     /// moved to ask for one it lacks develops again
     /// (`panel::mask::detail_asks`).
@@ -556,6 +644,16 @@ pub(crate) struct FocusPending {
     pub(crate) culling: bool,
 }
 
+/// Active zoom glide (`asked == 0.0` for Fit, `last` detects external view changes).
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct ZoomGlide {
+    pub(crate) from: (f32, (f32, f32)),
+    pub(crate) to: (f32, (f32, f32)),
+    pub(crate) asked: f32,
+    pub(crate) started: std::time::Instant,
+    pub(crate) last: (f32, (f32, f32)),
+}
+
 /// Where a middle click's 200% came from: the zoom (0 for fit) and the
 /// image pixel at the view's center, on which frame (the version, not
 /// only the file) at which size (a turn swaps it), so a middle click
@@ -567,6 +665,19 @@ pub(crate) struct ZoomBack {
     /// That zoom came from the wheel or a pinch (`Develop::zoom_free`).
     pub(crate) free: bool,
     pub(crate) center: (f32, f32),
+}
+
+/// The view a frame chosen arrives at with the zoom kept between
+/// frames: the zoom of the frame left, and the place, as fractions of
+/// the frame laid out, the frame's own from earlier this session or
+/// else the one left.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Arriving {
+    pub(crate) frame: crate::versions::Key,
+    pub(crate) zoom: f32,
+    /// That zoom came from the wheel or a pinch (`Develop::zoom_free`).
+    pub(crate) free: bool,
+    pub(crate) at: (f32, f32),
 }
 
 /// The view on a picture standing in for a develop

@@ -500,6 +500,27 @@ impl Worker {
                 .expect("spawning the lens fetch");
             return;
         }
+        if let Job::FetchFilm { stop } = job {
+            let deliver = self.deliver.clone();
+            std::thread::Builder::new()
+                .name("greycard film fetch".into())
+                .spawn(move || {
+                    let held = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                        fetch_film(&stop, &*deliver)
+                    }));
+                    if let Err(payload) = held {
+                        deliver(Outcome::FilmFetchFailed {
+                            message: format!(
+                                "the fetch panicked: {}",
+                                panic_message(payload.as_ref())
+                            ),
+                            stopped: false,
+                        });
+                    }
+                })
+                .expect("spawning the film fetch");
+            return;
+        }
         if let Job::Thumbnail { index, frame } = job {
             if let Some(pool) = self.pool() {
                 pool.push(index, frame);
@@ -667,7 +688,10 @@ impl Worker {
                 }
                 // The editor is being worked in: the queue waits for it
                 // to be quiet again.
-                if matches!(job, Job::Open { .. } | Job::Develop { .. }) {
+                if matches!(
+                    job,
+                    Job::Open { .. } | Job::Develop { .. } | Job::DevelopHeld { .. }
+                ) {
                     self.edited.touch();
                 }
                 q.develop = Some(job);
@@ -686,6 +710,7 @@ impl Worker {
         let waiting = q.develop.as_ref().and_then(|job| match job {
             Job::Open { generation, .. }
             | Job::Develop { generation, .. }
+            | Job::DevelopHeld { generation, .. }
             | Job::DevelopAside { generation, .. } => Some(*generation),
             _ => None,
         });
@@ -703,6 +728,9 @@ impl Worker {
             } => ("open", *generation, Some(path.clone())),
             Job::Develop { generation, of, .. } => {
                 ("develop", *generation, of.as_ref().map(|o| o.0.clone()))
+            }
+            Job::DevelopHeld { generation, of, .. } => {
+                ("held", *generation, of.as_ref().map(|o| o.0.clone()))
             }
             Job::DevelopAside { generation, of, .. } => {
                 ("aside", *generation, of.as_ref().map(|o| o.0.clone()))
@@ -993,13 +1021,12 @@ impl Worker {
         lock.lock().expect("worker queue").gave_back_by_test
     }
 
-    /// The machine as a Mac's unified memory of `ram` bytes, for a test.
+    /// The machine as unified memory of `ram` bytes, for a test.
     #[cfg(test)]
     pub(super) fn unified_by_test(&self, ram: u64) {
         self.machine_by_test(super::unified::Here {
             ram: Some(ram),
             unified: Some(true),
-            apple: true,
         });
     }
 
@@ -1095,7 +1122,7 @@ impl Worker {
     /// The open frame's masks read from and made with the models in
     /// `store`, and the mask cache beside it, before the first open.
     #[cfg(test)]
-    pub(super) fn models_by_test(&self, store: greycard_ai::Store) {
+    pub(crate) fn models_by_test(&self, store: greycard_ai::Store) {
         let (lock, cv) = &*self.queue;
         lock.lock().expect("worker queue").models_by_test = Some(store);
         cv.notify_one();
@@ -1129,6 +1156,14 @@ impl Worker {
     pub(super) fn waits_by_test(&self) -> Vec<usize> {
         let (lock, _) = &*self.queue;
         lock.lock().expect("worker queue").waits_by_test.clone()
+    }
+
+    /// The open frame's depth made with no model, by `made`.
+    #[cfg(test)]
+    pub(super) fn depth_by_test(&self, made: fn(&greycard_ai::Rgb8) -> greycard_ai::depth::Raw) {
+        let (lock, cv) = &*self.queue;
+        lock.lock().expect("worker queue").depth_by_test = Some(made);
+        cv.notify_one();
     }
 
     /// The open frame's fills made with no model, every value `v`.
@@ -1256,6 +1291,12 @@ pub(super) fn into_slot(waiting: Option<Job>, job: Job) -> (Job, bool) {
                 turn,
                 ..
             }
+            | Job::DevelopHeld {
+                edit,
+                generation,
+                turn,
+                ..
+            }
             | Job::DevelopAside {
                 edit,
                 generation,
@@ -1279,13 +1320,14 @@ pub(super) fn into_slot(waiting: Option<Job>, job: Job) -> (Job, bool) {
     }
 }
 
-/// Whether `job` is a develop, the frame's own or the Original's aside,
+/// Whether `job` is a develop, the frame's own (a held slider's among
+/// them) or the Original's aside,
 /// the window sent for the frame `path`, `version`.
 pub(super) fn develops(job: &Job, path: &std::path::Path, version: &Option<Arc<str>>) -> bool {
     match job {
-        Job::Develop { of: Some(of), .. } | Job::DevelopAside { of: Some(of), .. } => {
-            of.0 == path && of.1 == *version
-        }
+        Job::Develop { of: Some(of), .. }
+        | Job::DevelopHeld { of: Some(of), .. }
+        | Job::DevelopAside { of: Some(of), .. } => of.0 == path && of.1 == *version,
         _ => false,
     }
 }
@@ -1518,6 +1560,28 @@ fn fetch_lenses(queue: &Arc<(Mutex<Queue>, Condvar)>, deliver: &dyn Fn(Outcome))
         }
         Err(e) => deliver(Outcome::LensesFetchFailed {
             message: e.to_string(),
+        }),
+    }
+}
+
+/// Fetch the film data, reporting as it comes; the pack is read once
+/// it is whole, so the develop has it from the next stage list on.
+fn fetch_film(stop: &Arc<std::sync::atomic::AtomicBool>, deliver: &dyn Fn(Outcome)) {
+    let mut last = Instant::now();
+    let result = crate::film_fetch::fetch(stop, |p| {
+        if p.done == 0 || p.done == p.total || last.elapsed().as_millis() > 200 {
+            last = Instant::now();
+            deliver(Outcome::FilmFetching {
+                done: p.done,
+                total: p.total,
+            });
+        }
+    });
+    match result {
+        Ok(()) => deliver(Outcome::FilmFetched),
+        Err(message) => deliver(Outcome::FilmFetchFailed {
+            stopped: stop.load(std::sync::atomic::Ordering::Relaxed),
+            message,
         }),
     }
 }

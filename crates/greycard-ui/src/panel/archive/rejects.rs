@@ -1,5 +1,5 @@
 //! Remove rejects from an archive, on the window (notes §197, §216):
-//! the CULLING section's entry, one an archive; the sheet that lists the
+//! the Rejects menu's entry, one an archive; the sheet that lists the
 //! rejects here with their copies there before anything is done; its
 //! two buttons, the move into a rejects folder beside each copy (the
 //! default, Enter's) and the delete from the archive (red, a click's
@@ -106,7 +106,7 @@ fn names(names: &[String]) -> String {
     some_names(&paths)
 }
 
-/// The CULLING section's entries: one an archive, by name.
+/// The Rejects menu's entries: one an archive, by name.
 pub(crate) fn show(st: &State, app: &App) {
     let roots = &st.views.library.roots;
     let items: Vec<slint::SharedString> = roots
@@ -239,7 +239,7 @@ fn land_look(
             close(&mut st, app);
         }
         Heard::Lost => {
-            app.set_status(tr!("the look at the archive failed; the log has why").into());
+            app.set_status(tr!("the look at the archive failed; see the log").into());
             close(&mut st, app);
         }
         Heard::Done { late: true, .. } => {}
@@ -300,13 +300,26 @@ fn fill(app: &App, asked: &Asked, look: &Look, offer: Offer) {
     let (n, bytes) = look.copies();
     let with: Vec<&core::Reject> = look.with_copies().collect();
     let mut lines = Vec::new();
+    // The look in figures: the rejects here, their copies on the
+    // archive, and what those take.
+    app.set_archive_rejects_facts(crate::panel::tally(if n > 0 {
+        vec![
+            crate::panel::fact(
+                with.len(),
+                tr!("Reject here" | "Rejects here" % with.len()),
+                false,
+            ),
+            crate::panel::fact(n, tr!("Copy in archive" | "Copies in archive" % n), false),
+            crate::panel::fact(archive::size_words(bytes), String::new(), false),
+        ]
+    } else {
+        Vec::new()
+    }));
+    let mut copies = Vec::new();
     if n > 0 {
         lines.push(tr!(
-            "{n} reject here has {copies} on {label}, {size}:"
-                | "{n} rejects here have {copies} on {label}, {size}:" % with.len(),
-            copies = copies_word(n),
-            label = label,
-            size = archive::size_words(bytes)
+            "Backup copies of this folder's rejects on {label}:",
+            label = label
         ));
         const SHOWN: usize = 8;
         let mut shown = 0;
@@ -316,31 +329,35 @@ fn fill(app: &App, asked: &Asked, look: &Look, offer: Offer) {
                     lines.push(tr!("and {} more", n - SHOWN));
                     break 'all;
                 }
-                lines.push(format!(
-                    "{}: {}",
-                    file_name(&r.frame),
-                    dunce::simplified(c).display()
-                ));
+                copies.push(crate::PathLine {
+                    name: file_name(&r.frame).into(),
+                    path: dunce::simplified(c).display().to_string().into(),
+                });
                 shown += 1;
             }
         }
     } else {
         lines.push(tr!(
-            "No copy of the {n} reject in {dir} was found on {label}."
-                | "No copy of the {n} rejects in {dir} was found on {label}." % look.rejects.len(),
-            dir = dunce::simplified(&asked.dir).display(),
+            "The {n} reject in this folder has no backup copy on {label}."
+                | "The {n} rejects in this folder have no backup copy on {label}."
+                    % look.rejects.len(),
             label = label
         ));
+        copies.push(crate::PathLine {
+            name: "".into(),
+            path: dunce::simplified(&asked.dir).display().to_string().into(),
+        });
     }
     if !look.answered {
         lines.push(tr!(
-            "{label} isn't reachable: moves will queue, deletes can't run.",
+            "{label} is offline: moves will queue, deletes cannot run.",
             label = label
         ));
     }
     let mut named = Vec::new();
     let none = look.none_found();
-    if !none.is_empty() {
+    // With no copy at all, the line above has said it of every one.
+    if !none.is_empty() && n > 0 {
         named.push(tr!(
             "No copy found on {label}: {names}.",
             label = label,
@@ -360,7 +377,7 @@ fn fill(app: &App, asked: &Asked, look: &Look, offer: Offer) {
         (true, false) => tr!("Delete uses the trash."),
         (true, true) => {
             tr!(
-                "The trash failed on {label} earlier; a permanent delete can't be undone.",
+                "The trash failed on {label} earlier; a permanent delete cannot be undone.",
                 label = label
             )
         }
@@ -373,6 +390,7 @@ fn fill(app: &App, asked: &Asked, look: &Look, offer: Offer) {
     );
     app.set_archive_rejects_title(tr!("Remove rejects from {label}", label = label).into());
     app.set_archive_rejects_text(lines.join("\n").into());
+    app.set_archive_rejects_copies(ModelRc::new(VecModel::from(copies)));
     app.set_archive_rejects_named(named.join("\n").into());
     app.set_archive_rejects_note(note.into());
     let some = n > 0;
@@ -435,7 +453,7 @@ pub(crate) fn answered(state: &Rc<Shared>, app: &App, answer: i32) {
         _ => None,
     };
     if matches!(answer, 2 | 3) && !look.answered {
-        app.set_status(tr!("not deleted: {} isn't reachable", asked.label).into());
+        app.set_status(tr!("not deleted: {} is offline", asked.label).into());
         run_due(&mut st, app);
         return;
     }
@@ -446,7 +464,8 @@ pub(crate) fn answered(state: &Rc<Shared>, app: &App, answer: i32) {
     if !st.window.deletes_allowed {
         tracing::info!("nothing done: a capture, an export or a timing run never moves or deletes");
         app.set_status(
-            tr!("nothing done: a capture, an export or a timing run never moves or deletes").into(),
+            tr!("nothing done: a capture, an export, or a timing run never moves or deletes")
+                .into(),
         );
         return;
     }
@@ -675,14 +694,14 @@ fn landed_words(
             st.archive.rejects.tried.remove(&archive);
             match enqueue(st, &archive, &entries) {
                 Ok(dropped) => tr!(
-                    "{label} isn't reachable; the move of {n} reject is queued until it's back{dropped}"
-                        | "{label} isn't reachable; the move of {n} rejects is queued until it's back{dropped}"
+                    "{label} is offline; the move of {n} reject is queued until it is back{dropped}"
+                        | "{label} is offline; the move of {n} rejects is queued until it is back{dropped}"
                             % entries.len(),
                     label = label,
                     dropped = dropped
                 ),
                 Err(e) => tr!(
-                    "{label} isn't reachable, and the move couldn't be queued: {e}",
+                    "{label} is offline, and the move could not be queued: {e}",
                     label = label,
                     e = e
                 ),
@@ -691,14 +710,14 @@ fn landed_words(
         (Kind::Delete(_), Ran::NotAnswering) => {
             st.archive.rejects.tried.remove(&archive);
             tr!(
-                "not deleted: {label} isn't reachable; try again when it's back",
+                "not deleted: {label} is offline; try again when it is back",
                 label = label
             )
         }
         (Kind::Queue, Ran::NotAnswering) => {
             st.archive.rejects.tried.remove(&archive);
             tr!(
-                "{label} isn't reachable after all; its queued moves wait",
+                "{label} is offline after all; its queued moves wait",
                 label = label
             )
         }
@@ -772,6 +791,9 @@ fn landed_words(
             words
         }
         (_, Ran::Deleted(deletes)) => {
+            for frame in &deletes.deleted.frames {
+                crate::panel::saves::forget_path(st, frame);
+            }
             if let Some(indexer) = &st.views.index {
                 indexer.forget(deletes.deleted.frames.clone());
             }
@@ -813,8 +835,8 @@ fn dropped_words(dropped: &[String]) -> String {
             one = one
         ),
         many => tr!(
-            "; dropped from the archive queue as malformed: {n} entry ({first}; the log has the rest)"
-                | "; dropped from the archive queue as malformed: {n} entries ({first}; the log has the rest)"
+            "; dropped from the archive queue as malformed: {n} entry ({first}; see the log for the rest)"
+                | "; dropped from the archive queue as malformed: {n} entries ({first}; see the log for the rest)"
                     % many.len(),
             first = many[0]
         ),
@@ -853,8 +875,9 @@ pub(crate) fn moves_words(m: &Moves, label: &str) -> String {
         parts.push(tr!("a copy not known, left alone: {}", names(&m.not_known)));
     }
     if !m.canceled.is_empty() {
-        parts.push(tr!("canceled, {n} frame not reached"
-            | "canceled, {n} frames not reached" % m.canceled.len()));
+        parts
+            .push(tr!("stopped, {n} frame not reached"
+                | "stopped, {n} frames not reached" % m.canceled.len()));
     }
     parts.join("; ")
 }
@@ -880,7 +903,7 @@ pub(crate) fn deletes_words(d: &Deletes, how: How, label: &str) -> String {
         let why = if d.deleted.trash_refused.is_some() {
             tr!("after the refusal")
         } else {
-            tr!("canceled,")
+            tr!("stopped,")
         };
         words.push_str(&tr!(
             "; {why} {n} frame not reached" | "; {why} {n} frames not reached" % d.canceled,
@@ -1191,12 +1214,22 @@ mod tests {
         );
         c.sheet();
         assert_eq!(c.app.get_archive_rejects_title(), "Remove rejects from nas");
-        let text = c.app.get_archive_rejects_text();
+        let figures = crate::panel::told(&c.app.get_archive_rejects_facts());
         assert!(
-            text.starts_with("2 rejects here have 2 copies on nas"),
-            "{text}"
+            figures.starts_with("2 Rejects here, 2 Copies in archive, "),
+            "{figures}"
         );
-        assert!(text.contains(&format!("a.tif: {}", c.there.join("a.tif").display())));
+        assert_eq!(
+            c.app.get_archive_rejects_text(),
+            "Backup copies of this folder's rejects on nas:"
+        );
+        let there = c.there.join("a.tif").display().to_string();
+        assert!(
+            c.app
+                .get_archive_rejects_copies()
+                .iter()
+                .any(|l| l.name == "a.tif" && l.path == there.as_str())
+        );
         assert_eq!(c.app.get_archive_rejects_move(), "Move to rejects on nas");
         assert_eq!(c.app.get_archive_rejects_trash(), "Delete from nas");
         assert_eq!(c.app.get_archive_rejects_permanent(), "");
@@ -1272,12 +1305,13 @@ mod tests {
         let c = culled("queue");
         c.unplug();
         c.sheet();
-        let text = c.app.get_archive_rejects_text();
+        let figures = crate::panel::told(&c.app.get_archive_rejects_facts());
         assert!(
-            text.starts_with("2 rejects here have 2 copies on nas"),
-            "{text}"
+            figures.starts_with("2 Rejects here, 2 Copies in archive, "),
+            "{figures}"
         );
-        assert!(text.contains("nas isn't reachable"), "{text}");
+        let text = c.app.get_archive_rejects_text();
+        assert!(text.contains("nas is offline"), "{text}");
 
         // No delete is offered from a look the archive did not answer,
         // and one asked for anyway is refused and not queued.
@@ -1288,7 +1322,7 @@ mod tests {
         assert!(
             c.app
                 .get_status()
-                .starts_with("not deleted: nas isn't reachable"),
+                .starts_with("not deleted: nas is offline"),
             "{}",
             c.app.get_status()
         );
@@ -1304,7 +1338,7 @@ mod tests {
         assert!(
             c.app
                 .get_status()
-                .starts_with("not deleted: nas isn't reachable"),
+                .starts_with("not deleted: nas is offline"),
             "{}",
             c.app.get_status()
         );
@@ -1316,7 +1350,7 @@ mod tests {
         assert_eq!(c.land(), 1);
         let status = c.app.get_status();
         assert!(
-            status.starts_with("nas isn't reachable; the move of 2 rejects is queued"),
+            status.starts_with("nas is offline; the move of 2 rejects is queued"),
             "{status}"
         );
         let read = core::read_queue(&c.queue()).unwrap();
@@ -1516,9 +1550,8 @@ mod tests {
         }
         c.sheet();
         assert!(
-            c.app
-                .get_archive_rejects_text()
-                .starts_with("2 rejects here have 2 copies on nas")
+            crate::panel::told(&c.app.get_archive_rejects_facts())
+                .starts_with("2 Rejects here, 2 Copies in archive, ")
         );
         c.app.invoke_archive_rejects_answered(0);
         c.state.borrow_mut().views.view = View::Roots(None);
@@ -1599,10 +1632,7 @@ mod tests {
             status.starts_with("the timed-out job finished: nothing was moved on nas"),
             "{status}"
         );
-        assert!(
-            status.contains("canceled, 2 frames not reached"),
-            "{status}"
-        );
+        assert!(status.contains("stopped, 2 frames not reached"), "{status}");
         assert!(
             status.contains("the 2 frames not reached are queued until"),
             "{status}"
@@ -1695,19 +1725,19 @@ mod tests {
         c.done();
     }
 
-    /// The buttons themselves, clicked: the CULLING section's entry,
-    /// the red delete permanently, and the move.
+    /// The sheet's buttons themselves, clicked: the red delete
+    /// permanently, and the move. The sheet is asked for as the Rejects
+    /// menu's item asks (its picks are tested with the menu).
     #[test]
     fn the_buttons_clicked_answer_as_they_say() {
         let c = culled("clicks");
-        c.app.set_panel_tab("Cull".into());
         c.state
             .borrow_mut()
             .sheets
             .trash_refused
             .insert(c.there.clone());
-        // The section's one archive's button.
-        crate::testing::click_key(&c.app, "CullSection::archive-rejects-button", 0);
+        // The menu's one archive's item.
+        c.app.invoke_archive_rejects_asked(0);
         assert_eq!(c.land(), 1);
         assert!(c.app.get_archive_rejects_open());
         crate::testing::click_id(&c.app, "ArchiveRejectsSheet::permanent-button");
@@ -1825,9 +1855,7 @@ mod tests {
         );
         c.land();
         assert!(
-            c.app
-                .get_status()
-                .contains("canceled, 2 frames not reached"),
+            c.app.get_status().contains("stopped, 2 frames not reached"),
             "{}",
             c.app.get_status()
         );

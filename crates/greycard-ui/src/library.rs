@@ -47,10 +47,10 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
 use greycard_library::{Change, FacetCount, GIVE_UP_AFTER, Library, Report};
-use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
+use slint::{ComponentHandle, ModelRc, VecModel};
 
 use crate::filter::{self, Facet};
-use crate::{App, FacetChip, FacetRange, FacetRow, Shared, State, tr};
+use crate::{App, FacetChip, FacetRow, Shared, State, tr};
 
 /// How often a long pass tells the window how far it has got, so a
 /// facet fills in and a frame the filter does not want goes, while
@@ -67,10 +67,11 @@ const BACKGROUND_EVERY: Duration = Duration::from_secs(2);
 /// many minutes.
 const WALK_LOG_EVERY: Duration = Duration::from_secs(60);
 
-/// The most chips a facet's row offers; the chips on are kept past
-/// it. A zoom's focal lengths or a day of ISOs can run to dozens,
-/// and the rest are a term away in the text field (`focal:70`).
-pub(crate) const CHIPS_A_FACET: usize = 12;
+/// Maximum number of values listed in a facet column (sorted by count when
+/// capped; active values are always kept). Columns scroll, so this only
+/// bounds folders with thousands of keywords; remaining values are still
+/// searchable in the text field (`keyword:dusk`).
+pub(crate) const CHIPS_A_FACET: usize = 200;
 
 /// How long the window's reads wait on a lock before keeping the
 /// last answer.
@@ -100,6 +101,9 @@ enum Ask {
     /// Drop the archive writes owed by frames under this root, or to
     /// it: the root was taken out of the library (§233).
     ForgetPendingUnder(PathBuf),
+    /// Every root in the library, at a launch: those with rows marked
+    /// walked, once a library ([`Library::seed_walked_whole`]).
+    SeedWalked(Vec<PathBuf>),
     /// Take these files' rows from the first path to the second: the
     /// window moved the files itself (Move rejects, Move back).
     Moved(Vec<(PathBuf, PathBuf)>),
@@ -126,7 +130,14 @@ enum Ask {
     /// that brought it back lands before this is read, the indexer's
     /// thread waiting on it, so a check of what is waiting alone would
     /// walk a large share twice running.
-    Back(Vec<(PathBuf, Instant)>),
+    ///
+    /// `asked`: folders the user added again under a root (a forced walk
+    /// of the subtree), each with when; skipped the same way, but a walk
+    /// landed since covers it on a local root too: its watch was up.
+    Back {
+        roots: Vec<(PathBuf, Instant)>,
+        asked: bool,
+    },
     /// The network mounts below the local roots, all of them as the
     /// last watcher's build found them: a local root's walk leaves them
     /// out, since each is passed over as its own root, so a share there
@@ -252,6 +263,12 @@ pub(crate) enum Told {
     /// pass over it landed, or one set aside on it speaks again. What the
     /// window said of it is taken back, if it is still said.
     Answers(PathBuf),
+    /// A root's own pass (a launch's, a root added), set aside and its
+    /// row dropped with the `Skipped` that said so, reads again
+    /// (`reading`): its row is back, beside the passes in turn, until it
+    /// lands. Or, read again, it went quiet for its wait or ended with
+    /// its lane and no report (not `reading`): its row goes.
+    AsideRow { root: PathBuf, reading: bool },
 }
 
 impl Told {
@@ -307,6 +324,8 @@ pub(crate) struct Indexer {
     added_waiting: Arc<AtomicUsize>,
     /// What the thread has in hand: see [`Busy`].
     busy: Arc<Busy>,
+    /// The passes in the background are held: see [`Indexer::hold`].
+    held: Arc<AtomicBool>,
     /// What the passes are told of the editor's sidecars: see
     /// [`Indexer::set_lightroom_takes`].
     lightroom: Arc<Mutex<Option<greycard_edit::Placement>>>,
@@ -393,7 +412,29 @@ impl Asker {
 
     /// Roots back, each with when it was found back: see [`Ask::Back`].
     pub(crate) fn back(&self, roots: Vec<(PathBuf, Instant)>) {
-        send(&self.0, &self.1, Ask::Back(roots));
+        send(
+            &self.0,
+            &self.1,
+            Ask::Back {
+                roots,
+                asked: false,
+            },
+        );
+    }
+
+    /// A walk of each of `dirs`, folders under a root the user added
+    /// again: the launch pass's walk of that subtree alone, unless one
+    /// covering it is waiting or has landed since ([`Ask::Back`]).
+    pub(crate) fn rescan(&self, dirs: Vec<PathBuf>) {
+        let now = Instant::now();
+        send(
+            &self.0,
+            &self.1,
+            Ask::Back {
+                roots: dirs.into_iter().map(|d| (d, now)).collect(),
+                asked: true,
+            },
+        );
     }
 }
 
@@ -501,6 +542,7 @@ impl Indexer {
         let folders_waiting = Arc::new(AtomicBool::new(false));
         let added_waiting = Arc::new(AtomicUsize::new(0));
         let busy = Arc::new(Busy::default());
+        let held = Arc::new(AtomicBool::new(false));
         let lightroom = Arc::new(Mutex::new(None));
         let (score, nudged) = mpsc::channel();
         let waits = Waits {
@@ -508,6 +550,7 @@ impl Indexer {
             files: files_waiting.clone(),
             folders: folders_waiting.clone(),
             added: added_waiting.clone(),
+            held: held.clone(),
             busy: busy.clone(),
             lightroom: lightroom.clone(),
             score,
@@ -534,6 +577,7 @@ impl Indexer {
             folders_waiting,
             added_waiting,
             busy,
+            held,
             lightroom,
             thread,
             scorer,
@@ -598,6 +642,23 @@ impl Indexer {
         }
     }
 
+    /// Hold the passes in the background, or let them go again: the
+    /// launch's walks, the watcher's changes and the timer's passes over
+    /// the shares. One under way stops at its next batch and is taken up
+    /// from there after; none is begun meanwhile. For a catalog import,
+    /// which reads the same folders: over a share the two wait on one
+    /// disk, and a look of a few seconds a thousand frames took minutes
+    /// beside a walk. The window's own folder and its saves' rows are
+    /// not held.
+    pub(crate) fn hold(&self, held: bool) {
+        if self.held.swap(held, Ordering::SeqCst) != held {
+            tracing::info!(
+                "index: the passes in the background {}",
+                if held { "held" } else { "let go again" }
+            );
+        }
+    }
+
     /// The adds not yet taken up by the indexer's thread.
     #[cfg(test)]
     pub(crate) fn adds_waiting(&self) -> usize {
@@ -646,6 +707,12 @@ impl Indexer {
     /// stay, as they always have.
     pub(crate) fn forget_pending_under(&self, root: PathBuf) {
         self.ask(Ask::ForgetPendingUnder(root));
+    }
+
+    /// Every root in the library, at a launch, ahead of its ask: see
+    /// [`Ask::SeedWalked`].
+    pub(crate) fn seed_walked(&self, roots: Vec<PathBuf>) {
+        self.ask(Ask::SeedWalked(roots));
     }
 
     /// Take the rows of files the window has moved, each from the
@@ -792,6 +859,9 @@ struct Waits {
     folders: Arc<AtomicBool>,
     /// A root added and not yet taken up.
     added: Arc<AtomicUsize>,
+    /// The passes in the background are held ([`Indexer::hold`]): one
+    /// under way stops at its next batch, and none is begun.
+    held: Arc<AtomicBool>,
     /// What the thread has in hand, for the window.
     busy: Arc<Busy>,
     /// Where a pass writes the sidecar of a raw whose Lightroom develop
@@ -880,6 +950,61 @@ fn ahead_of_walks(background: &VecDeque<Background>) -> usize {
         .iter()
         .position(|b| matches!(b, Background::Root(_) | Background::Poll(_)))
         .unwrap_or(background.len())
+}
+
+/// A root that no walk has reached: its walk ahead of the walks of the
+/// roots walked before (the launch's and the timer's) and of a root
+/// back, behind the roots like it asked for before it, so those are
+/// walked in the order they were added. A launch's re-walk of a large
+/// share took hours from the top, and a root added after it was never
+/// reached (issue 389).
+fn queue_fresh(background: &mut VecDeque<Background>, fresh: &mut Vec<PathBuf>, root: PathBuf) {
+    if !fresh.contains(&root) {
+        fresh.push(root.clone());
+    }
+    let job = Background::Root(root);
+    if background.contains(&job) {
+        return;
+    }
+    background.insert(ahead_of_rewalks(background, fresh), job);
+}
+
+/// A root back, walked for what changed while it was away: behind the
+/// watcher's passes and the walks of the roots no walk has reached,
+/// ahead of the rest. Behind those on purpose: a share back after a
+/// night away is walked from its top, as long as a launch's re-walk of
+/// it, and the roots never walked would wait that long empty again
+/// (issue 389); what changed on it waits instead, its rows as they were.
+fn queue_back(background: &mut VecDeque<Background>, fresh: &[PathBuf], root: PathBuf) {
+    let job = Background::Change(Change::Tree(root));
+    if background.contains(&job) {
+        return;
+    }
+    background.insert(ahead_of_rewalks(background, fresh), job);
+}
+
+/// The roots whose own walk landed whole marked so in the library, for
+/// the next launch to walk them behind the roots never walked; no longer
+/// among those.
+fn mark_walked(lib: &mut Library, walked: &mut Vec<PathBuf>, fresh: &mut Vec<PathBuf>) {
+    for root in walked.drain(..) {
+        fresh.retain(|r| *r != root);
+        if let Err(e) = lib.mark_walked_whole(&root) {
+            tracing::warn!("index: {}: not marked walked: {e}", root.display());
+        }
+    }
+}
+
+/// Where a walk goes that is ahead of the re-walks: past the first
+/// walks waiting that are of roots no walk had reached.
+fn ahead_of_rewalks(background: &VecDeque<Background>, fresh: &[PathBuf]) -> usize {
+    let first = ahead_of_walks(background);
+    first
+        + background
+            .iter()
+            .skip(first)
+            .take_while(|b| matches!(b, Background::Root(r) if fresh.contains(r)))
+            .count()
 }
 
 /// The timer's tick over a root on a network mount: a tree pass over
@@ -1254,6 +1379,9 @@ struct AsideJob {
     /// Its root's wait ([`Guard::wait_for`]): read nothing for this
     /// again, its root is said not to answer again.
     wait: Duration,
+    /// It is a root's own pass, which has a row on the jobs list while
+    /// it reads ([`Told::AsideRow`]).
+    row: bool,
 }
 
 /// A pass in the background put by until its root answers again, rather
@@ -1330,6 +1458,10 @@ struct Retries {
     /// local or not, for a root back not to be walked again behind it
     /// ([`Ask::Back`]).
     walked: HashMap<PathBuf, (Instant, Instant)>,
+    /// Folders under a root the user added again, whose walk is asked
+    /// for: recorded in `walked` too when it lands, so a second add while
+    /// it runs is not a second walk.
+    asked: HashSet<PathBuf>,
     /// By root: whether it was on a local disk when it last answered. A
     /// disk unmounted leaves its path to the volume below it, or to none
     /// the mount list can name, so what it is on is not asked then.
@@ -1345,6 +1477,7 @@ impl Retries {
         self.away.retain(|r| !r.starts_with(root));
         self.local.retain(|r, _| !r.starts_with(root));
         self.walked.retain(|r, _| !r.starts_with(root));
+        self.asked.retain(|r| !r.starts_with(root));
     }
 
     /// `root` answers: what it is on, from the mount list as it is now.
@@ -1565,6 +1698,12 @@ impl Hung {
                     if self.said.remove(&a.key) {
                         told(Told::Answers(a.key.clone()));
                     }
+                    if a.row {
+                        told(Told::AsideRow {
+                            root: a.job.path().to_path_buf(),
+                            reading: true,
+                        });
+                    }
                 }
             } else if let Some(read) = a.last_read
                 && now.saturating_duration_since(read) >= a.wait
@@ -1577,6 +1716,12 @@ impl Hung {
                     a.job.path().display(),
                     a.wait.as_secs_f64()
                 );
+                if a.row {
+                    told(Told::AsideRow {
+                        root: a.job.path().to_path_buf(),
+                        reading: false,
+                    });
+                }
                 if self.said.insert(a.key.clone()) {
                     told(Told::Skipped {
                         path: a.job.path().to_path_buf(),
@@ -1662,7 +1807,15 @@ fn serve(
     let mut known: Vec<PathBuf> = Vec::new();
     // The network mounts below local roots, left out of their walks.
     let mut left_out: Vec<PathBuf> = Vec::new();
+    // By share: what is stuck on it, as [`leave_stuck`] keeps it.
+    let mut stuck: HashMap<PathBuf, HeldShare> = HashMap::new();
+    // The roots asked to be walked that no walk had reached: their
+    // walks go ahead of the re-walks ([`ahead_of_rewalks`], issue 389).
+    let mut fresh: Vec<PathBuf> = Vec::new();
+    // The roots whose own walk landed whole since the last turn.
+    let mut walked_whole: Vec<PathBuf> = Vec::new();
     loop {
+        mark_walked(&mut lib, &mut walked_whole, &mut fresh);
         if leaving() {
             if let Some(lane) = lane.take() {
                 lane.finish(LANE_LEAVE);
@@ -1682,9 +1835,11 @@ fn serve(
                 removed: &removed,
                 retries: &mut retries,
                 look_again: guard.look_again,
+                walked_whole: &mut walked_whole,
             },
             told,
         );
+        mark_walked(&mut lib, &mut walked_whole, &mut fresh);
         let mut index = 0;
         while index < hung.folders.len() {
             match hung.folders[index].aside.end.take() {
@@ -1717,6 +1872,18 @@ fn serve(
                 }
             }
         }
+        leave_stuck(
+            &mut Stuck {
+                shares: &mut stuck,
+                parked: &mut parked,
+                walks: &mut walks,
+                retries: &retries,
+                now: clock_for(&path),
+            },
+            &mut hung,
+            guard,
+            told,
+        );
         // The passes put by whose root answers again: taken up, a walk
         // where it stopped.
         let now = Instant::now();
@@ -1785,7 +1952,17 @@ fn serve(
         // with passes set aside, the next ask or a moment, to look at
         // them again; with neither, wait for the next ask. Idle in both
         // waits: an ask sent meanwhile is counted owed until taken.
-        let first = if pending.is_some() || !background.is_empty() {
+        let held = waits.held.load(Ordering::SeqCst) && pending.is_none();
+        let first = if held && !background.is_empty() {
+            // Passes waiting and held: the next ask, or a moment to see
+            // whether they are let go. In hand all the while, as the
+            // window is told: the index has yet to say what they find.
+            match waiting.recv_timeout(Duration::from_millis(200)) {
+                Ok(ask) => Some(ask),
+                Err(mpsc::RecvTimeoutError::Timeout) => None,
+                Err(mpsc::RecvTimeoutError::Disconnected) => return,
+            }
+        } else if pending.is_some() || !background.is_empty() {
             waiting.try_recv().ok()
         } else if !hung.jobs.is_empty()
             || !hung.folders.is_empty()
@@ -1848,6 +2025,19 @@ fn serve(
                         tracing::warn!("index: what the develop keys are made under: {e}");
                     }
                 }
+                // A root asked for as never walked before the seed came
+                // (added in the first session of a build with the marks)
+                // is not marked from rows its folders' passes wrote.
+                Ask::SeedWalked(mut roots) => {
+                    roots.retain(|r| !fresh.contains(r));
+                    match lib.seed_walked_whole(&roots) {
+                        Ok(Some(n)) => {
+                            tracing::info!("index: {n} root(s) with rows taken for walked whole");
+                        }
+                        Ok(None) => {}
+                        Err(e) => tracing::warn!("index: the walked roots were not seeded: {e}"),
+                    }
+                }
                 Ask::ForgetPendingUnder(root) => {
                     // The root is out of the library: none of its passes
                     // waits, and a walk kept for it is not taken up by the
@@ -1861,6 +2051,11 @@ fn serve(
                     walks.retain(|d, _| !d.starts_with(&root));
                     stalls.clear(&root);
                     lib.forget_given_up(&root);
+                    // Added again, it is walked as one never walked.
+                    fresh.retain(|r| !r.starts_with(&root));
+                    if let Err(e) = lib.forget_walked_whole(&root) {
+                        tracing::warn!("index: {}: its walked mark kept: {e}", root.display());
+                    }
                     retries.forget(&root);
                     look_first.retain(|b| !b.path().starts_with(&root));
                     if !removed.contains(&root) {
@@ -1906,6 +2101,7 @@ fn serve(
                             left_out.push(point);
                         }
                     }
+                    let mut ahead = Vec::new();
                     for root in roots {
                         if !known.contains(&root) {
                             known.push(root.clone());
@@ -1916,10 +2112,36 @@ fn serve(
                         // Added again, or a root above or below one taken out.
                         removed.retain(|r| !r.starts_with(&root) && !root.starts_with(r));
                         if added {
-                            queue_ahead(&mut background, Background::Root(root));
+                            if !fresh.contains(&root) {
+                                fresh.push(root.clone());
+                            }
+                            ahead.push(Background::Root(root));
                         } else {
-                            queue(&mut background, Background::Root(root));
+                            // One look in `meta` a root: one no walk has
+                            // read whole waits behind no re-walk of one
+                            // that a walk has, however long (issue 389).
+                            // Rows do not say it: the folders opened
+                            // under a root write theirs long before its
+                            // walk reaches the rest.
+                            let walked = lib.walked_whole(&root).unwrap_or_else(|e| {
+                                tracing::warn!("index: {}: not looked up: {e}", root.display());
+                                true
+                            });
+                            if walked {
+                                queue(&mut background, Background::Root(root));
+                            } else {
+                                tracing::info!(
+                                    "index: {} never walked; walked ahead of the roots walked before",
+                                    root.display()
+                                );
+                                queue_fresh(&mut background, &mut fresh, root);
+                            }
                         }
+                    }
+                    // Each in turn ahead of the walks: the last first, so
+                    // they are walked in the order added.
+                    for job in ahead.into_iter().rev() {
+                        queue_ahead(&mut background, job);
                     }
                 }
                 Ask::Changes(changes) => {
@@ -1965,33 +2187,40 @@ fn serve(
                         }
                     }
                 }
-                Ask::Back(back) => {
+                Ask::Back { roots: back, asked } => {
                     for (root, since) in back {
                         if removed.iter().any(|r| root.starts_with(r)) {
                             continue;
                         }
                         let covers = |dir: &Path| root.starts_with(dir);
+                        // For a folder added again, only a walk that will
+                        // begin from its top: one kept partway (stopped for
+                        // a save, put by) or set aside goes on past it.
+                        let from_top = |dir: &Path| !asked || !walks.contains_key(dir);
                         let waiting = background.iter().any(|b| match b {
                             Background::Root(r)
                             | Background::Poll(r)
-                            | Background::Change(Change::Tree(r)) => covers(r),
+                            | Background::Change(Change::Tree(r)) => covers(r) && from_top(r),
                             Background::Change(Change::Folder(_)) => false,
-                        }) || parked
-                            .iter()
-                            .any(|p| p.tree.is_some() && covers(p.job.path()))
-                            || hung
+                        }) || parked.iter().any(|p| {
+                            p.tree.is_some() && covers(p.job.path()) && from_top(p.job.path())
+                        }) || (!asked
+                            && hung
                                 .jobs
                                 .iter()
-                                .any(|a| a.tree.as_deref().is_some_and(covers));
-                        // A watched root's walk covers it only when begun
-                        // after it was found back: one begun before may
-                        // have passed a folder written in meanwhile (an
-                        // import), and its watch was not up to see it
-                        // (issue 398). A share's next tick covers that.
-                        let local = retries.local(&root);
+                                .any(|a| a.tree.as_deref().is_some_and(covers)));
+                        // A walk landed covers it only when begun after it
+                        // was asked for, where nothing else would see what
+                        // changed before: a watched root back (its watch
+                        // was not up, issue 398), and a folder added again
+                        // on a share (no watch at all). A watched root's
+                        // folder added again, and a share back, take any
+                        // walk landed since: the watch, or the next tick,
+                        // has the rest.
+                        let by_start = asked != retries.local(&root);
                         let walked = retries.walked.iter().any(|(r, (begun, landed))| {
                             covers(r)
-                                && if local {
+                                && if by_start {
                                     *begun >= since
                                 } else {
                                     *landed >= since
@@ -1999,8 +2228,9 @@ fn serve(
                         });
                         if waiting || walked {
                             tracing::info!(
-                                "index: {} back; not walked again, a walk of it {}",
+                                "index: {} {}; not walked again, a walk of it {}",
                                 root.display(),
+                                if asked { "added again" } else { "back" },
                                 if walked {
                                     "read it whole since"
                                 } else {
@@ -2008,7 +2238,19 @@ fn serve(
                                 }
                             );
                         } else {
-                            queue(&mut background, Background::Change(Change::Tree(root)));
+                            if asked {
+                                tracing::info!(
+                                    "index: {} added again under its root; walked",
+                                    root.display()
+                                );
+                                retries.asked.insert(root.clone());
+                                queue(&mut background, Background::Change(Change::Tree(root)));
+                            } else {
+                                // A root back is walked behind the roots
+                                // no walk has reached yet: hours over a
+                                // large share would keep them empty.
+                                queue_back(&mut background, &fresh, root);
+                            }
                         }
                     }
                 }
@@ -2021,7 +2263,10 @@ fn serve(
                     left_out = points;
                 }
                 Ask::Scored(folders) => told(Told::Scored(folders)),
-                Ask::Leave => return,
+                Ask::Leave => {
+                    mark_walked(&mut lib, &mut walked_whole, &mut fresh);
+                    return;
+                }
             }
         }
         // The window's own moves first, so the saves after them find
@@ -2097,6 +2342,10 @@ fn serve(
                     pending_unanswered = window_unanswered(&mut stalls, pass, at);
                 }
             }
+            continue;
+        }
+        // Held ([`Indexer::hold`]): none begun, none taken up again.
+        if waits.held.load(Ordering::SeqCst) {
             continue;
         }
         let Some(job) = background.pop_front() else {
@@ -2207,7 +2456,7 @@ fn serve(
                 match &job {
                     Background::Root(_) => "launch or added",
                     Background::Poll(_) => "timer or retry",
-                    Background::Change(_) => "a change seen",
+                    Background::Change(_) => "a change seen, or a folder added again",
                 }
             );
         }
@@ -2222,6 +2471,7 @@ fn serve(
         #[cfg(test)]
         let each_file = guard.each_file.clone();
         let wait = guard.wait_for(&key);
+        let left_behind = left_behind_at(&key);
         let ran = on_lane(
             &mut lane,
             &path,
@@ -2238,10 +2488,12 @@ fn serve(
                 // where it stopped (a tree's walk is kept for that).
                 let stop = || {
                     word(Word::Beat);
-                    waits.wanted.load(Ordering::SeqCst) == LEAVING
+                    left_behind.is_now()
+                        || waits.wanted.load(Ordering::SeqCst) == LEAVING
                         || waits.files.load(Ordering::SeqCst) > 0
                         || waits.folders.load(Ordering::SeqCst)
                         || waits.added.load(Ordering::SeqCst) > 0
+                        || waits.held.load(Ordering::SeqCst)
                 };
                 // A long pass says now and then that it has written rows,
                 // so a view of the roots fills in while a large root is
@@ -2307,35 +2559,42 @@ fn serve(
                 };
                 // The pass, and what its report held before it began: a walk
                 // taken up again reports all its legs together.
-                let (passed, before) = match (&job, tree_on_lane) {
-                    (_, Some(dir)) => {
-                        // A walk taken up again leaves out what is left out
-                        // now: a mount found since it began (the roots
-                        // changed) is not walked into by it.
-                        let walk = match walk {
-                            Some(w) => Ok(w),
-                            None => lib.tree_walk(&dir),
-                        }
-                        .map(|w| w.leaving_out(&leave_out));
-                        match walk {
-                            Ok(mut w) => {
-                                let before = rows_of(w.report());
-                                let r = lib.walk_until(&mut w, &mut progress, &stop);
-                                let keep = r.as_ref().is_ok_and(|r| r.stopped).then_some(w);
-                                ((r, keep), before)
-                            }
-                            Err(e) => ((Err(e), None), (0, 0)),
-                        }
-                    }
-                    (Background::Change(Change::Folder(dir)), None) => (
-                        (
-                            lib.index_folder_giving_up(dir, &mut progress, &stop, &given_up),
-                            None,
-                        ),
-                        (0, 0),
-                    ),
-                    _ => unreachable!("a tree job has its folder"),
+                // Left behind while stuck and woken after, it writes
+                // nothing more: what it read is stale.
+                let abandoned = {
+                    let left_behind = left_behind.clone();
+                    Box::new(move || left_behind.is_now())
                 };
+                let (passed, before) =
+                    greycard_library::abandonable(abandoned, || match (&job, tree_on_lane) {
+                        (_, Some(dir)) => {
+                            // A walk taken up again leaves out what is left out
+                            // now: a mount found since it began (the roots
+                            // changed) is not walked into by it.
+                            let walk = match walk {
+                                Some(w) => Ok(w),
+                                None => lib.tree_walk(&dir),
+                            }
+                            .map(|w| w.leaving_out(&leave_out));
+                            match walk {
+                                Ok(mut w) => {
+                                    let before = rows_of(w.report());
+                                    let r = lib.walk_until(&mut w, &mut progress, &stop);
+                                    let keep = r.as_ref().is_ok_and(|r| r.stopped).then_some(w);
+                                    ((r, keep), before)
+                                }
+                                Err(e) => ((Err(e), None), (0, 0)),
+                            }
+                        }
+                        (Background::Change(Change::Folder(dir)), None) => (
+                            (
+                                lib.index_folder_giving_up(dir, &mut progress, &stop, &given_up),
+                                None,
+                            ),
+                            (0, 0),
+                        ),
+                        _ => unreachable!("a tree job has its folder"),
+                    });
                 // Stopped (for a save, or a read that went unanswered), it is
                 // taken up again, and what it wrote that no word has said is
                 // said now: its last batch, which no progress saw. A folder's
@@ -2387,6 +2646,7 @@ fn serve(
                 // lands, or is taken up again after stopping for a save,
                 // it is a pass over the root and no longer the launch's,
                 // so the window does not count it a second time.
+                let row = matches!(job, Background::Root(_));
                 let job = after_launch(job);
                 hung.jobs.push(AsideJob {
                     job,
@@ -2396,6 +2656,7 @@ fn serve(
                     aside,
                     last_read: None,
                     wait,
+                    row,
                 });
                 continue;
             }
@@ -2423,8 +2684,215 @@ fn serve(
                 removed: &removed,
                 retries: &mut retries,
                 look_again: guard.look_again,
+                walked_whole: &mut walked_whole,
             },
             told,
+        );
+    }
+}
+
+/// By root: how many times what was stuck on it has been left behind
+/// ([`leave_stuck`]). A pass captures it as it begins ([`left_behind_at`])
+/// and is left behind once it moves on: it stops at its next check, and
+/// writes nothing more ([`greycard_library::abandonable`]). Kept for the
+/// process, as the passes' threads are.
+static LEFT_BEHIND: Mutex<BTreeMap<PathBuf, u64>> = Mutex::new(BTreeMap::new());
+
+/// A pass's mark of when it began, against [`LEFT_BEHIND`].
+#[derive(Clone)]
+struct LeftBehind {
+    key: PathBuf,
+    at: u64,
+}
+
+impl LeftBehind {
+    /// Whether what was stuck on its root has been left behind since it
+    /// began, this pass with it.
+    fn is_now(&self) -> bool {
+        left_count(&self.key) != self.at
+    }
+}
+
+fn left_count(key: &Path) -> u64 {
+    LEFT_BEHIND
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(key)
+        .copied()
+        .unwrap_or(0)
+}
+
+/// The mark of a pass over `key` beginning now.
+fn left_behind_at(key: &Path) -> LeftBehind {
+    LeftBehind {
+        key: key.to_path_buf(),
+        at: left_count(key),
+    }
+}
+
+/// A lane's thread left behind: let go, or in a test kept for it to join
+/// once it lets the stuck pass wake ([`tests::join_left`]).
+fn left_thread(thread: Option<std::thread::JoinHandle<()>>) {
+    #[cfg(test)]
+    if let Some(thread) = thread {
+        tests::LEFT_THREADS
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(thread);
+    }
+    #[cfg(not(test))]
+    drop(thread);
+}
+
+/// What [`leave_stuck`] keeps of a share whose passes are held.
+#[derive(Default)]
+struct HeldShare {
+    /// Since when, by [`clock_for`], as it was last looked at.
+    since: Option<Instant>,
+    /// How many times this session what was stuck on it was left behind.
+    left: u32,
+    /// The log said it would be left as it was for the session.
+    said: bool,
+}
+
+/// How many times a share's stuck reads and passes are left behind in a
+/// session. Each time strands what was stuck: [`READS_AT_ONCE`] reads each
+/// of the background's walk, the window's folder pass beside it, and the
+/// focus scorer; a stat of a file given up on for each of the two passes;
+/// and the two passes' lanes, each a thread and a connection to the
+/// library. That is `3 * READS_AT_ONCE + 4` threads, 16, and 2 connections
+/// a time, so a share costs at most `(MOST_LEFT + 1) * 16` threads, 64, and
+/// `(MOST_LEFT + 1) * 2` connections, 8, for the session, the last lot the
+/// one still held. After that the share's passes wait on what is stuck for
+/// the rest of the session, said once in the log: the root is walked again
+/// only once that comes back, or the editor starts over. The roots' looks
+/// are bounded apart (`roots::Checks`).
+///
+/// [`READS_AT_ONCE`]: greycard_library::READS_AT_ONCE
+const MOST_LEFT: u32 = 3;
+
+/// What [`leave_stuck`] works on, of the indexer's thread's.
+struct Stuck<'a> {
+    shares: &'a mut HashMap<PathBuf, HeldShare>,
+    parked: &'a mut Vec<Parked>,
+    walks: &'a mut HashMap<PathBuf, greycard_library::TreeWalk>,
+    retries: &'a Retries,
+    now: Instant,
+}
+
+/// The time [`leave_stuck`] goes by for the library at `path`: a test's
+/// own clock where it has set one ([`tests::set_clock`]).
+fn clock_for(path: &Path) -> Instant {
+    #[cfg(test)]
+    if let Some(at) = tests::clock_of(path) {
+        return at;
+    }
+    let _ = path;
+    Instant::now()
+}
+
+/// Shares whose passes are held by something stuck on them: a read over
+/// the share given up on and still out (every pass waits for it,
+/// [`greycard_library::reads_out`]), or a pass set aside, the background's
+/// or the window's folder pass, that has read nothing since. A read on a
+/// share that went away may never come back (macOS's SMB), and the root
+/// was then never walked again until the editor started over. Held for
+/// [`Guard::look_again`], doubled each time it was left behind before, the
+/// root is looked at, a look of its own; answering, what is stuck is left
+/// behind (the reads' count put in a new one; the passes set aside dropped
+/// and [`LEFT_BEHIND`] moved on, so a pass that wakes stops and writes
+/// nothing, and what it says is not heard; the walk kept for it dropped)
+/// and a fresh walk of the whole root put by, taken up at once. Not
+/// answering, it is looked at again after as long. After [`MOST_LEFT`]
+/// times it is left held for the session, said once. A root on a local
+/// disk is never left behind: a disk with a bad sector would strand a
+/// lane and a connection each time, where it holds one.
+fn leave_stuck(s: &mut Stuck<'_>, hung: &mut Hung, guard: &Guard, told: &dyn Fn(Told)) {
+    let now = s.now;
+    let mut held: Vec<PathBuf> = s
+        .parked
+        .iter()
+        .filter(|p| greycard_library::reads_out(p.job.path()))
+        .map(|p| p.key.clone())
+        .chain(
+            hung.jobs
+                .iter()
+                .filter(|a| !hung.slow.contains(&a.key))
+                .map(|a| a.key.clone()),
+        )
+        .chain(hung.folders.iter().map(|a| a.key.clone()))
+        .filter(|key| !s.retries.local(key))
+        .collect();
+    held.sort();
+    held.dedup();
+    for (key, share) in s.shares.iter_mut() {
+        if !held.contains(key) {
+            share.since = None;
+        }
+    }
+    for key in held {
+        let share = s.shares.entry(key.clone()).or_default();
+        if share.left >= MOST_LEFT {
+            if !std::mem::replace(&mut share.said, true) {
+                tracing::warn!(
+                    "index: {}: what is stuck on it was left behind {MOST_LEFT} times; its \
+                     passes wait for it for the rest of the session",
+                    key.display()
+                );
+            }
+            continue;
+        }
+        let since = *share.since.get_or_insert(now);
+        let wait = guard.look_again.saturating_mul(1 << share.left.min(16));
+        if now.saturating_duration_since(since) < wait {
+            continue;
+        }
+        if !(guard.answers)(&key) {
+            share.since = Some(now);
+            continue;
+        }
+        share.since = None;
+        share.left += 1;
+        let reads = greycard_library::leave_stuck_reads(&key);
+        let mut passes = 0;
+        for mut a in hung.jobs.extract_if(.., |a| a.key == key) {
+            passes += 1;
+            left_thread(a.aside.thread.take());
+            if a.row {
+                told(Told::AsideRow {
+                    root: a.job.path().to_path_buf(),
+                    reading: false,
+                });
+            }
+        }
+        for mut a in hung.folders.extract_if(.., |a| a.key == key) {
+            passes += 1;
+            left_thread(a.aside.thread.take());
+        }
+        hung.slow.remove(&key);
+        *LEFT_BEHIND
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .entry(key.clone())
+            .or_default() += 1;
+        s.walks.retain(|d, _| !d.starts_with(&key));
+        tracing::warn!(
+            "index: {} answers again with {reads} read(s) and {passes} pass(es) stuck on it \
+             for {:.0} s or more; those are left behind ({} of {MOST_LEFT}), and it is walked \
+             afresh",
+            key.display(),
+            now.saturating_duration_since(since).as_secs_f64(),
+            share.left
+        );
+        hung.answered(&key, told);
+        park(
+            s.parked,
+            Parked {
+                job: Background::Poll(key.clone()),
+                tree: Some(key.clone()),
+                key,
+                not_before: None,
+            },
         );
     }
 }
@@ -2458,6 +2926,9 @@ struct Put<'a> {
     retries: &'a mut Retries,
     /// [`Guard::look_again`].
     look_again: Duration,
+    /// The roots whose own walk landed whole, to be marked so
+    /// ([`mark_walked`]).
+    walked_whole: &'a mut Vec<PathBuf>,
 }
 
 /// The passes in the background set aside that have come back since
@@ -2478,6 +2949,13 @@ fn land_set_aside(put: &mut Put<'_>, told: &dyn Fn(Told)) {
             Some(None) => {
                 let a = put.hung.jobs.remove(index);
                 put.hung.slow.remove(&a.key);
+                // No report will end its row: it goes now.
+                if a.row {
+                    told(Told::AsideRow {
+                        root: a.job.path().to_path_buf(),
+                        reading: false,
+                    });
+                }
                 if put.removed.iter().any(|r| a.job.path().starts_with(r)) {
                     continue;
                 }
@@ -2598,12 +3076,21 @@ fn pass_back(back: Handed, passed: Passed, put: &mut Put<'_>, told: &dyn Fn(Told
     let local = put.retries.local(&key);
     let failed = dropped || passed.0.as_ref().is_ok_and(|r| !r.may_pass.is_empty());
     let whole = finished && !failed;
+    // A folder added again: its walk done, whole or not, is no longer
+    // waited for (kept only while it stops partway, to be taken up).
+    let asked = (finished || passed.0.is_err())
+        && tree.as_ref().is_some_and(|d| put.retries.asked.remove(d));
+    if whole && own && !put.walked_whole.contains(&key) {
+        put.walked_whole.push(key.clone());
+    }
     if whole {
         put.retries.answered(&key);
-        if own {
+        if let Some(dir) = tree.as_ref().filter(|_| own || asked) {
+            // One entry a tree, those under it covered by it.
+            put.retries.walked.retain(|r, _| !r.starts_with(dir));
             put.retries
                 .walked
-                .insert(key.clone(), (started, Instant::now()));
+                .insert(dir.clone(), (started, Instant::now()));
         }
     }
     // Back once a walk of the root itself has run to its end on a disk
@@ -2837,6 +3324,7 @@ fn window_pass_guarded(
     #[cfg(test)]
     let each_file = guard.each_file.clone();
     let wait = guard.wait_for(&key);
+    let left_behind = left_behind_at(&key);
     let hung = &mut *held.hung;
     let ran = on_lane(
         held.lane,
@@ -2854,14 +3342,18 @@ fn window_pass_guarded(
                     hold(file);
                 }
             };
-            window_pass(
-                lib,
-                pass,
-                &root,
-                &|t| word(Word::Told(Box::new(t))),
-                &beat,
-                &waits_on_lane,
-            )
+            // Left behind while stuck and woken after, it writes
+            // nothing more ([`leave_stuck`]).
+            greycard_library::abandonable(Box::new(move || left_behind.is_now()), || {
+                window_pass(
+                    lib,
+                    pass,
+                    &root,
+                    &|t| word(Word::Told(Box::new(t))),
+                    &beat,
+                    &waits_on_lane,
+                )
+            })
         },
     );
     match ran {
@@ -3041,9 +3533,9 @@ pub(crate) fn index_open_folder(st: &mut State, ids: Option<Vec<Option<i64>>>) {
             refresh_ids(st);
         }
     }
-    let Some(indexer) = &st.views.index else {
+    if st.views.index.is_none() {
         return;
-    };
+    }
     // The all-roots view's list came from the index: the launch pass
     // and the watcher keep its rows, and a pass over every folder
     // under every root for it would be the launch pass again. A folder
@@ -3053,20 +3545,28 @@ pub(crate) fn index_open_folder(st: &mut State, ids: Option<Vec<Option<i64>>>) {
         drop_folder_pass(st);
         return;
     }
+    crate::jobs::index_folder_dropped(st);
     st.views.index_generation += 1;
     st.views.index_progress = Some((0, st.files.len()));
-    indexer.folders(folders_of(&st.files), st.views.index_generation);
+    let folders = folders_of(&st.files);
+    st.views.index_of = crate::jobs::folders_named(&folders);
+    if let Some(indexer) = &st.views.index {
+        indexer.folders(folders, st.views.index_generation);
+    }
 }
 
 /// A folder pass still running for the list before dropped, by the
 /// generation, so it does not report over a list of the index's rows.
 pub(crate) fn drop_folder_pass(st: &mut State) {
-    let Some(indexer) = &st.views.index else {
+    if st.views.index.is_none() {
         return;
-    };
+    }
+    crate::jobs::index_folder_dropped(st);
     st.views.index_generation += 1;
     st.views.index_progress = None;
-    indexer.folders(Vec::new(), st.views.index_generation);
+    if let Some(indexer) = &st.views.index {
+        indexer.folders(Vec::new(), st.views.index_generation);
+    }
 }
 
 /// A file's sidecar was written: its row is brought up to date on
@@ -3309,31 +3809,155 @@ fn counts_in_hand(
     counts
 }
 
-/// Every facet's chips, in [`Facet::ALL`]'s order: each value among
-/// the frames the filter's other tests leave, with its count — the
-/// rule the meta rows keep (`filter::Counts`). ISO and the focal
-/// length have no chips: the CULLING section's ranges stand for them
-/// ([`facet_ranges`]), and they are not counted here. The EXIF facets are
-/// one `GROUP BY` each on the index: the tests the frames in hand
-/// answer pick the rows (`within`), and the index's own tests, less
-/// the facet's, are the query's filter. The keyword and the kind are
-/// counted in hand, with or without an index. A read that fails
-/// keeps the last answer.
-pub(crate) fn facet_counts(st: &State) -> Vec<(Facet, Vec<FacetCount>)> {
-    let typed = st.views.filter.typed();
-    // A closed stack is its top: the frames behind it are not counted.
-    let behind = crate::stacks::behind(st);
-    let in_hand: Vec<(Facet, Vec<FacetCount>)> = Facet::ALL
-        .into_iter()
-        .filter(|f| filter::in_hand(*f))
-        .map(|f| (f, counts_in_hand(st, &typed, f, behind.as_deref())))
-        .collect();
-    let Some(lib) = &st.views.index_reader else {
-        return in_hand;
-    };
-    if st.views.index_ids.len() != st.files.len() {
-        return in_hand;
+/// The facets the index counts, as the rest of the filter leaves the
+/// folder, read off the window's thread by [`want_narrowed`]: Date, as
+/// a tree, the two ranged ones, and the camera, the lens, and the
+/// style, whose chips [`facet_rows`] makes from what is held. The
+/// keyword and the kind are counted in hand ([`filter::in_hand`]).
+pub(crate) const NARROWED: [Facet; 6] = [
+    Facet::Date,
+    Facet::Iso,
+    Facet::Focal,
+    Facet::Camera,
+    Facet::Lens,
+    Facet::Style,
+];
+
+/// How soon after a read lands another may go out when only the index
+/// has moved under the counts: every word of a pass moves it, and a
+/// pass speaks every few seconds, so without a pause the reads would
+/// run back to back for the whole pass, each a thread, a connection,
+/// and three queries. A second keeps the columns at most that far
+/// behind the index while it fills in, and a change of the filter or
+/// the folder is never held for it.
+pub(crate) const NARROWED_COOL: Duration = Duration::from_secs(1);
+
+/// What the narrowed counts are of: the list open (`scope`, moved at
+/// each list the browser opens), the filter on it, the index rows the
+/// filter's tests in hand leave, the index's own tests for each facet
+/// less its own, and the index's word count when they were asked for,
+/// since a pass that fills in a row's EXIF moves the counts and none
+/// of the others.
+#[derive(Clone, PartialEq)]
+pub(crate) struct NarrowedKey {
+    scope: u64,
+    epoch: u64,
+    filter: filter::Filter,
+    within: Vec<i64>,
+    asked: Vec<(Facet, greycard_library::Filter)>,
+}
+
+impl NarrowedKey {
+    /// The same list and filter: only the data under them moved (the
+    /// index's rows, a frame's id or its stars), which a read waits out
+    /// the pause for, where a filter changed is read at once.
+    fn only_data_moved(&self, other: &NarrowedKey) -> bool {
+        (self.scope, &self.filter) == (other.scope, &other.filter)
     }
+}
+
+/// The narrowed counts held, and the read out for newer ones. Over a
+/// library of 100,000 frames the Date, ISO, and Focal length queries
+/// took 126 ms, and the refresh that made them on the window's thread
+/// 225 ms, so they are read off it (the test
+/// `narrowed_counts_over_a_hundred_thousand_frames_cost_the_refresh`);
+/// the camera's, the lens's, and the style's, 210 to 311 ms of a
+/// filter change with the Metadata section open, followed (the note
+/// `the-filter-columns-counted-off-the-windows-thread`).
+/// Until the first read for a folder lands the columns have no counts
+/// to show, and are empty; after it they show the counts held while a
+/// newer read is out, but never another folder's.
+#[derive(Default)]
+pub(crate) struct Narrowed {
+    /// Moved at every word of the indexer's ([`told`]).
+    epoch: u64,
+    held: Option<NarrowedKey>,
+    counts: Vec<(Facet, Vec<FacetCount>)>,
+    /// The read out, and its number: one landing after the window let
+    /// it go (another folder, or no rows to count) is dropped.
+    asked: Option<NarrowedKey>,
+    token: u64,
+    /// Running for [`NARROWED_COOL`] after a landing; on its end the
+    /// counts are asked for again if the index moved meanwhile.
+    cool: slint::Timer,
+    /// The last read failed: one more is asked for when `cool` ends,
+    /// and after a second failure only by the next refresh, whose read
+    /// starts the count again.
+    failed: bool,
+    /// The read about to be asked for is that one more.
+    retrying: bool,
+    /// Moved at every list the browser opens: counts of another list
+    /// are never shown over this one.
+    scope: u64,
+    /// Whether the keyword's or the kind's column has a row to offer,
+    /// as the columns were last shown for this list and filter: the
+    /// note a landing shows again weighs it rather than count the two
+    /// again on the window's thread. None once either may have moved.
+    in_hand_rows: Option<bool>,
+}
+
+impl Narrowed {
+    /// The index may have changed under the counts held.
+    pub(crate) fn stale(&mut self) {
+        self.epoch += 1;
+    }
+
+    /// The browser opened another list (`browser::open_loaded`). Its
+    /// rows moving afterwards, as a pass indexes it, is not this.
+    pub(crate) fn opened(&mut self) {
+        self.scope += 1;
+        self.in_hand_rows = None;
+    }
+
+    /// The keyword's and the kind's rows as just shown (`rows`), or
+    /// none when they were not counted.
+    pub(crate) fn in_hand_shown(&mut self, rows: Option<&[FacetRow]>) {
+        self.in_hand_rows = rows.map(|rows| {
+            rows.iter().any(|r| {
+                !r.inert
+                    && Facet::ALL
+                        .iter()
+                        .any(|f| filter::in_hand(*f) && filter::facet_slot(*f) as i32 == r.code)
+            })
+        });
+    }
+
+    /// [`Narrowed::in_hand_shown`]'s answer, if it still stands.
+    pub(crate) fn in_hand_rows(&self) -> Option<bool> {
+        self.in_hand_rows
+    }
+}
+
+/// Which list the narrowed counts are of now.
+fn narrowed_scope(st: &State) -> u64 {
+    st.views.narrowed.borrow().scope
+}
+
+/// A facet's narrowed counts as held, and none held for another folder
+/// or view. A window with a reader and no path (the tests') reads them
+/// here, as [`want_narrowed`] would.
+pub(crate) fn narrowed_values(st: &State, facet: Facet) -> Vec<FacetCount> {
+    if st.views.index_path.is_none() {
+        want_narrowed(st, None);
+    }
+    let held = st.views.narrowed.borrow();
+    if held.held.as_ref().is_none_or(|k| k.scope != held.scope) {
+        return Vec::new();
+    }
+    (held.counts.iter().find(|(f, _)| *f == facet))
+        .map(|(_, c)| c.clone())
+        .unwrap_or_default()
+}
+
+/// The key the narrowed counts are read for now; none with no index
+/// rows for the folder yet.
+fn narrowed_key(st: &State) -> Option<NarrowedKey> {
+    st.views.index_reader.as_ref()?;
+    if st.views.index_ids.len() != st.files.len() {
+        return None;
+    }
+    let typed = st.views.filter.typed();
+    let behind = crate::stacks::behind(st);
     let within: Vec<i64> = st
         .files
         .iter()
@@ -3350,31 +3974,313 @@ pub(crate) fn facet_counts(st: &State) -> Vec<(Facet, Vec<FacetCount>)> {
             id.filter(|_| st.views.filter.shows_meta(&typed, frame, None))
         })
         .collect();
-    // The index's rows and the ones in hand, back in the bar's order.
-    let in_order = |mut rows: Vec<(Facet, Vec<FacetCount>)>, in_hand| {
-        rows.extend(in_hand);
-        rows.sort_by_key(|(f, _)| filter::facet_slot(*f));
-        rows
-    };
-    let mut rows = Vec::new();
-    for facet in Facet::ALL {
-        if filter::in_hand(facet) || filter::ranged(facet).is_some() {
-            continue;
+    let asked = NARROWED
+        .iter()
+        .map(|&f| (f, st.views.filter.index_filter(&typed, Some(f))))
+        .collect();
+    Some(NarrowedKey {
+        scope: narrowed_scope(st),
+        epoch: st.views.narrowed.borrow().epoch,
+        filter: st.views.filter.clone(),
+        within,
+        asked,
+    })
+}
+
+/// The narrowed counts read where the ones held are not of the filter
+/// and the index as they stand: off the window's thread, on a
+/// connection of its own, when the index's path is known and there is
+/// a window to land them on; else here, on the window's reader. A read
+/// that fails keeps the counts held. Counts held, or a read out, for
+/// another folder or view are let go first: their rows are clickable,
+/// and a click on another folder's value would set a filter that
+/// passes nothing here.
+pub(crate) fn want_narrowed(st: &State, app: Option<&App>) {
+    let Some(key) = narrowed_key(st) else {
+        // No rows to count (another folder, the index gone): a read
+        // out is let go, and lands on nothing.
+        let mut held = st.views.narrowed.borrow_mut();
+        held.held = None;
+        held.counts.clear();
+        if held.asked.take().is_some() {
+            held.token += 1;
         }
-        let asked = st.views.filter.index_filter(&typed, Some(facet));
-        match lib.facet_counts(facet, Some(&within), &asked) {
-            Ok(counts) => rows.push((facet, counts)),
-            Err(e) => {
-                tracing::debug!("index: {facet:?}: {e}; keeping the last answer");
-                let mut last = st.views.facets_last.borrow().clone();
-                last.retain(|(f, _)| !filter::in_hand(*f));
-                return in_order(last, in_hand);
+        return;
+    };
+    let mut held = st.views.narrowed.borrow_mut();
+    if held.held.as_ref().is_some_and(|k| k.scope != key.scope) {
+        held.held = None;
+        held.counts.clear();
+    }
+    if held.asked.as_ref().is_some_and(|k| k.scope != key.scope) {
+        held.asked = None;
+        held.token += 1;
+    }
+    if held.held.as_ref() == Some(&key) {
+        return;
+    }
+    if let (Some(path), Some(app)) = (&st.views.index_path, app) {
+        // One read out at a time: its landing asks again if the filter
+        // or the index has moved since, so a pass's words never pile
+        // reads up behind each other. The index alone moved, the read
+        // waits out the pause after the last landing (`cool` asks).
+        if held.asked.is_some() {
+            return;
+        }
+        let only_moved = held.held.as_ref().is_some_and(|k| k.only_data_moved(&key));
+        if only_moved && held.cool.running() {
+            return;
+        }
+        // A read a refresh asks for is a fresh start: a failure of it is
+        // tried once more, whatever failed before.
+        if !std::mem::take(&mut held.retrying) {
+            held.failed = false;
+        }
+        held.token += 1;
+        held.asked = Some(key.clone());
+        let read = NarrowedRead {
+            token: held.token,
+            path: path.clone(),
+            key,
+        };
+        if !send_narrowed(app, read) {
+            held.asked = None;
+        }
+        return;
+    }
+    let Some(lib) = &st.views.index_reader else {
+        return;
+    };
+    match read_narrowed(lib, &key) {
+        Ok(counts) => {
+            held.counts = counts;
+            held.held = Some(key);
+        }
+        Err(e) => tracing::debug!("index: narrowed counts: {e}; keeping the last answer"),
+    }
+}
+
+/// The pause after a landing started: at its end the counts are asked
+/// for again where the index moved meanwhile, or the read failed.
+fn cool_down(held: &Narrowed, app: &App) {
+    let weak = app.as_weak();
+    held.cool
+        .start(slint::TimerMode::SingleShot, NARROWED_COOL, move || {
+            pause_ended(weak.clone());
+        });
+}
+
+/// The pause's end: the counts asked for as it says. With the state
+/// borrowed (a dialog's event loop inside a callback that holds it) it
+/// is tried again shortly, so a pass's last word still gets its read.
+fn pause_ended(weak: slint::Weak<App>) {
+    let (Some(app), Some(state)) = (weak.upgrade(), crate::STATE.with(|s| s.borrow().clone()))
+    else {
+        return;
+    };
+    let Ok(st) = state.try_borrow() else {
+        slint::Timer::single_shot(Duration::from_millis(100), move || pause_ended(weak));
+        return;
+    };
+    if crate::panel::filter_columns::shown(&app) {
+        {
+            let mut held = st.views.narrowed.borrow_mut();
+            held.retrying = held.failed;
+        }
+        want_narrowed(&st, Some(&app));
+        st.views.narrowed.borrow_mut().retrying = false;
+    }
+}
+
+fn read_narrowed(
+    lib: &Library,
+    key: &NarrowedKey,
+) -> greycard_library::Result<Vec<(Facet, Vec<FacetCount>)>> {
+    (key.asked.iter())
+        .map(|(f, asked)| Ok((*f, lib.facet_counts(*f, Some(&key.within), asked)?)))
+        .collect()
+}
+
+/// A read of the narrowed counts off the window's thread.
+pub(crate) struct NarrowedRead {
+    token: u64,
+    path: PathBuf,
+    key: NarrowedKey,
+}
+
+/// A read done: the counts, or why not.
+pub(crate) struct NarrowedLanded {
+    token: u64,
+    key: NarrowedKey,
+    counts: Result<Vec<(Facet, Vec<FacetCount>)>, String>,
+    seconds: f64,
+}
+
+impl NarrowedRead {
+    fn run(self) -> NarrowedLanded {
+        let started = Instant::now();
+        let counts = Library::open_read_only(&self.path)
+            .and_then(|lib| read_narrowed(&lib, &self.key))
+            .map_err(|e| e.to_string());
+        NarrowedLanded {
+            token: self.token,
+            key: self.key,
+            counts,
+            seconds: started.elapsed().as_secs_f64(),
+        }
+    }
+}
+
+/// A read sent off the window's thread, landed on it when done. False
+/// when no thread could be had.
+#[cfg(not(test))]
+fn send_narrowed(app: &App, read: NarrowedRead) -> bool {
+    let app_weak = app.as_weak();
+    let spawned = std::thread::Builder::new()
+        .name("greycard narrowed counts".into())
+        .spawn(move || {
+            let landed = read.run();
+            let _ = slint::invoke_from_event_loop(move || {
+                let (Some(app), Some(state)) = (
+                    app_weak.upgrade(),
+                    crate::STATE.with(|s| s.borrow().clone()),
+                ) else {
+                    return;
+                };
+                land_narrowed(&state.borrow(), &app, landed);
+            });
+        });
+    match spawned {
+        Ok(_) => true,
+        Err(e) => {
+            tracing::warn!("index: no thread to read the narrowed counts on: {e}");
+            false
+        }
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    static NARROWED_SENT: std::cell::RefCell<Vec<NarrowedRead>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// In a test a read is queued, and the test runs and lands it: there
+/// is no event loop to land it on.
+#[cfg(test)]
+fn send_narrowed(_app: &App, read: NarrowedRead) -> bool {
+    NARROWED_SENT.with(|s| s.borrow_mut().push(read));
+    true
+}
+
+/// A read landed on the window's thread: kept, and the columns it
+/// counts shown again; asked again if the filter has moved on while it
+/// was out, or, once [`NARROWED_COOL`] has passed, the index. A read
+/// for another folder or view than the one listed now is dropped, and
+/// one that failed leaves the counts held and is tried once more.
+fn land_narrowed(st: &State, app: &App, landed: NarrowedLanded) {
+    {
+        let mut held = st.views.narrowed.borrow_mut();
+        if landed.token != held.token {
+            return;
+        }
+        held.asked = None;
+        if landed.key.scope == held.scope {
+            match landed.counts {
+                Ok(counts) => {
+                    tracing::debug!(
+                        "index: narrowed counts over {} rows in {:.1} ms off the window's thread",
+                        landed.key.within.len(),
+                        landed.seconds * 1e3
+                    );
+                    held.counts = counts;
+                    held.held = Some(landed.key);
+                    held.failed = false;
+                    cool_down(&held, app);
+                }
+                Err(e) => {
+                    // Said once a run of failures: a refresh at every key
+                    // typed would say it again each time.
+                    if !std::mem::replace(&mut held.failed, true) {
+                        tracing::warn!("index: narrowed counts: {e}; keeping the last answer");
+                        cool_down(&held, app);
+                    } else {
+                        tracing::debug!("index: narrowed counts: {e}; keeping the last answer");
+                    }
+                    return;
+                }
             }
         }
     }
-    let rows = in_order(rows, in_hand);
-    *st.views.facets_last.borrow_mut() = rows.clone();
+    crate::panel::filter_columns::show_narrowed(st, app);
+    if crate::panel::filter_columns::shown(app) {
+        want_narrowed(st, Some(app));
+    }
+}
+
+/// A test's turn at the reads sent off the window's thread: each run
+/// and landed, in the order sent; how many.
+#[cfg(test)]
+pub(crate) fn land_narrowed_sent(state: &Rc<Shared>, app: &App) -> usize {
+    let reads: Vec<NarrowedRead> = NARROWED_SENT.with(|s| s.borrow_mut().drain(..).collect());
+    let n = reads.len();
+    for read in reads {
+        land_narrowed(&state.borrow(), app, read.run());
+    }
+    n
+}
+
+/// A test's narrowed counts brought up to the filter and the index as
+/// they stand: the pause after the last landing let go, as its end
+/// would, and the reads asked for landed until none is asked again.
+#[cfg(test)]
+pub(crate) fn land_narrowed_now(state: &Rc<Shared>, app: &App) {
+    state.borrow().views.narrowed.borrow().cool.stop();
+    want_narrowed(&state.borrow(), Some(app));
+    while land_narrowed_sent(state, app) > 0 {}
+}
+
+/// How many reads a test has waiting off the window's thread.
+#[cfg(test)]
+pub(crate) fn narrowed_sent() -> usize {
+    NARROWED_SENT.with(|s| s.borrow().len())
+}
+
+/// Every facet's chips, in [`Facet::ALL`]'s order: each value among
+/// the frames the filter's other tests leave, with its count — the
+/// rule the meta rows keep (`filter::Counts`). ISO and the focal
+/// length have no chips: their Metadata columns list the narrowed
+/// values ([`narrowed_values`]), and they are not counted here. The
+/// other EXIF facets are the narrowed counts as held, read off the
+/// window's thread ([`want_narrowed`]), so a folder's are none until
+/// its first read lands and are the last filter's while a newer read
+/// is out. The keyword and the kind are counted in hand, with or
+/// without an index.
+pub(crate) fn facet_counts(st: &State) -> Vec<(Facet, Vec<FacetCount>)> {
+    let typed = st.views.filter.typed();
+    // A closed stack is its top: the frames behind it are not counted.
+    let behind = crate::stacks::behind(st);
+    let mut rows: Vec<(Facet, Vec<FacetCount>)> = Facet::ALL
+        .into_iter()
+        .filter(|f| filter::in_hand(*f))
+        .map(|f| (f, counts_in_hand(st, &typed, f, behind.as_deref())))
+        .collect();
+    rows.extend(index_counts(st));
+    // Back in the bar's order.
+    rows.sort_by_key(|(f, _)| filter::facet_slot(*f));
     rows
+}
+
+/// The chips' counts of the facets the index counts, from the narrowed
+/// counts held; none with no index rows for the folder.
+fn index_counts(st: &State) -> Vec<(Facet, Vec<FacetCount>)> {
+    if st.views.index_reader.is_none() || st.views.index_ids.len() != st.files.len() {
+        return Vec::new();
+    }
+    (NARROWED.into_iter())
+        .filter(|f| filter::ranged(*f).is_none())
+        .map(|f| (f, narrowed_values(st, f)))
+        .collect()
 }
 
 /// A facet's chips as the bar shows them: at most [`CHIPS_A_FACET`]
@@ -3422,6 +4328,7 @@ pub(crate) fn chips_of(
             count: c.count as i32,
             on: on.contains(&c.value),
             out: out.contains(&c.value),
+            ..Default::default()
         })
         .collect();
     for value in on.iter().chain(out) {
@@ -3432,6 +4339,7 @@ pub(crate) fn chips_of(
                 count: 0,
                 on: on.contains(value),
                 out: out.contains(value),
+                ..Default::default()
             });
         }
     }
@@ -3454,6 +4362,34 @@ pub(crate) fn facet_rows(st: &State) -> Vec<FacetRow> {
             started.elapsed().as_secs_f64() * 1e3
         );
     }
+    chip_rows(st, counts)
+}
+
+/// The rows of the facets the index counts, as [`facet_rows`] makes
+/// them, from the narrowed counts held: for the columns shown again
+/// when a read lands, without counting the keyword and the kind again.
+pub(crate) fn narrowed_rows(st: &State) -> Vec<FacetRow> {
+    chip_rows(st, index_counts(st))
+}
+
+/// Whether the Metadata columns are waiting on the folder's first
+/// narrowed counts: a read is out and none are held for this list. The
+/// note under the tabs says nothing of the EXIF while they are.
+pub(crate) fn narrowed_waiting(st: &State) -> bool {
+    let held = st.views.narrowed.borrow();
+    held.asked.is_some() && held.held.as_ref().is_none_or(|k| k.scope != held.scope)
+}
+
+/// Whether the narrowed counts held were read for the list open: until
+/// they are, nothing is known of its EXIF, and the note does not say
+/// there is none. With no column of theirs shown they are not asked for.
+pub(crate) fn narrowed_known(st: &State) -> bool {
+    let held = st.views.narrowed.borrow();
+    held.held.as_ref().is_some_and(|k| k.scope == held.scope)
+}
+
+/// [`facet_rows`] from the counts in hand.
+fn chip_rows(st: &State, counts: Vec<(Facet, Vec<FacetCount>)>) -> Vec<FacetRow> {
     // A keyword on that no frame the others leave holds is named as
     // some sidecar in the folder spells it, not folded.
     let label_of = |value: &str| -> String {
@@ -3479,120 +4415,9 @@ pub(crate) fn facet_rows(st: &State) -> Vec<FacetRow> {
                 name: crate::i18n::text(filter::facet_caption(facet)).into(),
                 code: filter::facet_slot(facet) as i32,
                 chips: ModelRc::new(VecModel::from(chips)),
+                tree: false,
                 inert,
             })
-        })
-        .collect()
-}
-
-/// The rows split for the grid's header, which has two: camera and
-/// lens, whose chips are long, then the rest, which are short, the
-/// kind first among them as it is in [`Facet::ALL`].
-pub(crate) fn split_facet_rows(rows: &[FacetRow]) -> (Vec<FacetRow>, Vec<FacetRow>) {
-    let long = |row: &FacetRow| {
-        [Facet::Camera, Facet::Lens]
-            .iter()
-            .any(|f| filter::facet_slot(*f) as i32 == row.code)
-    };
-    (
-        rows.iter().filter(|r| long(r)).cloned().collect(),
-        rows.iter().filter(|r| !long(r)).cloned().collect(),
-    )
-}
-
-/// A ranged facet's values over the whole folder, as the index counts
-/// them: not narrowed by the rest of the filter, as a chip row is, so
-/// the stops stay put while the filter changes and the range's own
-/// ends never take values off it. The frames behind a closed stack are
-/// left out, as the chips' counts leave them. None until the index has
-/// the folder's rows. The answer depends on the frames and their rows
-/// alone, so it is kept against them and read again only when they
-/// change (another folder, a frame indexed, a stack opened or closed);
-/// a read that fails keeps the last answer and asks again next time.
-fn folder_values(st: &State) -> Vec<(Facet, Vec<FacetCount>)> {
-    use std::hash::{Hash, Hasher};
-    let Some(lib) = &st.views.index_reader else {
-        return Vec::new();
-    };
-    if st.views.index_ids.len() != st.files.len() {
-        return Vec::new();
-    }
-    let behind = crate::stacks::behind(st);
-    let within: Vec<i64> = (st.views.index_ids.iter().enumerate())
-        .filter(|(i, _)| !behind.as_ref().is_some_and(|b| b[*i]))
-        .filter_map(|(_, id)| *id)
-        .collect();
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    lib.path().hash(&mut hasher);
-    within.hash(&mut hasher);
-    let key = hasher.finish();
-    let mut kept = st.views.ranges_last.borrow_mut();
-    if let Some((k, values)) = kept.as_ref()
-        && *k == key
-    {
-        return values.clone();
-    }
-    let mut values = Vec::new();
-    for (facet, _) in filter::RANGED {
-        match lib.facet_counts(facet, Some(&within), &greycard_library::Filter::default()) {
-            Ok(counts) => values.push((facet, counts)),
-            Err(e) => {
-                tracing::debug!("index: {facet:?} range: {e}; keeping the last answer");
-                return kept.as_ref().map(|(_, v)| v.clone()).unwrap_or_default();
-            }
-        }
-    }
-    *kept = Some((key, values.clone()));
-    values
-}
-
-/// A ranged facet's row: the values in order, as shown and as a term
-/// writes them, and the ends the filter's text puts them at.
-pub(crate) fn range_of(facet: Facet, counts: &[FacetCount], text: &str) -> FacetRange {
-    let mut values: Vec<(f64, &FacetCount)> = counts
-        .iter()
-        .filter_map(|c| c.value.parse::<f64>().ok().map(|v| (v, c)))
-        .collect();
-    values.sort_by(|a, b| a.0.total_cmp(&b.0));
-    let numbers: Vec<f64> = values.iter().map(|(v, _)| *v).collect();
-    let shown: Vec<SharedString> = values
-        .iter()
-        .map(|(_, c)| filter::facet_chip_text(facet, &c.label).into())
-        .collect();
-    let keys: Vec<SharedString> = values
-        .iter()
-        .map(|(_, c)| c.value.as_str().into())
-        .collect();
-    let widest = shown
-        .iter()
-        .max_by_key(|s| s.chars().count())
-        .cloned()
-        .unwrap_or_default();
-    let (low, high, on) = filter::ranged(facet)
-        .map(|field| filter::range_ends(text, field, &numbers))
-        .unwrap_or((0, numbers.len().saturating_sub(1), false));
-    FacetRange {
-        name: crate::i18n::text(filter::facet_caption(facet)).into(),
-        code: filter::facet_slot(facet) as i32,
-        values: ModelRc::new(VecModel::from(shown)),
-        keys: ModelRc::new(VecModel::from(keys)),
-        widest,
-        low: low as i32,
-        high: high as i32,
-        on,
-    }
-}
-
-/// The CULLING section's ranges, in [`filter::RANGED`]'s order.
-pub(crate) fn facet_ranges(st: &State) -> Vec<FacetRange> {
-    let values = folder_values(st);
-    filter::RANGED
-        .iter()
-        .map(|(facet, _)| {
-            let counts = (values.iter().find(|(f, _)| f == facet))
-                .map(|(_, c)| c.as_slice())
-                .unwrap_or_default();
-            range_of(*facet, counts, &st.views.filter.text)
         })
         .collect()
 }
@@ -3600,7 +4425,8 @@ pub(crate) fn facet_ranges(st: &State) -> Vec<FacetRange> {
 /// What the facets' row says before its chips: the index's error, its
 /// progress or its opening, whatever rows there are — a mixed folder
 /// has its kind's row before the index has a row of its own — and,
-/// with no rows at all, that the files have no EXIF to count.
+/// with no rows at all and the EXIF's counts read ([`narrowed_known`]),
+/// that the files have no EXIF to count.
 pub(crate) fn facet_note(st: &State, rows: bool) -> String {
     if let Some(e) = st
         .views
@@ -3624,8 +4450,8 @@ pub(crate) fn facet_note(st: &State, rows: bool) -> String {
                 total = total
             )
         }
-        (Some(_), None) if rows => String::new(),
-        (Some(_), None) => tr!("No camera, lens or date in these files' EXIF"),
+        (Some(_), None) if rows || !narrowed_known(st) => String::new(),
+        (Some(_), None) => tr!("No camera, lens, or date in these files' EXIF"),
         (None, None) if st.views.index.is_some() => tr!("Opening the library index"),
         (None, None) => String::new(),
     }
@@ -3694,6 +4520,8 @@ pub(crate) fn told(app: &App, told: Told) {
     };
     // A reader that would not open is tried again at every word.
     open_reader(&mut state.borrow_mut(), app);
+    // Any word may have changed the rows the narrowed counts are of.
+    state.borrow().views.narrowed.borrow_mut().stale();
     // A pass may have brought words in from files the window never
     // wrote (an XMP, a catalog, another copy): the Keywords field's
     // words are read again the next time it is used. A save's row is
@@ -3735,6 +4563,7 @@ pub(crate) fn told(app: &App, told: Told) {
             error,
         } => {
             let what = if launch { "root" } else { "change" };
+            crate::jobs::index_root_done(&mut state.borrow_mut(), app, &path, error.as_deref());
             // A root's own walk failing is said by the indexer; a folder gone
             // before its change's pass is the usual case.
             match &error {
@@ -3863,6 +4692,7 @@ pub(crate) fn told(app: &App, told: Told) {
                     if generation != st.views.index_generation {
                         return;
                     }
+                    crate::jobs::index_folder_dropped(&mut st);
                     st.views.index_progress = None;
                     st.launch.awaiting_index = false;
                     st.views.index_error = (!slow).then_some(words);
@@ -3872,8 +4702,12 @@ pub(crate) fn told(app: &App, told: Told) {
                 // so a launch pass skipped still counts as done and a
                 // capture waiting on the roots is let go. Nothing in the
                 // index moved, so its rows and facets are not read again
-                // (a dead share is skipped at every tick).
+                // (a dead share is skipped at every tick). A pass skipped
+                // behind one set aside that is reading (`slow`) leaves
+                // that one's row up ([`Told::AsideRow`]), but not its own:
+                // the pass reading may have no row to end it by.
                 None => {
+                    crate::jobs::index_root_dropped(&mut state.borrow_mut(), app, &path, slow);
                     crate::roots::background_done(
                         &state,
                         app,
@@ -3889,6 +4723,14 @@ pub(crate) fn told(app: &App, told: Told) {
             let mut st = state.borrow_mut();
             if !st.window.batch && st.views.library.roots.list().contains(&root) {
                 crate::roots::watch_again(&mut st, app);
+            }
+        }
+        Told::AsideRow { root, reading } => {
+            let mut st = state.borrow_mut();
+            if !reading {
+                crate::jobs::index_root_dropped(&mut st, app, &root, false);
+            } else if st.views.library.roots.list().contains(&root) {
+                crate::jobs::index_root_beside(&mut st, app, &root);
             }
         }
         Told::Answers(root) => {
@@ -3907,6 +4749,7 @@ pub(crate) fn told(app: &App, told: Told) {
             tracing::warn!("no library index: {message}");
             let mut st = state.borrow_mut();
             st.views.index = None;
+            crate::jobs::index_all_dropped(&mut st, app);
             // The view of the roots asked for will not come, and a
             // folder opened meanwhile is recorded as any other. A
             // capture waiting on it ends.
@@ -3938,6 +4781,7 @@ pub(crate) fn told(app: &App, told: Told) {
             if generation != state.borrow().views.index_generation {
                 return;
             }
+            crate::jobs::index_folder_progress(&mut state.borrow_mut(), app, done, total);
             state.borrow_mut().views.index_progress = Some((done, total));
             reread(&state, app, false);
         }
@@ -3951,6 +4795,11 @@ pub(crate) fn told(app: &App, told: Told) {
             // found rewritten is rewritten whether or not the window
             // is still there.
             crate::panel::collections::healed(&state, app, &report.rehashed);
+            crate::panel::time_shift::forget_changed(
+                &mut state.borrow_mut(),
+                app,
+                &report.changed_files,
+            );
             crate::panel::collections::report_landed(&mut state.borrow_mut(), app, &report);
             crate::panel::stacks::healed(&state, app, crate::stacks::Found::of(&report));
             crate::panel::carried::landed(&state, app, &report.sets);
@@ -3958,6 +4807,7 @@ pub(crate) fn told(app: &App, told: Told) {
             if generation != state.borrow().views.index_generation {
                 return;
             }
+            crate::jobs::index_folder_done(&mut state.borrow_mut(), app, error.as_deref());
             tracing::info!(
                 "indexed the folder in {seconds:.2} s: {} added, {} moved, {} changed, \
                  {} meta refreshed, {} unchanged ({} styles read), {} missing{}",
@@ -4042,6 +4892,8 @@ pub(crate) fn told(app: &App, told: Told) {
             // A save's row moves no member unless the file under it was
             // rewritten: only then are the marks asked again.
             if !rehashed.is_empty() {
+                let changed: Vec<PathBuf> = rehashed.iter().map(|r| r.path.clone()).collect();
+                crate::panel::time_shift::forget_changed(&mut state.borrow_mut(), app, &changed);
                 crate::panel::collections::healed(&state, app, &rehashed);
                 crate::panel::collections::members_changed(&mut state.borrow_mut(), app);
                 crate::panel::stacks::healed(
@@ -4137,7 +4989,7 @@ pub(crate) fn skipped_words(roots: &greycard_library::Roots, root: &Path) -> Str
         root.display().to_string()
     };
     tr!(
-        "{name} isn't reachable; showing its last indexed frames",
+        "{name} is offline; showing its last indexed frames",
         name = name
     )
 }
@@ -4148,6 +5000,9 @@ pub(crate) fn skipped_words(roots: &greycard_library::Roots, root: &Path) -> Str
 fn reread(state: &Rc<Shared>, app: &App, changed: bool) {
     let mut st = state.borrow_mut();
     let moved = refresh_ids(&mut st);
+    // A row read again may say a camera's position the kept one did
+    // not: an export written over an earlier one.
+    crate::panel::position::reindexed(&st);
     let pass = index_pass(&st);
     if changed || moved || pass != st.views.index_passed {
         // The list is made from this answer, not asked again.
@@ -4161,6 +5016,7 @@ fn reread(state: &Rc<Shared>, app: &App, changed: bool) {
     }
     // The frame under the loupe may be one this answer reached.
     crate::panel::cull::show_shot(&state.borrow(), app);
+    crate::panel::position::show(&state.borrow(), app);
 }
 
 #[cfg(test)]

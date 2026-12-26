@@ -210,13 +210,17 @@ enum Command {
         #[command(subcommand)]
         kind: merge::MergeKind,
     },
-    /// Develop a RAW: linear DNG for other editors, or linear Rec.2020 here
+    /// Develop a RAW: linear DNG for other editors, or linear Rec.2020 here.
+    /// A negative raw develops as a linear DNG of the negative: this
+    /// command does not apply the Negative conversion; use
+    /// `greycard export` for a converted positive.
     Develop(develop::DevelopArgs),
     /// Export frames as the editor does, each under its own edit, with
     /// the editor's export sheet and presets. Exits 0 when every frame
     /// was written as its edit asks; 2 when some went without
     /// something the edit names that this machine has not got (a look,
-    /// a learned model), each named; 1 when a frame was not written
+    /// a learned model), or --all --version-name left some of a
+    /// folder's frames out, each named; 1 when a frame was not written
     Export(export::ExportArgs),
 }
 

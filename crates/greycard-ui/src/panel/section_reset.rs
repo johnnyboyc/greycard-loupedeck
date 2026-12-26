@@ -24,7 +24,8 @@ use crate::worker::Worker;
 use crate::{App, SectionResets, Shared, State};
 
 /// The sections with a reset in their header, by the names their order
-/// keeps them under: Develop's, then the Crop tab's. Not the Masks
+/// keeps them under: Develop's and the Effects tab's, then the Crop
+/// tab's. Not the Masks
 /// tab's mask section (its shapes are the mask), Retouch (a reset would
 /// take every stroke and fill at a click), nor the panel's sections
 /// that are no part of the edit (the proof, the monitor, the metadata).
@@ -33,10 +34,12 @@ pub(crate) const SECTIONS: &[&str] = &[
     "white-balance",
     "camera",
     "light",
+    "film",
     "color",
     "curves",
     "mixer",
     "black-and-white",
+    "negative",
     "grading",
     "tint",
     "detail",
@@ -46,6 +49,10 @@ pub(crate) const SECTIONS: &[&str] = &[
     "output-sharpen",
     "vignette",
     "grain",
+    "bloom",
+    "halation",
+    "diffusion",
+    "lens-blur",
     "demosaic",
     "crop",
     "rotate",
@@ -108,10 +115,12 @@ pub(crate) fn reset_section(
             edit.light = original.light;
             edit.display_curve = original.display_curve;
         }
+        "film" => edit.film = original.film.clone(),
         "color" => edit.color = original.color,
         "curves" => edit.curves = original.curves.clone(),
         "mixer" => edit.mixer = original.mixer,
         "black-and-white" => edit.bw = original.bw,
+        "negative" => edit.negative = original.negative.clone(),
         "grading" => edit.grading = original.grading,
         "tint" => edit.tint = original.tint,
         "detail" => edit.detail = original.detail,
@@ -123,8 +132,13 @@ pub(crate) fn reset_section(
         "output-sharpen" => edit.output_sharpen = original.output_sharpen,
         "vignette" => edit.vignette = original.vignette,
         "grain" => edit.grain = original.grain,
+        "bloom" => edit.effects.bloom = original.effects.bloom,
+        "halation" => edit.effects.halation = original.effects.halation,
+        "diffusion" => edit.effects.diffusion = original.effects.diffusion,
+        "lens-blur" => edit.lens_blur = original.lens_blur,
         "demosaic" => {
             edit.demosaic = original.demosaic;
+            edit.hot_pixels = original.hot_pixels;
             edit.highlight_fill = original.highlight_fill.clone();
         }
         "crop" => {
@@ -146,13 +160,15 @@ pub(crate) fn reset_section(
             back.angle = o.angle;
             *g = back;
         }
-        // What a new edit has, no keystone, stretch, or shear, reads
-        // the same whichever way the picture is turned.
+        // What a new edit has, no keystone, stretch, or shear and the
+        // strength at full, reads the same whichever way the picture
+        // is turned.
         "perspective" => {
             g.vertical = o.vertical;
             g.horizontal = o.horizontal;
             g.stretch = o.stretch;
             g.shear = o.shear;
+            g.strength = o.strength;
         }
         _ => return false,
     }
@@ -192,10 +208,12 @@ pub(crate) fn section_at_reset(
         "white-balance" => edit.white_balance == original.white_balance,
         "camera" => edit.camera == original.camera,
         "light" => edit.light == original.light && edit.display_curve == original.display_curve,
+        "film" => edit.film == original.film,
         "color" => edit.color == original.color,
         "curves" => edit.curves == original.curves,
         "mixer" => edit.mixer == original.mixer,
         "black-and-white" => edit.bw == original.bw,
+        "negative" => edit.negative == original.negative,
         "grading" => edit.grading == original.grading,
         "tint" => edit.tint == original.tint,
         "detail" => edit.detail == original.detail,
@@ -205,8 +223,14 @@ pub(crate) fn section_at_reset(
         "output-sharpen" => edit.output_sharpen == original.output_sharpen,
         "vignette" => edit.vignette == original.vignette,
         "grain" => edit.grain == original.grain,
+        "bloom" => edit.effects.bloom == original.effects.bloom,
+        "halation" => edit.effects.halation == original.effects.halation,
+        "diffusion" => edit.effects.diffusion == original.effects.diffusion,
+        "lens-blur" => edit.lens_blur == original.lens_blur,
         "demosaic" => {
-            edit.demosaic == original.demosaic && edit.highlight_fill == original.highlight_fill
+            edit.demosaic == original.demosaic
+                && edit.hot_pixels == original.hot_pixels
+                && edit.highlight_fill == original.highlight_fill
         }
         "crop" => {
             g.crop == o.crop
@@ -220,6 +244,7 @@ pub(crate) fn section_at_reset(
                 && g.horizontal == o.horizontal
                 && g.stretch == o.stretch
                 && g.shear == o.shear
+                && g.strength == o.strength
         }
         _ => true,
     }
@@ -232,10 +257,12 @@ fn field<'a>(live: &'a mut SectionResets, name: &str) -> Option<&'a mut bool> {
         "white-balance" => &mut live.white_balance,
         "camera" => &mut live.camera,
         "light" => &mut live.light,
+        "film" => &mut live.film,
         "color" => &mut live.color,
         "curves" => &mut live.curves,
         "mixer" => &mut live.mixer,
         "black-and-white" => &mut live.black_and_white,
+        "negative" => &mut live.negative,
         "grading" => &mut live.grading,
         "tint" => &mut live.tint,
         "detail" => &mut live.detail,
@@ -245,6 +272,10 @@ fn field<'a>(live: &'a mut SectionResets, name: &str) -> Option<&'a mut bool> {
         "output-sharpen" => &mut live.output_sharpen,
         "vignette" => &mut live.vignette,
         "grain" => &mut live.grain,
+        "bloom" => &mut live.bloom,
+        "halation" => &mut live.halation,
+        "diffusion" => &mut live.diffusion,
+        "lens-blur" => &mut live.lens_blur,
         "demosaic" => &mut live.demosaic,
         "crop" => &mut live.crop,
         "rotate" => &mut live.rotate,
@@ -307,6 +338,7 @@ pub(crate) fn show_section_resets(st: &State, app: &App, edit: &Edit, target: Op
     if app.get_section_resets() != live {
         app.set_section_resets(live);
     }
+    crate::sidebars::show_tool_dots(st, app, edit);
 }
 
 /// The header's reset of section `name` on the frame on screen: what

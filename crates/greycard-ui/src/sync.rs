@@ -1084,7 +1084,7 @@ fn write_copy(write: &Write, target: &Copy, index: &Path, beat: &Beat, again: bo
             .ok()
             .map(|s| xmp::Turn::new(s.orientation, sidecar.xmp_turn()));
         let taken = || greycard_library::export_record::camera_time_of(copy);
-        if let Err(e) = xmp::save_dated(copy, &sidecar.meta, turn, taken) {
+        if let Err(e) = xmp::save_dated(copy, &sidecar.meta, turn, taken, sidecar.xmp.as_ref()) {
             tracing::warn!("sync: {}: xmp not written: {e}", file_name(copy));
         }
     }
@@ -1616,7 +1616,7 @@ fn settle_held(
             crate::rows::held_start(&st, c, &mut theirs);
             st.sidecars[c] = theirs;
             if moved_here {
-                crate::sidecars::save_file(&mut st, c);
+                crate::sidecars::save_file_now(&mut st, c);
             }
             // The copy's versions may not be the cells': one made or
             // deleted on the other machine moves the list once this is
@@ -1679,7 +1679,7 @@ fn settle_held(
                 crate::panel::history::take_current_settled(&mut state.borrow_mut(), app, worker);
                 st = state.borrow_mut();
             } else {
-                crate::sidecars::save_file(&mut st, c);
+                crate::sidecars::save_file_now(&mut st, c);
             }
             // The save failed (the disk gone under the frame, about to
             // follow its copy): the join still goes to the copy from
@@ -1752,8 +1752,8 @@ pub(crate) fn refresh_note(st: &State, app: &App) {
                 // Waiting on the user, not the archive: the log names
                 // the frames when the note is clicked.
                 let u = count.unknown;
-                clause.push_str(&tr!("; {n} can't tell which copy is its own"
-                    | "; {n} can't tell which copy are their own" % u));
+                clause.push_str(&tr!("; {n} cannot tell which copy is its own"
+                    | "; {n} cannot tell which copy are their own" % u));
             }
             clause
         }))

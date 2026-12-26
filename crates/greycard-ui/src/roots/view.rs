@@ -287,9 +287,10 @@ fn send_view(
     let mut st = state.borrow_mut();
     // As a folder's listing: a batch of sidecars out lands before the
     // rows are read, and an edit whose save failed is tried once more.
-    crate::panel::saves::finish(&mut st, None);
+    crate::panel::saves::finish_leaving(&mut st, crate::sidecars::LEAVE_WRITE_WAIT);
     crate::sidecars::retry_leaving(&mut st, crate::sidecars::LEAVE_WRITE_WAIT);
     st.views.view_generation += 1;
+    st.views.visited.reading();
     // The frame on screen stays on screen when it is in the new list;
     // else the last one open, as a folder's open does.
     let screen = |st: &State| {
@@ -344,6 +345,7 @@ fn send_view(
         let mut st = state.borrow_mut();
         st.views.library.awaiting = false;
         loading_done(&mut st.views.library, app);
+        st.views.visited.read_ended();
     }
 }
 
@@ -362,10 +364,11 @@ pub(crate) fn open_listing(
     select: Select,
 ) {
     let mut st = state.borrow_mut();
-    // The sidecars are read from disk off the window's thread: a batch
-    // of them still being saved lands first, or the read would take
-    // the files it had not renamed yet.
-    crate::panel::saves::finish(&mut st, None);
+    // The sidecars are read from disk off the window's thread: a save
+    // still being written lands first, or the read would take the file
+    // it had not renamed yet; one that stops moving (a share that does
+    // not answer) is held not saved, its edit kept over the read.
+    crate::panel::saves::finish_leaving(&mut st, crate::sidecars::LEAVE_WRITE_WAIT);
     // An edit whose save failed is tried once more, for so long, before
     // the list that holds it may go (`sidecars::listed`).
     crate::sidecars::retry_leaving(&mut st, crate::sidecars::LEAVE_WRITE_WAIT);
@@ -373,6 +376,7 @@ pub(crate) fn open_listing(
     // A view of the roots still being read is dropped by the
     // generation, and nothing is loading any more.
     st.views.view_generation += 1;
+    st.views.visited.reading();
     loading_done(&mut st.views.library, app);
     let (source, what) = match listing {
         Listing::Folder(dir) => {
@@ -431,6 +435,7 @@ pub(crate) fn open_listing(
     if !send_off(app, look) {
         let mut st = state.borrow_mut();
         loading_done(&mut st.views.library, app);
+        st.views.visited.read_ended();
         app.set_status(tr!("the folder could not be read: no thread to read it on").into());
     }
 }
@@ -536,6 +541,7 @@ fn give_up_view(st: &mut State, app: &App) {
     loading_done(&mut st.views.library, app);
     st.views.library.awaiting = false;
     st.views.view_generation += 1;
+    st.views.visited.read_ended();
     app.set_status(tr!("the library's frames did not come in; the list is as it was").into());
 }
 

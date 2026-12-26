@@ -51,13 +51,19 @@ use super::{SHAPE, canonical, full_value};
 use crate::brush::Stroke;
 use crate::geometry::{Aspect, Crop};
 use crate::mask::{Component, LandscapeGroup, Mask, Person, Pick, Route, Shape, Signature};
+use crate::negative::{BaseSource, Negative, NegativeKind};
 use crate::retouch::{self, Patch, Retouch};
 use crate::sections::{WhiteMode, WhiteOffset, WhiteWire};
 use crate::{
-    Adjustment, BlackWhite, Camera, Color, Curves, Demosaic, Detail, DisplayCurve, Edit, Grading,
-    Learned, Lens, LensChoice, Light, LocalGrain, LocalWhite, Look, LookLut, Mixer, Noise,
-    OutputSharpen, Parametric, Sharpen, Tint, Tone, VERSION, Vignette, WhiteBalance,
-    camera::ProfileChoice, grading::Wheel, grain::Grain, look::LutChoice,
+    Adjustment, BlackWhite, Camera, Color, Curves, Demosaic, Detail, DisplayCurve, Edit, Effects,
+    Grading, HotPixels, Learned, Lens, LensChoice, LensMode, Light, LocalGrain, LocalWhite, Look,
+    LookLut, Mixer, Noise, OutputSharpen, Parametric, Sharpen, Tint, Tone, VERSION, Vignette,
+    WhiteBalance,
+    camera::ProfileChoice,
+    grading::Wheel,
+    grain::Grain,
+    levels::{CURVATURE_LEVEL, NEGATIVE_LEVEL, PERSPECTIVE_STRENGTH_LEVEL},
+    look::LutChoice,
 };
 
 /// The fields and variants added since schema 10, each with the
@@ -99,6 +105,55 @@ pub(crate) const LATER: &[(&str, u32, &str)] = &[
     ("geometry.shear", 16, "0.0"),
     ("own_render", 17, "null"),
     ("geometry.past_edge", 18, "false"),
+    ("effects", 19, "{}"),
+    ("lens_blur", 20, "{}"),
+    ("enum lens_blur::Shape::Round", 20, "variant"),
+    ("film", 21, "{}"),
+    ("hot_pixels", 22, "\"normal\""),
+    ("enum HotPixels::Off", 22, "variant"),
+    ("enum HotPixels::Normal", 22, "variant"),
+    ("enum HotPixels::Aggressive", 22, "variant"),
+    // The Negative section, added whole: a reader fills it as the
+    // section off, and its own fields take no lines. Its variants
+    // take one line each, as a section's fields would.
+    ("negative", NEGATIVE_LEVEL, "{}"),
+    (
+        "enum NegativeKind::ColorNegative",
+        NEGATIVE_LEVEL,
+        "variant",
+    ),
+    (
+        "enum NegativeKind::BlackWhiteNegative",
+        NEGATIVE_LEVEL,
+        "variant",
+    ),
+    ("enum NegativeKind::Slide", NEGATIVE_LEVEL, "variant"),
+    ("enum NegativeKind::Unknown", NEGATIVE_LEVEL, "variant"),
+    ("enum BaseSource::Sampled", NEGATIVE_LEVEL, "variant"),
+    ("enum BaseSource::Manual", NEGATIVE_LEVEL, "variant"),
+    ("enum BaseSource::Fallback", NEGATIVE_LEVEL, "variant"),
+    ("enum BaseSource::Unknown", NEGATIVE_LEVEL, "variant"),
+    ("enum Demosaic::Mimizan", 25, "variant"),
+    ("vignette.center", 26, "[0.5,0.5]"),
+    ("look.enabled", 28, "true"),
+    ("lens.ca_mode", 29, "null"),
+    ("enum LensMode::Auto", 29, "variant"),
+    ("enum LensMode::Manual", 29, "variant"),
+    ("own_tone_curve", 30, "false"),
+    (
+        "adjustments[].mask.components[].shape{linear}.curvature",
+        CURVATURE_LEVEL,
+        "0.0",
+    ),
+    ("enum LensFilter::None", 32, "variant"),
+    ("enum LensFilter::Yellow", 32, "variant"),
+    ("enum LensFilter::Orange", 32, "variant"),
+    ("enum LensFilter::Red", 32, "variant"),
+    ("enum LensFilter::Green", 32, "variant"),
+    ("enum LensFilter::Blue", 32, "variant"),
+    ("enum Demosaic::Markesteijn3Bilinear", 33, "variant"),
+    ("enum Demosaic::MimizanBilinear", 33, "variant"),
+    ("geometry.strength", PERSPECTIVE_STRENGTH_LEVEL, "100.0"),
 ];
 
 /// What a reader fills at 10, and the variants at 10: with their paths
@@ -252,6 +307,24 @@ fn learned_enum() -> Enum<Learned> {
     })
 }
 
+fn negative_kind_enum() -> Enum<NegativeKind> {
+    variants!("NegativeKind", NegativeKind {
+        NegativeKind::ColorNegative => "ColorNegative",
+        NegativeKind::BlackWhiteNegative => "BlackWhiteNegative",
+        NegativeKind::Slide => "Slide",
+        NegativeKind::Unknown => "Unknown",
+    })
+}
+
+fn base_source_enum() -> Enum<BaseSource> {
+    variants!("BaseSource", BaseSource {
+        BaseSource::Sampled => "Sampled",
+        BaseSource::Manual => "Manual",
+        BaseSource::Fallback => "Fallback",
+        BaseSource::Unknown => "Unknown",
+    })
+}
+
 fn demosaic_enum() -> Enum<Demosaic> {
     variants!("Demosaic", Demosaic {
         Demosaic::AmazeVng4 => "AmazeVng4",
@@ -262,6 +335,17 @@ fn demosaic_enum() -> Enum<Demosaic> {
         Demosaic::Bilinear => "Bilinear",
         Demosaic::Markesteijn1 => "Markesteijn1",
         Demosaic::Markesteijn3 => "Markesteijn3",
+        Demosaic::Markesteijn3Bilinear => "Markesteijn3Bilinear",
+        Demosaic::Mimizan => "Mimizan",
+        Demosaic::MimizanBilinear => "MimizanBilinear",
+    })
+}
+
+fn hot_pixels_enum() -> Enum<HotPixels> {
+    variants!("HotPixels", HotPixels {
+        HotPixels::Off => "Off",
+        HotPixels::Normal => "Normal",
+        HotPixels::Aggressive => "Aggressive",
     })
 }
 
@@ -288,6 +372,17 @@ fn lens_choice_enum() -> Enum<LensChoice> {
         LensChoice::Database(_) => "Database(..)",
         LensChoice::Lcp(_) => "Lcp(..)",
     })
+}
+
+fn lens_mode_enum() -> Enum<LensMode> {
+    variants!("LensMode", LensMode {
+        LensMode::Auto => "Auto",
+        LensMode::Manual => "Manual",
+    })
+}
+
+fn lens_mode_tree(m: &LensMode) -> Value {
+    en_of(lens_mode_enum)(m)
 }
 
 fn lut_choice_enum() -> Enum<LutChoice> {
@@ -431,6 +526,7 @@ pub(crate) fn tree(edit: &Edit) -> Value {
         mixer => mixer_tree,
         color => color_tree,
         bw => bw_tree,
+        negative => negative_tree,
         grading => grading_tree,
         tint => tint_tree,
         look_lut as "look" => look_lut_tree,
@@ -438,13 +534,18 @@ pub(crate) fn tree(edit: &Edit) -> Value {
         geometry => geometry_tree,
         vignette => vignette_tree,
         grain => grain_tree,
+        effects => effects_tree,
+        lens_blur => lens_blur_tree,
+        film => film_tree,
         demosaic => en_of(demosaic_enum),
+        hot_pixels => en_of(hot_pixels_enum),
         highlight_fill,
         camera => camera_tree,
         adjustments => list_of(adjustment_tree),
         retouch => retouch_tree,
         lift,
         own_render,
+        own_tone_curve,
         placed_under,
     } never { unturned })
 }
@@ -602,6 +703,25 @@ fn bw_tree(b: &BlackWhite) -> Value {
     )
 }
 
+/// A Negative section, taken apart whole.
+fn negative_tree(n: &Negative) -> Value {
+    take!(
+        n,
+        Negative {
+            enabled,
+            film_type => en_of(negative_kind_enum),
+            base,
+            base_source => en_of(base_source_enum),
+            exposure,
+            balance,
+            black,
+            white,
+            auto_black_white,
+            black_white_linked,
+        }
+    )
+}
+
 fn grading_tree(g: &Grading) -> Value {
     take!(g, Grading {
         enabled,
@@ -629,6 +749,7 @@ fn tint_tree(t: &Tint) -> Value {
 
 fn look_lut_tree(l: &LookLut) -> Value {
     take!(l, LookLut {
+        enabled,
         lut => en_of(lut_choice_enum),
         strength,
     })
@@ -645,6 +766,7 @@ fn lens_tree(l: &Lens) -> Value {
         manual,
         ca_red,
         ca_blue,
+        ca_mode => opt_of(lens_mode_tree),
         auto_scale,
         scale,
         defringe,
@@ -668,6 +790,7 @@ fn geometry_tree(g: &crate::Geometry) -> Value {
         horizontal,
         stretch,
         shear,
+        strength,
         crop => opt_of(crop_tree),
         aspect => aspect_tree,
         portrait,
@@ -703,6 +826,7 @@ fn vignette_tree(v: &Vignette) -> Value {
         feather,
         roundness,
         place => en_of(place_enum),
+        center,
     })
 }
 
@@ -714,6 +838,96 @@ fn grain_tree(g: &Grain) -> Value {
         roughness,
         kind => en_of(grain_kind_enum),
     })
+}
+
+fn effects_tree(e: &Effects) -> Value {
+    take!(e, Effects {
+        bloom => bloom_tree,
+        halation => halation_tree,
+        diffusion => diffusion_tree,
+    })
+}
+
+fn lens_blur_tree(b: &crate::LensBlur) -> Value {
+    take!(b, crate::LensBlur {
+        enabled,
+        amount,
+        focus,
+        range,
+        boost,
+        shape => en_of(lens_blur_shape_enum),
+    })
+}
+
+fn film_tree(f: &crate::Film) -> Value {
+    take!(
+        f,
+        crate::Film {
+            enabled,
+            negative,
+            paper,
+            base,
+            exposure,
+            halation,
+            grain,
+            filter => en_of(lens_filter_enum),
+        }
+    )
+}
+
+fn lens_filter_enum() -> Enum<crate::LensFilter> {
+    use crate::LensFilter;
+    variants!("LensFilter", LensFilter {
+        LensFilter::None => "None",
+        LensFilter::Yellow => "Yellow",
+        LensFilter::Orange => "Orange",
+        LensFilter::Red => "Red",
+        LensFilter::Green => "Green",
+        LensFilter::Blue => "Blue",
+    })
+}
+
+fn lens_blur_shape_enum() -> Enum<crate::lens_blur::Shape> {
+    use crate::lens_blur::Shape;
+    variants!("lens_blur::Shape", Shape {
+        Shape::Round => "Round",
+    })
+}
+
+fn bloom_tree(b: &crate::effects::Bloom) -> Value {
+    take!(
+        b,
+        crate::effects::Bloom {
+            enabled,
+            amount,
+            radius,
+            threshold,
+        }
+    )
+}
+
+fn halation_tree(h: &crate::effects::Halation) -> Value {
+    take!(
+        h,
+        crate::effects::Halation {
+            enabled,
+            amount,
+            radius,
+            threshold,
+            hue
+        }
+    )
+}
+
+fn diffusion_tree(d: &crate::effects::Diffusion) -> Value {
+    take!(
+        d,
+        crate::effects::Diffusion {
+            enabled,
+            amount,
+            radius
+        }
+    )
 }
 
 fn camera_tree(c: &Camera) -> Value {
@@ -796,7 +1010,18 @@ fn component_tree(c: &Component) -> Value {
 fn shape_tree(s: &Shape) -> Value {
     note(shape_enum(), s);
     match s {
-        Shape::Linear { from, to } => tagged(s, [("from", leaf(from)), ("to", leaf(to))]),
+        Shape::Linear {
+            from,
+            to,
+            curvature,
+        } => tagged(
+            s,
+            [
+                ("from", leaf(from)),
+                ("to", leaf(to)),
+                ("curvature", leaf(curvature)),
+            ],
+        ),
         Shape::Radial {
             center,
             radius,
@@ -958,15 +1183,71 @@ pub(crate) fn edits() -> Vec<(&'static str, Edit)> {
     };
     e.tint.enabled = false;
     e.vignette.place = crate::vignette::Place::Display;
+    e.vignette.center = [0.3, 0.6];
     e.grain.roughness = 0.8;
+    e.effects = Effects {
+        bloom: crate::effects::Bloom {
+            enabled: false,
+            amount: 0.3,
+            radius: 0.2,
+            threshold: 0.6,
+        },
+        halation: crate::effects::Halation {
+            enabled: false,
+            amount: 0.4,
+            radius: 0.005,
+            threshold: -2.0,
+            hue: 20.0,
+        },
+        diffusion: crate::effects::Diffusion {
+            enabled: false,
+            amount: 0.5,
+            radius: 0.7,
+        },
+    };
+    e.lens_blur = crate::LensBlur {
+        enabled: true,
+        amount: 0.7,
+        focus: Some(0.4),
+        range: 0.2,
+        boost: 0.6,
+        shape: crate::lens_blur::Shape::Round,
+    };
+    e.film = crate::Film {
+        enabled: true,
+        negative: "kodak_portra_400".into(),
+        paper: "kodak_portra_endura".into(),
+        base: Some(-0.5),
+        exposure: 0.25,
+        halation: false,
+        grain: false,
+        filter: crate::LensFilter::Red,
+    };
     e.lens.chosen = LensChoice::Database("A lens".into());
+    e.look_lut.enabled = false;
+    e.lens.ca_mode = Some(LensMode::Manual);
     e.look_lut.lut = LutChoice::Named("A look".into());
     e.highlight_fill = Some("hl-1".into());
+    e.hot_pixels = HotPixels::Aggressive;
     e.lift = Some(2.0);
     e.own_render = Some(false);
+    e.own_tone_curve = true;
     e.geometry.stretch = 12.0;
     e.geometry.shear = -3.0;
+    e.geometry.strength = 70.0;
     e.geometry.past_edge = true;
+    e.negative = Negative {
+        enabled: true,
+        film_type: NegativeKind::ColorNegative,
+        base: [0.72, 0.41, 0.26],
+        base_source: BaseSource::Sampled,
+        exposure: 0.5,
+        balance: [0.1, 0.0, -0.2],
+        black: [0.05, 0.04, 0.06],
+        white: [1.9, 1.85, 1.95],
+        auto_black_white: false,
+        black_white_linked: false,
+    };
     e.camera = Camera {
         profile: ProfileChoice::Named("A profile".into()),
         look_table: true,
@@ -996,6 +1277,9 @@ pub(crate) fn edits() -> Vec<(&'static str, Edit)> {
         } = &mut c.shape
         {
             p.picture = Some("a picture".into());
+        }
+        if let Shape::Linear { curvature, .. } = &mut c.shape {
+            *curvature = -0.6;
         }
     }
     let shape = |shape| Component {
@@ -1504,6 +1788,383 @@ fn every_field_is_schema_10_s_or_has_a_feature_level() {
     }
 }
 
+/// A guide's text with its line endings as `\n`: git checks the
+/// markdown out with CRLF on Windows, and the tests below split on `\n`.
+fn guide_text(included: &str) -> String {
+    included.replace("\r\n", "\n")
+}
+
+#[test]
+fn preset_reference_names_every_edit_field_it_can_carry() {
+    let doc = guide_text(include_str!("../../../../docs/guide/preset-format.md"));
+    let doc = doc.as_str();
+    let frame_only = [
+        "geometry",
+        "retouch",
+        "frame_pending",
+        "placed_under",
+        "lift",
+        "own_render",
+        "own_tone_curve",
+        "light.baseline",
+        "adjustments[].look.light.baseline",
+        "noise.learned",
+        "noise.learned_strength",
+        "noise.learned_chroma_strength",
+    ];
+    let now = filled_now();
+    let mut missing = Vec::new();
+    for path in now.keys() {
+        if let Some(variant) = path.strip_prefix("enum ") {
+            let (ty, name) = variant.rsplit_once("::").unwrap();
+            if matches!(ty, "Aspect" | "Learned" | "retouch::Method") {
+                continue;
+            }
+            let name = name.trim_end_matches(" {..}").trim_end_matches("(..)");
+            let Some((heading, token)) = preset_variant_in_guide(ty, name) else {
+                missing.push(path.as_str());
+                continue;
+            };
+            let section = doc.split_once(heading).map(|(_, rest)| {
+                rest.split("\n## ")
+                    .next()
+                    .unwrap()
+                    .split("\n### ")
+                    .next()
+                    .unwrap()
+            });
+            if !section.is_some_and(|text| text.contains(token)) {
+                missing.push(path.as_str());
+            }
+            continue;
+        }
+        if frame_only.iter().any(|excluded| is_under(path, excluded)) {
+            continue;
+        }
+        let (parent, field) = path.rsplit_once('.').unwrap_or(("edit", path));
+        let field = field.trim_end_matches("[]");
+        let row = format!("| `{parent}` |");
+        let token = format!("`{field}`");
+        if !doc
+            .lines()
+            .any(|line| line.starts_with(&row) && line.contains(&token))
+        {
+            missing.push(path.as_str());
+        }
+    }
+    for section in crate::preset::Section::ALL
+        .iter()
+        .filter(|section| section.in_presets())
+    {
+        if !doc.contains(&format!("`{}`", section.name())) {
+            missing.push(section.name());
+        }
+    }
+    for part in crate::preset::Part::ALL {
+        if !doc.contains(&format!("`{}`", part.name())) {
+            missing.push(part.name());
+        }
+    }
+    assert!(
+        missing.is_empty(),
+        "Update docs/guide/preset-format.md for these preset fields, variants or selections:\n{}",
+        missing.join("\n")
+    );
+}
+
+// Map census variants to their file representation in the section that explains them.
+fn preset_variant_in_guide(ty: &str, name: &str) -> Option<(&'static str, &'static str)> {
+    let (heading, variants): (&str, &[(&str, &str)]) = match ty {
+        "DisplayCurve" => (
+            "### Light, color, and curves",
+            &[("Channels", "`channels`"), ("Agx", "`agx`")],
+        ),
+        "Demosaic" => (
+            "### Lens, camera, look, and finish",
+            &[
+                ("AmazeVng4", "`amaze-vng4`"),
+                ("RcdVng4", "`rcd-vng4`"),
+                ("Amaze", "`amaze`"),
+                ("Rcd", "`rcd`"),
+                ("Vng4", "`vng4`"),
+                ("Bilinear", "`bilinear`"),
+                ("Markesteijn1", "`markesteijn-1`"),
+                ("Markesteijn3", "`markesteijn-3`"),
+                ("Markesteijn3Bilinear", "`markesteijn-3-bilinear`"),
+                ("Mimizan", "`mimizan`"),
+                ("MimizanBilinear", "`mimizan-bilinear`"),
+            ],
+        ),
+        "HotPixels" => (
+            "### Lens, camera, look, and finish",
+            &[
+                ("Off", "`off`"),
+                ("Normal", "`normal`"),
+                ("Aggressive", "`aggressive`"),
+            ],
+        ),
+        "NegativeKind" => (
+            "### Lens, camera, look, and finish",
+            &[
+                ("ColorNegative", "`color-negative`"),
+                ("BlackWhiteNegative", "`black-white-negative`"),
+                ("Slide", "`slide`"),
+                ("Unknown", "unknown film type"),
+            ],
+        ),
+        "BaseSource" => (
+            "### Lens, camera, look, and finish",
+            &[
+                ("Sampled", "`sampled`"),
+                ("Manual", "`manual`"),
+                ("Fallback", "`fallback`"),
+                ("Unknown", "unknown base source"),
+            ],
+        ),
+        "LensFilter" => (
+            "### Lens, camera, look, and finish",
+            &[
+                ("None", "`none`"),
+                ("Yellow", "`yellow`"),
+                ("Orange", "`orange`"),
+                ("Red", "`red`"),
+                ("Green", "`green`"),
+                ("Blue", "`blue`"),
+            ],
+        ),
+        "lens_blur::Shape" => (
+            "### Lens, camera, look, and finish",
+            &[("Round", "`round`")],
+        ),
+        "grain::Kind" => (
+            "### Lens, camera, look, and finish",
+            &[("Cubic", "`cubic`"), ("Tabular", "`tabular`")],
+        ),
+        "vignette::Place" => (
+            "### Lens, camera, look, and finish",
+            &[
+                ("Scene", "`scene`"),
+                ("Display", "`display`"),
+                ("Unknown", "unknown place"),
+            ],
+        ),
+        "LensChoice" => (
+            "### Lens, camera, look, and finish",
+            &[
+                ("FromFile", "`from_file`"),
+                ("Database", "\"database\""),
+                ("Lcp", "\"lcp\""),
+            ],
+        ),
+        "LensMode" => (
+            "### Lens, camera, look, and finish",
+            &[("Auto", "`auto`"), ("Manual", "`manual`")],
+        ),
+        "LutChoice" => (
+            "### Lens, camera, look, and finish",
+            &[("None", "`none`"), ("Named", "look-table name")],
+        ),
+        "ProfileChoice" => (
+            "### Lens, camera, look, and finish",
+            &[("Embedded", "`embedded`"), ("Named", "DCP name")],
+        ),
+        "WhiteBalance" => (
+            "### White balance, detail, and noise",
+            &[
+                ("AsShot", "`as_shot`"),
+                ("Custom", "`custom`"),
+                ("Offset", "`offset`"),
+            ],
+        ),
+        "WhiteMode" => (
+            "### White balance, detail, and noise",
+            &[
+                ("AsShot", "`as_shot`"),
+                ("Custom", "`custom`"),
+                ("Unknown", "unknown mode"),
+            ],
+        ),
+        "LocalWhite" => (
+            "## Local adjustments",
+            &[
+                ("Absolute", "`absolute`"),
+                ("Relative", "`relative`"),
+                ("Kept", "`off`"),
+                ("KeptRelative", "`kept_relative`"),
+                ("Off", "`off`"),
+            ],
+        ),
+        "white::Mode" => (
+            "## Local adjustments",
+            &[
+                ("Absolute", "`absolute`"),
+                ("Relative", "`relative`"),
+                ("KeptRelative", "`kept_relative`"),
+                ("Off", "`off`"),
+                ("Unknown", "unknown mode"),
+            ],
+        ),
+        "mask::Mode" => (
+            "### Masks and shapes",
+            &[
+                ("Add", "`add`"),
+                ("Subtract", "`subtract`"),
+                ("Intersect", "`intersect`"),
+            ],
+        ),
+        "brush::Op" => (
+            "### Masks and shapes",
+            &[
+                ("Add", "`add`"),
+                ("Subtract", "`subtract`"),
+                ("Erase", "`erase`"),
+                ("Lift", "`lift`"),
+            ],
+        ),
+        "Route" => (
+            "### Masks and shapes",
+            &[
+                ("Whole", "`whole`"),
+                ("Eye", "`eye`"),
+                ("Mouth", "`mouth`"),
+                ("Other", "other strings"),
+            ],
+        ),
+        "LandscapeGroup" => (
+            "### Masks and shapes",
+            &[
+                ("Water", "`water`"),
+                ("Foliage", "`foliage`"),
+                ("Mountain", "`mountain`"),
+                ("Building", "`building`"),
+                ("Other", "other strings"),
+            ],
+        ),
+        "Shape" => (
+            "### Masks and shapes",
+            &[
+                ("Linear", "`linear`"),
+                ("Radial", "`radial`"),
+                ("Brush", "`brush`"),
+                ("Subject", "`subject`"),
+                ("Background", "`background`"),
+                ("Sky", "`sky`"),
+                ("Landscape", "`landscape`"),
+                ("Object", "`object`"),
+                ("Part", "`part`"),
+                ("Luminance", "`luminance`"),
+                ("Color", "`color`"),
+                ("Depth", "`depth`"),
+                ("Unknown", "unknown `kind`"),
+            ],
+        ),
+        _ => return None,
+    };
+    variants
+        .iter()
+        .find(|(variant, _)| *variant == name)
+        .map(|(_, token)| (heading, *token))
+}
+
+/// The reference names the current process and edit schema, so neither
+/// number goes stale as they are raised.
+#[test]
+fn preset_reference_names_the_current_process_and_schema() {
+    let doc = guide_text(include_str!("../../../../docs/guide/preset-format.md"));
+    let words = doc.split_whitespace().collect::<Vec<_>>().join(" ");
+    let process = format!("the current process, `{}`", crate::PROCESS);
+    assert!(
+        words.contains(&process),
+        "docs/guide/preset-format.md should say {process}"
+    );
+    let schemas: Vec<_> = words.split("currently `").skip(1).collect();
+    assert!(!schemas.is_empty(), "the reference names no schema version");
+    for rest in schemas {
+        assert!(
+            rest.starts_with(&format!("{}`", crate::VERSION)),
+            "docs/guide/preset-format.md names a schema other than {}: currently `{}",
+            crate::VERSION,
+            rest.split('`').next().unwrap()
+        );
+    }
+}
+
+/// The ```json blocks of a guide, whatever its line endings.
+fn guide_json_examples(guide: &str) -> Vec<String> {
+    guide_text(guide)
+        .split("```json\n")
+        .skip(1)
+        .map(|block| block.split("```").next().unwrap().to_string())
+        .collect()
+}
+
+const PRESET_GUIDES: [&str; 2] = [
+    include_str!("../../../../docs/guide/presets-and-history.md"),
+    include_str!("../../../../docs/guide/preset-format.md"),
+];
+
+#[test]
+fn preset_guide_json_examples_read() {
+    let mut examples = 0;
+    for guide in PRESET_GUIDES {
+        for json in guide_json_examples(guide) {
+            check_preset_guide_example(&json);
+            examples += 1;
+        }
+    }
+    assert!(examples > 0, "no preset guide examples found");
+}
+
+/// A guide checked out with CRLF line endings gives the same examples.
+#[test]
+fn preset_guide_json_examples_are_found_with_crlf() {
+    for guide in PRESET_GUIDES {
+        let lf = guide_text(guide);
+        let crlf = lf.replace('\n', "\r\n");
+        let examples = guide_json_examples(&lf);
+        assert!(!examples.is_empty(), "no preset guide examples found");
+        assert_eq!(guide_json_examples(&crlf), examples);
+    }
+}
+
+fn check_preset_guide_example(json: &str) {
+    let value: Value = serde_json::from_str(json).expect("preset guide example is JSON");
+    if value.get("kind").is_some() {
+        let shape: Shape = serde_json::from_value(value).expect("preset guide shape reads");
+        assert!(!shape.is_unknown(), "unknown shape in preset guide: {json}");
+        let written = serde_json::to_string(&shape).expect("preset guide shape writes");
+        let read: Shape = serde_json::from_str(&written).expect("preset guide shape reads back");
+        assert_eq!(shape, read, "preset guide shape changed on round trip");
+    } else {
+        let preset = crate::preset::Preset::from_json(json).expect("preset guide preset reads");
+        for adjustment in &preset.edit.adjustments {
+            for component in &adjustment.mask.components {
+                assert!(
+                    !component.shape.is_unknown(),
+                    "unknown shape in preset guide: {json}"
+                );
+            }
+        }
+        let read = crate::preset::Preset::from_json(&preset.to_json())
+            .expect("preset guide preset reads back");
+        assert_eq!(preset, read, "preset guide preset changed on round trip");
+    }
+}
+
+#[test]
+#[should_panic(expected = "unknown shape in preset guide")]
+fn preset_guide_check_rejects_unknown_standalone_shape() {
+    check_preset_guide_example(r#"{"kind":"backgroun"}"#);
+}
+
+#[test]
+#[should_panic(expected = "unknown shape in preset guide")]
+fn preset_guide_check_rejects_unknown_nested_shape() {
+    check_preset_guide_example(
+        r#"{"version":10,"edit":{"adjustments":[{"mask":{"components":[{"shape":{"kind":"backgroun"}}]}}]}}"#,
+    );
+}
+
 /// Writes the fixture again. Only before schema 10's cut.
 #[test]
 #[ignore]
@@ -1525,8 +2186,29 @@ fn an_edit_without_a_lift_keeps_its_floor_and_writes_none() {
         // And nothing a later level holds.
         e.geometry.stretch = 0.0;
         e.geometry.shear = 0.0;
+        e.geometry.strength = crate::geometry::FULL_STRENGTH;
         e.own_render = None;
+        e.own_tone_curve = false;
         e.geometry.past_edge = false;
+        e.effects = Effects::default();
+        e.lens_blur = Default::default();
+        e.film = Default::default();
+        e.hot_pixels = HotPixels::Normal;
+        e.look_lut.enabled = true;
+        e.vignette.center = crate::vignette::MIDDLE;
+        for c in e
+            .adjustments
+            .iter_mut()
+            .flat_map(|a| &mut a.mask.components)
+        {
+            if let Shape::Linear { curvature, .. } = &mut c.shape {
+                *curvature = 0.0;
+            }
+        }
+        // The census's own edit holds the Negative level on its own;
+        // this test is about the lift, so it goes out with it.
+        e.negative = Default::default();
+        e.lens.ca_mode = None;
         assert!(crate::levels::write_floor([&e]) < 13, "{name}");
         let json = serde_json::to_value(&e).unwrap();
         assert!(json.get("lift").is_none(), "{name}");

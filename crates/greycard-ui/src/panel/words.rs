@@ -208,9 +208,11 @@ pub(crate) fn show_frame_words(st: &State, app: &App) {
     if app.get_frame_texts_mixed() != mixed {
         app.set_frame_texts_mixed(mixed);
     }
+    crate::panel::position::show(st, app);
     let chips: Vec<KeywordChip> = keywords
         .into_iter()
         .map(|(word, all)| KeywordChip {
+            shown: meta::shown(&word).into(),
             word: word.into(),
             all,
         })
@@ -441,9 +443,11 @@ fn learn(st: &State, words: &[String]) {
 }
 
 /// The keywords to offer for `typed`, the start of a word: the
-/// vocabulary's words that begin with it under [`meta::fold`], the
-/// most held first, none that every frame shown has already, at most
-/// [`OFFERED`]. Nothing for nothing typed. In memory: no query per key.
+/// vocabulary's words that begin with it under [`meta::fold`], and
+/// then the paths with a part under it that begins with it, so `sk`
+/// offers `Places/Scotland/Skye`; within each, the most held first.
+/// None that every frame shown has already, at most [`OFFERED`].
+/// Nothing for nothing typed. In memory: no query per key.
 pub(crate) fn completions(st: &State, typed: &str) -> Vec<String> {
     let typed = meta::fold(typed);
     if typed.is_empty() {
@@ -451,11 +455,23 @@ pub(crate) fn completions(st: &State, typed: &str) -> Vec<String> {
     }
     want_vocabulary(st);
     let words = st.views.words.borrow();
-    words
-        .vocabulary
-        .iter()
-        .flatten()
-        .filter(|w| w.folded.starts_with(&typed) && !words.on_all.contains(&w.folded))
+    let open = || {
+        words
+            .vocabulary
+            .iter()
+            .flatten()
+            .filter(|w| !words.on_all.contains(&w.folded))
+    };
+    let below = |w: &&Word| {
+        !w.folded.starts_with(&typed)
+            && meta::parts(&w.folded)
+                .iter()
+                .skip(1)
+                .any(|part| meta::fold(&meta::join_parts([part])).starts_with(&typed))
+    };
+    open()
+        .filter(|w| w.folded.starts_with(&typed))
+        .chain(open().filter(below))
         .take(OFFERED)
         .map(|w| w.spelling.clone())
         .collect()
@@ -690,6 +706,47 @@ mod tests {
         assert!(completions(&state.borrow(), "x").is_empty());
     }
 
+    /// A path is offered by any of its parts typed, after the words
+    /// that begin so, and its chip shows a slash within a word as a
+    /// slash; taking the chip off takes that keyword off.
+    #[test]
+    fn a_path_is_offered_by_its_leaf_and_shown_as_it_reads() {
+        let app = window(2);
+        let (state, _worker) = state_for(&app, folder(2));
+        state.borrow_mut().sidecars[1].meta.set_keywords(vec![
+            "Places/Scotland/Skye".into(),
+            "Skerries".into(),
+            r"Music/AC\/DC".into(),
+        ]);
+        app.invoke_select(0);
+        assert_eq!(
+            completions(&state.borrow(), "sk"),
+            ["Skerries", "Places/Scotland/Skye"]
+        );
+        // Typed as a path, `ac/d` is two levels, and no part begins so.
+        assert!(completions(&state.borrow(), "ac/d").is_empty());
+        assert_eq!(completions(&state.borrow(), r"ac\/"), [r"Music/AC\/DC"]);
+        app.invoke_keyword_added(r"Music/AC\/DC, Places / Skye".into());
+        assert_eq!(
+            keywords_of(&state.borrow(), 0),
+            [r"Music/AC\/DC", "Places/Skye"]
+        );
+        let shown: Vec<(String, String)> = app
+            .get_frame_keywords()
+            .iter()
+            .map(|c| (c.word.to_string(), c.shown.to_string()))
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                (r"Music/AC\/DC".to_string(), "Music/AC/DC".to_string()),
+                ("Places/Skye".to_string(), "Places/Skye".to_string()),
+            ]
+        );
+        app.invoke_keyword_removed(r"Music/AC\/DC".into());
+        assert_eq!(keywords_of(&state.borrow(), 0), ["Places/Skye"]);
+    }
+
     /// The completions are the library's words first, the most held
     /// at the top, so a word on frames in another folder is offered;
     /// the frames in hand add what the index has not yet seen.
@@ -748,7 +805,7 @@ mod tests {
             st.culling.cull_move_on = true;
         }
         app.invoke_keyword_added("sea".into());
-        assert_eq!(app.get_notice(), "Keyword sea");
+        assert_eq!(crate::testing::toast(&app), "Keyword sea");
         app.invoke_text_edited(0, "Dusk".into());
         assert_eq!(state.borrow().current, Some(0), "not moved on");
         assert_eq!(keywords_of(&state.borrow(), 0), ["sea"]);
@@ -756,7 +813,7 @@ mod tests {
 
         app.invoke_undo();
         assert_eq!(state.borrow().sidecars[0].meta.title, "");
-        assert_eq!(app.get_notice(), "Undo: No title");
+        assert_eq!(crate::testing::toast(&app), "Undo: No title");
         assert_eq!(app.get_frame_texts().title, "");
         app.invoke_undo();
         assert!(keywords_of(&state.borrow(), 0).is_empty());
@@ -832,8 +889,7 @@ mod tests {
             assert_eq!(packet.meta.title, "Dusk");
         }
         // The filter's keyword chip counts both.
-        let harbor = app
-            .get_filter_facets()
+        let harbor = crate::library::facet_rows(&state.borrow())
             .iter()
             .flat_map(|row| row.chips.iter().collect::<Vec<_>>())
             .find(|c| c.text == "Harbor")
@@ -882,7 +938,7 @@ mod tests {
         let (state, _worker) = state_for(&app, folder(2));
         state.borrow_mut().sidecars[1].meta.add_keyword("seaside");
         app.invoke_select(0);
-        app.set_panel_tab("Develop".into());
+        app.set_panel_tab("Info".into());
 
         // Not focused: a 2 is the rating key's.
         press(&app, "2");
@@ -931,31 +987,37 @@ mod tests {
         assert_eq!(state.borrow().sidecars[0].meta.title, "Dusk");
     }
 
-    /// The fields are where a hand looks for them in each view: on the
-    /// Develop tab, under CULLING in culling, and in the left pane
-    /// beside the grid, which covers the panel; once in each.
+    /// The fields are where a hand looks for them in each view: on
+    /// Develop's Info tab, in the Loupe's right panel, and in the Info
+    /// sidebar beside the grid, which covers the panel.
     #[test]
-    fn the_fields_are_on_the_develop_tab_in_culling_and_beside_the_grid() {
+    fn the_fields_are_on_the_info_tab_in_culling_and_beside_the_grid() {
         let app = window(2);
         app.window()
             .set_size(slint::LogicalSize::new(1500.0, 950.0));
         let (state, _worker) = state_for(&app, folder(2));
         app.invoke_select(0);
+        app.set_panel_tab("Info".into());
+        testing::settle(&app);
         testing::by_id(&app, "MetaSection::keyword-field");
         assert_eq!(testing::count_id(&app, "MetaSection::title-field"), 1);
         crate::panel::cull::enter_cull(&mut state.borrow_mut(), &app, 1);
         assert_eq!(app.get_panel_tab(), "Cull");
+        // The Loupe's panel is Library's, open the first time.
+        testing::settle(&app);
+        assert!(!app.get_right_hidden());
         testing::by_id(&app, "MetaSection::keyword-field");
         assert_eq!(testing::count_id(&app, "MetaSection::keyword-field"), 1);
+        // Info beside the grid, open as the Loupe left it.
         app.set_grid_open(true);
-        // The panel's own are under the grid, and one of the panel's
-        // tabs is always up: the left pane's is the second.
+        testing::settle(&app);
+        // The panel's own are under the grid, and Library's right sidebar has the second.
         assert_eq!(testing::count_id(&app, "MetaSection::keyword-field"), 2);
     }
 
     /// However many words are on a frame, the field under them keeps
     /// its own height: the section grows with the chips and the pane
-    /// scrolls, on the Develop tab and beside the grid.
+    /// scrolls, on the Info tab and beside the grid.
     #[test]
     fn the_keyword_field_keeps_its_height_under_many_words() {
         let app = window(2);
@@ -963,7 +1025,7 @@ mod tests {
             .set_size(slint::LogicalSize::new(1500.0, 950.0));
         let (state, _worker) = state_for(&app, folder(2));
         app.invoke_select(0);
-        app.set_panel_tab("Develop".into());
+        app.set_panel_tab("Info".into());
         app.set_collapsed_metadata(false);
         let empty = testing::by_id(&app, "MetaSection::keyword-field").1.height;
         assert!(empty > 10.0, "a line of its own: {empty}");
@@ -976,7 +1038,8 @@ mod tests {
         testing::settle(&app);
         testing::settle(&app);
         let full = testing::by_id(&app, "MetaSection::keyword-field").1.height;
-        assert_eq!(full, empty, "on the Develop tab");
+        assert_eq!(full, empty, "on the Info tab");
+        crate::panes::set_library_right_away(&app, false);
         app.set_grid_open(true);
         testing::settle(&app);
         testing::settle(&app);
@@ -988,7 +1051,7 @@ mod tests {
         assert_eq!(
             heights.len(),
             2,
-            "the panel's under the grid, and the pane's"
+            "the panel's under the grid, and Library's right sidebar"
         );
         for h in heights {
             assert_eq!(h, empty, "beside the grid");
@@ -1005,7 +1068,7 @@ mod tests {
             .set_size(slint::LogicalSize::new(1500.0, 950.0));
         let (state, _worker) = state_for(&app, folder(3));
         app.invoke_select(0);
-        app.set_panel_tab("Develop".into());
+        app.set_panel_tab("Info".into());
         let (at, size) = testing::by_id(&app, "MetaSection::title-field");
         testing::click(&app, at.x + size.width / 2.0, at.y + size.height / 2.0);
         type_text(&app, "Dusk");
@@ -1041,7 +1104,11 @@ mod tests {
         let app = window(2);
         app.window().set_size(slint::LogicalSize::new(
             1500.0,
-            if grid { 950.0 } else { 620.0 },
+            if grid {
+                950.0
+            } else {
+                367.0 + testing::TOP_BAR
+            },
         ));
         let (state, worker) = state_for(&app, folder(2));
         state.borrow_mut().sidecars[1].meta.set_keywords(vec![
@@ -1051,8 +1118,9 @@ mod tests {
         ]);
         app.invoke_select(0);
         if grid {
-            // The grid covers the panel; the left pane's field is the
+            // The grid covers the panel; Library's right sidebar field is the
             // second built.
+            crate::panes::set_library_right_away(&app, false);
             crate::panel::cull::enter_cull(&mut state.borrow_mut(), &app, 1);
             testing::by_id(&app, "MetaSection::keyword-field");
             app.set_grid_open(true);
@@ -1060,10 +1128,10 @@ mod tests {
             assert_eq!(
                 testing::count_id(&app, "MetaSection::keyword-field"),
                 2,
-                "the panel's and the pane's"
+                "the panel's and the sidebar's"
             );
         } else {
-            app.set_panel_tab("Develop".into());
+            app.set_panel_tab("Info".into());
             app.set_collapsed_metadata(false);
             testing::settle(&app);
             // Down to the panel's end, where the field is at the foot.
@@ -1180,6 +1248,13 @@ mod tests {
                 "{waited}: the field in view"
             );
             let before = app.get_panel_scroll();
+            // The panel has the room to move as far as the wheel asks,
+            // so the wheel is not stopped short at the panel's head.
+            assert!(
+                before + (foot - 10.0 - y) <= 0.0,
+                "{waited}: room to wheel {} from {before}",
+                foot - 10.0 - y
+            );
             app.window()
                 .dispatch_event(slint::platform::WindowEvent::PointerScrolled {
                     position: slint::LogicalPosition::new(
@@ -1227,7 +1302,7 @@ mod tests {
             "seafoam".into(),
         ]);
         app.invoke_select(0);
-        app.set_panel_tab("Develop".into());
+        app.set_panel_tab("Info".into());
         app.set_collapsed_metadata(false);
         app.set_panel_scroll(0.0);
         testing::settle(&app);
@@ -1269,8 +1344,8 @@ mod tests {
             &app,
             "MetaSection::keyword-field",
         )
-        .find(|f| (f.absolute_position().x - list.absolute_position().x).abs() < 20.0)
-        .expect("the field the list is under");
+        .nth(1)
+        .expect("Library's right sidebar field");
         let gap = list.absolute_position().y - (field.absolute_position().y + field.size().height);
         assert!((0.0..12.0).contains(&gap), "just under the field: {gap}");
         assert_eq!(
@@ -1297,6 +1372,8 @@ mod tests {
             .set_size(slint::LogicalSize::new(1500.0, 950.0));
         let (state, _worker) = state_for(&app, folder(3));
         app.invoke_select(0);
+        app.set_panel_tab("Info".into());
+        testing::settle(&app);
         let (at, size) = testing::by_id(&app, "MetaSection::title-field");
         testing::click(&app, at.x + size.width / 2.0, at.y + size.height / 2.0);
         type_text(&app, "Dusk");
@@ -1552,7 +1629,7 @@ mod tests {
             .set_size(slint::LogicalSize::new(1500.0, 2400.0));
         let (state, _worker) = state_for(&app, folder(2));
         app.invoke_select(0);
-        app.set_panel_tab("Develop".into());
+        app.set_panel_tab("Info".into());
         app.set_collapsed_metadata(false);
         testing::settle(&app);
         let (steps, generation) = {
@@ -1692,7 +1769,7 @@ mod tests {
         app.window().set_size(slint::LogicalSize::new(w, h));
         let (state, _worker) = state_for(&app, folder(2));
         app.invoke_select(0);
-        app.set_panel_tab("Develop".into());
+        app.set_panel_tab("Info".into());
         app.set_collapsed_metadata(false);
         app.invoke_text_edited(Text::Title.index() as i32, "Fish & chips".into());
         for (_, field, text) in TYPED {

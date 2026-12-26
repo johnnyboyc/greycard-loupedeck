@@ -1,0 +1,43 @@
+name: Check greycard update and installer
+
+# Check release tooling and repaired imports in a read-only PR workflow.
+# A draft with conflicts stops before the scheduled release's own trial.
+on:
+  pull_request:
+    paths:
+      - .github/workflows/repaired-sync.yml
+      # Even large upstream imports change the top-level version.
+      - Cargo.toml
+      - .github/workflows/loupedeck-*.yml
+      - .github/scripts/stable.py
+      - .github/scripts/test_stable.py
+      - packaging/loupedeck/previous.ps1
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  inspect:
+    if: github.repository == 'johnnyboyc/greycard-loupedeck'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: python3 .github/scripts/test_stable.py
+      - id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 .github/scripts/stable.py plan
+
+  rehearse:
+    needs: inspect
+    uses: ./.github/workflows/loupedeck-setup.yml
+    with:
+      mode: trial
+      build_sha: ${{ github.sha }}

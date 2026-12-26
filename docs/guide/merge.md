@@ -13,7 +13,8 @@ brightest frame and the highlights of the darkest.
 - Select the bracket's frames, two or more, of one camera and one
   size, and choose **Merge to HDR** on the frame menu. The status line
   says each frame as it is read; a 45-megapixel frame takes a few
-  seconds.
+  seconds. Each merge is a job on the jobs list at the right of the
+  top bar, in the order asked; one asked while another runs waits.
 - The merge is a DNG beside the first frame, named after it:
   `IMG_0001-HDR.dng`, or `IMG_0001-HDR-1.dng` when that name is taken.
   When the frames share one folder and you are not in a collection, it
@@ -23,7 +24,7 @@ brightest frame and the highlights of the darkest.
 - It opens looking as the middle exposure did, with that frame's edit
   (its exposure left at zero), and the highlights the middle frame
   lost are there to bring down with **Highlights** or the exposure.
-  **Highlights** at −100 brings the brightest of them just under
+  **Highlights** at −2 EV brings the brightest of them just under
   white.
 - A frame that moved between shots, by a hand's shift, turn, or
   lean-in, is put back in place, and the log says how far. When one
@@ -41,14 +42,14 @@ IMG_0003.CR3`, with `--reference` to pick the frame the others are put
 on (counting from 0), `--out` to name the file, and `--on-exists` for
 when that name is taken.
 
-## Merge to Panorama
+## Merge to panorama
 
 Frames shot turning the camera, each overlapping the next, can be
 stitched into one wide frame.
 
 - Select the frames, two or more, of one camera, one size, and one
   focal length, in the order you shot them, and choose **Merge to
-  Panorama** on the frame menu. The status line says each frame as it
+  panorama** on the frame menu. The status line says each frame as it
   is read, then as it is blended in.
 - The frames' lens is corrected first, from its profile, as the
   develop would correct it, and the develop does not correct the
@@ -85,13 +86,13 @@ turned onto (counting from 0), `--out` to name the file, and
 `--on-exists` for when that name is taken. A second merge to a file
 that one is still writing is refused.
 
-## Merge to Focus stack
+## Merge to focus stack
 
 Frames of one subject shot at several focus distances can be merged
 into one frame that is sharp everywhere.
 
 - Select the frames, two or more, of one camera and one size, in focus
-  order, and choose **Merge to Focus stack** on the frame menu. The
+  order, and choose **Merge to focus stack** on the frame menu. The
   status line says each frame as it is read. Frames are read one at a
   time, so a long stack needs no more memory than a short one. If too
   little memory is free, the merge is refused: close other programs and
@@ -104,7 +105,8 @@ into one frame that is sharp everywhere.
   a stack with its frames, as a merge to HDR is. It opens with the
   middle frame's edit, its exposure kept, less the learned denoiser.
 - Each frame is developed as the editor develops it, with its
-  chromatic aberration corrected, before the frames are merged.
+  chromatic aberration corrected, before the frames are merged; not
+  when the middle frame's edit has it at **Manual**.
 - A focus stack keeps its recipe, as a merge to HDR does, so it can be
   made again from the Noise section with the frames denoised.
 
@@ -121,14 +123,17 @@ A merged file keeps its recipe: its frames' names with a check of
 each, the merge's options, and where every frame was placed. While the
 frames are beside it, unchanged, it can be made again from them.
 
-- In the window, open the merged file: in the Noise section the
-  learned denoiser's tiers give way to a row of their own over
-  **Denoise the frames and merge again**. The tiers start at the one
-  the merge ran, or off when none ran. Pick one and press the button;
-  the status line follows the merge as it runs, and the picture
-  reloads when it is done. The row is not there when a frame is
-  missing or changed, when a frame is neither Bayer nor X-Trans, or
-  when sidecars are off, and it waits while another merge runs.
+- In the window, open the merged file: the Noise section shows a row
+  of tiers over **Denoise the frames and merge again**, whichever of
+  **Off**, **Profiled**, and **Learned** is chosen. The tier denoises
+  the frames, not the merged file, so **Profiled** and its
+  **Strength** work on the file as on any other. The row starts at the
+  tier the merge ran, or at none when none ran; choosing **Off**
+  clears it. Pick one and press the button; the status line follows
+  the merge as it runs, and the picture reloads when it is done. The
+  row is not there when a frame is missing or changed, when a frame is
+  neither Bayer nor X-Trans, or when sidecars are off, and it waits
+  while another merge runs.
 - `greycard merge again IMG_0001-pano.dng --denoise balanced` merges
   the frames again with the learned denoiser on each (`fast`,
   `balanced`, `best`, or `none`). The frames land where they did, to

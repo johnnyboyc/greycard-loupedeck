@@ -28,12 +28,19 @@
 //! ([`Rights::with_frame`]): `dc:title` and `dc:description` (with
 //! `XPTitle` and `ImageDescription` in the EXIF), its keywords
 //! ([`Rights::with_keywords`]) as `dc:subject` (with `XPKeywords`),
+//! and their paths, when the consumer has some, as Lightroom's
+//! `lr:hierarchicalSubject` ([`Rights::with_hierarchy`]),
 //! `photoshop:City`, `photoshop:State`, `photoshop:Country`, and
 //! `Iptc4xmpCore:Location`;
 //! and its stars and color label ([`Rights::with_marks`]), `xmp:Rating`
 //! and `xmp:Label`, in the XMP alone. They are what an export with no
 //! source's tags still carries ([`rights_payload`], [`rights_xmp`]):
 //! statements the user made, not details of the exposure.
+//!
+//! A position the frame's sidecar holds ([`Position`], a geotagger's
+//! after the shoot) is such a statement too: it goes into the EXIF's
+//! GPS directory in place of the camera's whole directory, as the
+//! user's author goes over the camera's `Artist`.
 
 use std::io::{Cursor, Seek, Write};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -82,9 +89,9 @@ pub struct Provenance<'a> {
 /// tag, if any, stands. [`Rights::new`] reads typed text as
 /// [`statement`] does. The author and the copyright are the settings'
 /// (set once for every export); the rest are a frame's own
-/// ([`Rights::with_frame`], [`Rights::with_marks`]), laid over them by
-/// [`Rights::over`].
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+/// ([`Rights::with_frame`], [`Rights::with_marks`],
+/// [`Rights::with_position`]), laid over them by [`Rights::over`].
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct Rights {
     /// EXIF `Artist`, XMP `dc:creator`. Several people go in as one
     /// text split by `;`, as the Metadata Working Group has it: the
@@ -100,6 +107,10 @@ pub struct Rights {
     /// XMP `dc:subject`, a bag of flat keywords, and EXIF `XPKeywords`
     /// (`;` between them). Empty for none ([`keywords`]).
     pub keywords: Vec<String>,
+    /// XMP `lr:hierarchicalSubject`, Lightroom's keyword paths with
+    /// `|` between the parts, in the XMP alone. Empty for none
+    /// ([`hierarchy`]).
+    pub hierarchy: Vec<String>,
     /// The location in words, IPTC's: `Iptc4xmpCore:Location`,
     /// `photoshop:City`, `photoshop:State`, `photoshop:Country`.
     pub sublocation: Option<String>,
@@ -111,6 +122,162 @@ pub struct Rights {
     /// XMP `xmp:Label`: the frame's color label by name, as Lightroom
     /// writes it.
     pub label: Option<String>,
+    /// Where the frame was taken, the EXIF's GPS directory over the
+    /// camera's: the position set here, else the one another tool
+    /// wrote into the frame's XMP.
+    pub position: Option<Position>,
+    /// Whether the user withheld the frame's position (Clear position):
+    /// with no `position`, the camera's GPS directory is left out of the
+    /// EXIF rather than carried.
+    pub position_withheld: bool,
+}
+
+/// Where a frame was taken, as a sidecar says it: whole units, so a
+/// position compares and hashes exactly. Made only by
+/// [`Position::from_xmp`] and [`Position::new`], which hold every
+/// value in range.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Position {
+    /// Ten-millionths of a degree, north positive.
+    latitude: i64,
+    /// Ten-millionths of a degree, east positive.
+    longitude: i64,
+    /// Millimeters above sea level, below it negative.
+    altitude: Option<i64>,
+}
+
+/// Ten-millionths of a degree in one: about a centimeter at the
+/// equator.
+const PER_DEGREE: f64 = 1e7;
+
+/// The altitudes believed, in meters: the deepest trench to past where
+/// balloons go. Anything outside is a typo or a forgery.
+const ALTITUDE_RANGE: std::ops::RangeInclusive<f64> = -12_000.0..=100_000.0;
+
+impl Position {
+    /// A position in degrees and meters; None when either coordinate is
+    /// not finite or out of range. An altitude out of
+    /// [`ALTITUDE_RANGE`] or not finite is left off.
+    pub fn new(latitude: f64, longitude: f64, altitude: Option<f64>) -> Option<Self> {
+        let inside = |v: f64, most: f64| v.is_finite() && v.abs() <= most;
+        if !inside(latitude, 90.0) || !inside(longitude, 180.0) {
+            return None;
+        }
+        Some(Self {
+            latitude: (latitude * PER_DEGREE).round() as i64,
+            longitude: (longitude * PER_DEGREE).round() as i64,
+            altitude: altitude
+                .filter(|a| a.is_finite() && ALTITUDE_RANGE.contains(a))
+                .map(|a| (a * 1000.0).round() as i64),
+        })
+    }
+
+    /// A position from XMP's properties: `exif:GPSLatitude` and
+    /// `exif:GPSLongitude` in XMP's `GPSCoordinate` forms
+    /// (`DDD,MM,SSk` or `DDD,MM.mmk`, `k` the hemisphere), and
+    /// `exif:GPSAltitude`, a rational (`1234/10`) or a plain number,
+    /// with `exif:GPSAltitudeRef` (0 above sea level, the default; 1
+    /// below). None when either coordinate is missing or will not read;
+    /// an altitude that will not read is left off and the rest kept.
+    pub fn from_xmp(
+        latitude: Option<&str>,
+        longitude: Option<&str>,
+        altitude: Option<&str>,
+        altitude_ref: Option<&str>,
+    ) -> Option<Self> {
+        let latitude = coordinate(latitude?, ['N', 'S'], 90.0)?;
+        let longitude = coordinate(longitude?, ['E', 'W'], 180.0)?;
+        let altitude = altitude.and_then(|a| {
+            let below = match altitude_ref.map(str::trim) {
+                None | Some("0") => false,
+                Some("1") => true,
+                Some(_) => return None,
+            };
+            let meters = unsigned_rational(a)?;
+            Some(if below { -meters } else { meters })
+        });
+        Self::new(latitude, longitude, altitude)
+    }
+
+    /// The latitude in degrees, north positive.
+    pub fn latitude(&self) -> f64 {
+        self.latitude as f64 / PER_DEGREE
+    }
+
+    /// The longitude in degrees, east positive.
+    pub fn longitude(&self) -> f64 {
+        self.longitude as f64 / PER_DEGREE
+    }
+
+    /// The altitude in meters, below sea level negative.
+    pub fn altitude(&self) -> Option<f64> {
+        self.altitude.map(|mm| mm as f64 / 1000.0)
+    }
+}
+
+/// The most bytes of a coordinate read.
+const COORDINATE_MAX: usize = 64;
+
+/// An XMP `GPSCoordinate`, `DDD,MM,SSk` or `DDD,MM.mmk`, in signed
+/// degrees: the degrees whole, the minutes and seconds under 60, `k`
+/// one of `hemispheres` (the first positive) in either case, the whole
+/// at most `most`. None for anything else.
+fn coordinate(text: &str, hemispheres: [char; 2], most: f64) -> Option<f64> {
+    let text = text.trim();
+    // The longest a coordinate needs is twenty-odd bytes: a sidecar's
+    // longer one is refused before anything is made of it.
+    if text.len() > COORDINATE_MAX {
+        return None;
+    }
+    let k = text.chars().last()?;
+    let sign = if k.eq_ignore_ascii_case(&hemispheres[0]) {
+        1.0
+    } else if k.eq_ignore_ascii_case(&hemispheres[1]) {
+        -1.0
+    } else {
+        return None;
+    };
+    let parts: Vec<&str> = text[..text.len() - k.len_utf8()].splitn(4, ',').collect();
+    let (degrees, minutes, seconds) = match parts[..] {
+        [d, m] => (d, m, None),
+        [d, m, s] if !m.contains('.') => (d, m, Some(s)),
+        _ => return None,
+    };
+    if degrees.contains('.') {
+        return None;
+    }
+    let degrees = unsigned(degrees)?;
+    let minutes = unsigned(minutes)?;
+    let seconds = seconds.map_or(Some(0.0), unsigned)?;
+    if minutes >= 60.0 || seconds >= 60.0 {
+        return None;
+    }
+    let value = degrees + minutes / 60.0 + seconds / 3600.0;
+    (value <= most).then_some(sign * value)
+}
+
+/// Digits with at most one point among them, as a number: no sign, no
+/// exponent, no space.
+fn unsigned(text: &str) -> Option<f64> {
+    let digits = text.bytes().filter(u8::is_ascii_digit).count();
+    let points = text.bytes().filter(|&b| b == b'.').count();
+    (digits > 0 && points <= 1 && digits + points == text.len())
+        .then(|| text.parse().ok())
+        .flatten()
+}
+
+/// XMP's `Rational`, `n/d` of whole numbers, `d` not zero; or a plain
+/// [`unsigned`] number.
+fn unsigned_rational(text: &str) -> Option<f64> {
+    let text = text.trim();
+    match text.split_once('/') {
+        Some((n, d)) if !n.contains('.') && !d.contains('.') => {
+            let d = unsigned(d)?;
+            (d > 0.0).then_some(unsigned(n)? / d)
+        }
+        Some(_) => None,
+        None => unsigned(text),
+    }
 }
 
 /// No author and no copyright: a picture the user said nothing of,
@@ -121,12 +288,15 @@ pub static NO_RIGHTS: Rights = Rights {
     title: None,
     caption: None,
     keywords: Vec::new(),
+    hierarchy: Vec::new(),
     sublocation: None,
     city: None,
     state: None,
     country: None,
     rating: None,
     label: None,
+    position: None,
+    position_withheld: false,
 };
 
 impl Rights {
@@ -160,6 +330,14 @@ impl Rights {
         self
     }
 
+    /// These with a frame's keyword paths in Lightroom's form, as
+    /// [`hierarchy`] reads them against the keywords these already
+    /// hold: given after [`Rights::with_keywords`].
+    pub fn with_hierarchy<'a>(mut self, paths: impl IntoIterator<Item = &'a str>) -> Self {
+        self.hierarchy = hierarchy(paths, &self.keywords);
+        self
+    }
+
     /// These with a frame's stars and the name of its color label: the
     /// stars 1 to 5, none for 0 (unrated) or past 5; the label read as
     /// [`statement`] does, empty for none. A reject is the consumer's
@@ -170,15 +348,38 @@ impl Rights {
         self
     }
 
+    /// These with where the frame was taken; none leaves the camera's
+    /// GPS, if any, to stand.
+    pub fn with_position(mut self, position: Option<Position>) -> Self {
+        self.position = position;
+        self.position_withheld = false;
+        self
+    }
+
+    /// These with the frame's position withheld: no GPS directory, the
+    /// camera's left out with it.
+    pub fn with_position_withheld(mut self) -> Self {
+        self.position = None;
+        self.position_withheld = true;
+        self
+    }
+
     /// Each field of these, and where one is unsaid, `under`'s: a
     /// frame's words over the settings' author and copyright.
     pub fn over(self, under: &Rights) -> Rights {
         let or = |a: Option<String>, b: &Option<String>| a.or_else(|| b.clone());
+        let says_where = self.says_where();
         Rights {
             author: or(self.author, &under.author),
             copyright: or(self.copyright, &under.copyright),
             title: or(self.title, &under.title),
             caption: or(self.caption, &under.caption),
+            // The paths go with the flat words they belong to.
+            hierarchy: if self.keywords.is_empty() {
+                under.hierarchy.clone()
+            } else {
+                self.hierarchy
+            },
             keywords: if self.keywords.is_empty() {
                 under.keywords.clone()
             } else {
@@ -190,11 +391,34 @@ impl Rights {
             country: or(self.country, &under.country),
             rating: self.rating.or(under.rating),
             label: or(self.label, &under.label),
+            // The frame's word on where, a place or withheld, else
+            // `under`'s.
+            position: if says_where {
+                self.position
+            } else {
+                under.position
+            },
+            position_withheld: if says_where {
+                self.position_withheld
+            } else {
+                under.position_withheld
+            },
         }
     }
 
+    /// Whether a place or a withheld position is said.
+    pub fn says_where(&self) -> bool {
+        self.position.is_some() || self.position_withheld
+    }
+
+    /// Whether nothing is said that a file can carry: a withheld
+    /// position alone is nothing to write, only a camera's GPS to leave
+    /// out where there is one.
     pub fn is_empty(&self) -> bool {
-        *self == NO_RIGHTS
+        Rights {
+            position_withheld: false,
+            ..self.clone()
+        } == NO_RIGHTS
     }
 
     /// Whether any `dc:` property is said: the author, the copyright,
@@ -220,8 +444,8 @@ impl Rights {
     }
 
     /// Only what the EXIF carries: the author, the copyright, the
-    /// title, the caption, and the keywords. The location, the stars,
-    /// and the label are the XMP's alone.
+    /// title, the caption, the keywords, and the position. The location
+    /// in words, the stars, and the label are the XMP's alone.
     fn in_exif(&self) -> Rights {
         Rights {
             author: self.author.clone(),
@@ -229,6 +453,10 @@ impl Rights {
             title: self.title.clone(),
             caption: self.caption.clone(),
             keywords: self.keywords.clone(),
+            position: self.position,
+            // Nothing to write: with no source, there is no camera's
+            // GPS to leave out.
+            position_withheld: false,
             ..Rights::default()
         }
     }
@@ -336,6 +564,68 @@ pub fn keywords<'a>(words: impl IntoIterator<Item = &'a str>) -> Vec<String> {
     out
 }
 
+/// A frame's keyword paths in Lightroom's form, as they are written:
+/// each as [`statement`] reads it, the empty ones dropped, each once
+/// whatever its case (the rule [`keywords`] keeps), in order; only
+/// those whose every part is among `words`, the flat words as
+/// [`keywords`] kept them, so a path never says a word its caps cut or
+/// left off `dc:subject`; and as [`keywords`] holds the flat words, no
+/// more than [`KEYWORDS_MAX`] of them or [`KEYWORDS_BYTES`] all told,
+/// escaped. A path is not cut, since half a path is another keyword.
+pub fn hierarchy<'a>(paths: impl IntoIterator<Item = &'a str>, words: &[String]) -> Vec<String> {
+    let same = |a: &str, b: &str| a.to_lowercase() == b.to_lowercase();
+    let mut out: Vec<String> = Vec::new();
+    let mut bytes = 0;
+    for path in paths {
+        let Some(path) = statement(path) else {
+            continue;
+        };
+        if !said_by(&path, words) || out.iter().any(|k| same(k, &path)) {
+            continue;
+        }
+        let size = escape(&path).len();
+        if out.len() == KEYWORDS_MAX || bytes + size > KEYWORDS_BYTES {
+            break;
+        }
+        bytes += size;
+        out.push(path);
+    }
+    out
+}
+
+/// Whether a path's parts are all among `words`, a part holding a `|`
+/// of its own (`Music|A|B` beside the word `A|B`) matched whole: the
+/// path's `|`-pieces covered by runs that each, joined back with `|`,
+/// are a word, whatever the spaces around a `|` (`A | B`). Words are
+/// matched whatever their case. greycard-edit-io's XMP reader splits an
+/// entry the same way.
+fn said_by(path: &str, words: &[String]) -> bool {
+    let bare = |w: &str| {
+        w.split('|')
+            .map(str::trim)
+            .collect::<Vec<_>>()
+            .join("|")
+            .to_lowercase()
+    };
+    let words: Vec<String> = words.iter().map(|w| bare(w)).collect();
+    let pieces: Vec<&str> = path.split('|').map(str::trim).collect();
+    let mut lengths: Vec<usize> = words.iter().map(|w| w.split('|').count()).collect();
+    lengths.sort_unstable();
+    lengths.dedup();
+    // reach[i]: the first i pieces are covered.
+    let mut reach = vec![false; pieces.len() + 1];
+    reach[0] = true;
+    for end in 1..=pieces.len() {
+        reach[end] = lengths.iter().take_while(|&&len| len <= end).any(|&len| {
+            reach[end - len] && {
+                let run = pieces[end - len..end].join("|").to_lowercase();
+                words.contains(&run)
+            }
+        });
+    }
+    reach[pieces.len()]
+}
+
 /// `s`, trimmed, cut at `max` bytes on a character's boundary; None
 /// when nothing is left.
 fn cut(s: &str, max: usize) -> Option<String> {
@@ -358,6 +648,8 @@ const PHOTOSHOP: &str = "http://ns.adobe.com/photoshop/1.0/";
 const IPTC_CORE: &str = "http://iptc.org/std/Iptc4xmpCore/1.0/xmlns/";
 /// XMP basic's, for the stars and the label.
 const XMP_NS: &str = "http://ns.adobe.com/xap/1.0/";
+/// Lightroom's, for the keyword paths (`lr:hierarchicalSubject`).
+const LIGHTROOM: &str = "http://ns.adobe.com/lightroom/1.0/";
 
 /// The properties for `rights`, at the packet's indent: the `dc:`
 /// ones, the location's, and the stars and the label; empty for none.
@@ -396,6 +688,13 @@ fn dc_properties(rights: &Rights) -> String {
         }
         p.push_str("    </rdf:Bag>\n   </dc:subject>\n");
     }
+    if !rights.hierarchy.is_empty() {
+        p.push_str("   <lr:hierarchicalSubject>\n    <rdf:Bag>\n");
+        for k in &rights.hierarchy {
+            p.push_str(&format!("     <rdf:li>{}</rdf:li>\n", escape(k)));
+        }
+        p.push_str("    </rdf:Bag>\n   </lr:hierarchicalSubject>\n");
+    }
     for (name, text) in [
         ("photoshop:City", &rights.city),
         ("photoshop:State", &rights.state),
@@ -429,13 +728,21 @@ fn rights_namespaces(rights: &Rights) -> String {
     if rights.sublocation.is_some() {
         p.push_str(&format!("\n    xmlns:Iptc4xmpCore=\"{IPTC_CORE}\""));
     }
+    if !rights.hierarchy.is_empty() {
+        p.push_str(&format!("\n    xmlns:lr=\"{LIGHTROOM}\""));
+    }
     p
 }
 
 /// The XMP packet of an export that carries nothing else: what the
 /// user said alone. None when nothing is.
 pub fn rights_xmp(rights: &Rights) -> Option<String> {
-    if rights.is_empty() {
+    // The position is the EXIF's alone: by itself it makes no packet.
+    let in_xmp = Rights {
+        position: None,
+        ..rights.clone()
+    };
+    if in_xmp.is_empty() {
         return None;
     }
     let mut p = String::new();
@@ -455,21 +762,42 @@ pub fn rights_xmp(rights: &Rights) -> Option<String> {
 
 /// The EXIF payload of an export that carries nothing else, laid out
 /// as [`payload`]'s: `Artist`, `Copyright`, `ImageDescription`,
-/// `XPTitle`, and `XPKeywords` in the root directory, as said, and no
-/// other tag. None when none of them is said; a location alone makes
-/// no EXIF.
+/// `XPTitle`, and `XPKeywords` in the root directory, as said, the
+/// position in a GPS directory, and the export's resolution
+/// ([`EXPORT_PPI`]). None when none of them is said; a location in
+/// words alone makes no EXIF.
 pub fn rights_payload(rights: &Rights) -> Result<Option<Vec<u8>>> {
     if rights.in_exif().is_empty() {
         return Ok(None);
     }
     let mut buffer = Cursor::new(Vec::new());
     {
-        let tiff = TiffWriter::new(&mut buffer).map_err(encode)?;
+        let mut tiff = TiffWriter::new(&mut buffer).map_err(encode)?;
         let mut root = DirectoryWriter::new();
         put_rights(&mut root, rights);
+        put_position(&mut tiff, &mut root, rights.position)?;
+        put_resolution(&mut root);
         tiff.build(root).map_err(encode)?;
     }
     Ok(Some(buffer.into_inner()))
+}
+
+/// The resolution every export says it is, in pixels per inch: what a
+/// print shop or an upload form expects, where a file that says nothing
+/// is read at a viewer's own 72 or 96. The pixels are as they are; only
+/// the number changes.
+pub const EXPORT_PPI: u16 = 300;
+
+/// [`EXPORT_PPI`] in pixels per meter, as PNG's `pHYs` says it: 11811.
+pub const EXPORT_PPM: u32 = (EXPORT_PPI as u32 * 10_000 + 127) / 254;
+
+/// [`EXPORT_PPI`] into a root directory: `XResolution` and
+/// `YResolution` as it over one, `ResolutionUnit` 2, inches.
+fn put_resolution(root: &mut DirectoryWriter) {
+    let ppi = Value::Rational(vec![Rational::new(EXPORT_PPI.into(), 1)]);
+    root.add_tag(ExifTag::XResolution, ppi.clone());
+    root.add_tag(ExifTag::YResolution, ppi);
+    root.add_tag(ExifTag::ResolutionUnit, 2u16);
 }
 
 /// The said author and copyright into the root directory, over
@@ -500,6 +828,67 @@ fn put_rights(root: &mut DirectoryWriter, rights: &Rights) {
         let words = rights.keywords.join(";");
         root.add_tag(ExifTag::XPKeywords, Value::Byte(ucs2(&words)));
     }
+}
+
+/// A position into a GPS directory of its own, pointed to from the
+/// root: the version (2.3), the latitude and longitude as degrees,
+/// minutes, and seconds with their hemispheres, and the altitude when
+/// there is one. Nothing for none.
+fn put_position<W: Write + Seek>(
+    tiff: &mut TiffWriter<W>,
+    root: &mut DirectoryWriter,
+    position: Option<Position>,
+) -> Result<()> {
+    use ::rawler::tags::ExifGpsTag;
+    let Some(p) = position else {
+        return Ok(());
+    };
+    let mut gps = DirectoryWriter::new();
+    gps.add_tag(ExifGpsTag::GPSVersionID, [2u8, 3, 0, 0]);
+    gps.add_tag(
+        ExifGpsTag::GPSLatitudeRef,
+        if p.latitude < 0 { "S" } else { "N" },
+    );
+    gps.add_tag(ExifGpsTag::GPSLatitude, dms(p.latitude));
+    gps.add_tag(
+        ExifGpsTag::GPSLongitudeRef,
+        if p.longitude < 0 { "W" } else { "E" },
+    );
+    gps.add_tag(ExifGpsTag::GPSLongitude, dms(p.longitude));
+    if let Some(mm) = p.altitude {
+        gps.add_tag(ExifGpsTag::GPSAltitudeRef, u8::from(mm < 0));
+        // In range, at most 1e8 mm: a u32 holds it.
+        gps.add_tag(
+            ExifGpsTag::GPSAltitude,
+            Rational::new(mm.unsigned_abs() as u32, 1000),
+        );
+    }
+    let offset = gps.build(tiff).map_err(encode)?;
+    root.add_tag(ExifTag::GPSInfo, [offset]);
+    Ok(())
+}
+
+/// Whether `gps` puts the camera within a millionth of a degree of
+/// `p` in latitude and longitude both.
+fn same_place(p: &Position, gps: Option<&::rawler::exif::ExifGPS>) -> bool {
+    gps.and_then(gps_of).is_some_and(|c| {
+        (c.latitude() - p.latitude()).abs() <= 1e-6 && (c.longitude() - p.longitude()).abs() <= 1e-6
+    })
+}
+
+/// Ten-millionths of a degree as EXIF's three rationals, unsigned:
+/// whole degrees, whole minutes, and seconds to a ten-thousandth, cut
+/// rather than rounded so the seconds never reach 60.
+fn dms(v: i64) -> [Rational; 3] {
+    const UNIT: u64 = 10_000_000;
+    let a = v.unsigned_abs();
+    let minutes = (a % UNIT) * 60;
+    let seconds = (minutes % UNIT) * 60;
+    [
+        Rational::new((a / UNIT) as u32, 1),
+        Rational::new((minutes / UNIT) as u32, 1),
+        Rational::new((seconds / 1000) as u32, 10_000),
+    ]
 }
 
 /// The XMP namespace an export's own properties are in.
@@ -654,6 +1043,28 @@ pub fn with_packet(picture: Vec<u8>, packet: impl FnOnce(Option<usize>) -> Strin
     } else {
         picture
     }
+}
+
+/// A PNG with a `pHYs` chunk after its header saying [`EXPORT_PPM`] on
+/// both axes, the unit meters: the image crate's encoder writes none.
+/// Anything but a PNG comes back as it was.
+pub fn with_png_resolution(picture: Vec<u8>) -> Vec<u8> {
+    if !picture.starts_with(b"\x89PNG\r\n\x1a\n") || picture.len() < 33 {
+        return picture;
+    }
+    let mut chunk = 9u32.to_be_bytes().to_vec();
+    chunk.extend(b"pHYs");
+    chunk.extend(EXPORT_PPM.to_be_bytes());
+    chunk.extend(EXPORT_PPM.to_be_bytes());
+    chunk.push(1);
+    chunk.extend(crc32(&chunk[4..]).to_be_bytes());
+    // After the IHDR chunk, as `with_packet` puts the XMP.
+    let at = 8 + 4 + 4 + 13 + 4;
+    let mut out = Vec::with_capacity(picture.len() + chunk.len());
+    out.extend(&picture[..at]);
+    out.extend(chunk);
+    out.extend(&picture[at..]);
+    out
 }
 
 /// PNG's CRC, over the chunk's type and data.
@@ -854,11 +1265,15 @@ fn write_tiff<W: Write + Seek>(
         }
         Tags::Rights(rights) => {
             put_rights(&mut root, rights);
+            put_position(&mut tiff, &mut root, rights.position)?;
             if let Some(packet) = rights_xmp(rights) {
                 root.add_untyped_tag(XMP_TAG, Value::Byte(packet.into_bytes()));
             }
         }
     }
+    // With tags or without them, as a JPEG's JFIF and a PNG's pHYs say
+    // it whether or not the file has EXIF.
+    put_resolution(&mut root);
     tiff.build(root).map_err(encode)
 }
 
@@ -925,15 +1340,35 @@ fn write_strips_lzw8<W: Write + Seek>(
 }
 
 /// The source's tags into the directories, then the export's own over
-/// them. rawler writes the GPS directory itself, into `tiff`.
+/// them. rawler writes the GPS directory itself, into `tiff`; a
+/// position the user gave ([`Rights::position`]) elsewhere than the
+/// camera's stands in for the source's whole directory, whose time,
+/// heading, and accuracy were of the camera's own fix.
 fn fill<W: Write + Seek>(
     tiff: &mut TiffWriter<W>,
     root: &mut DirectoryWriter,
     exif: &mut DirectoryWriter,
     provenance: &Provenance<'_>,
 ) -> Result<()> {
-    let metadata = provenance.metadata;
+    // A position withheld leaves the camera's directory out. One given
+    // that is the camera's own (Lightroom and darktable copy the
+    // camera's into the XMP) leaves the camera's directory whole, its
+    // time, heading, and accuracy with it; any other stands in for it.
+    let rights = provenance.rights;
+    let position = rights
+        .position
+        .filter(|p| !same_place(p, provenance.metadata.exif.gps.as_ref()));
+    let without_gps;
+    let metadata = if position.is_some() || rights.position_withheld {
+        let mut m = provenance.metadata.clone();
+        m.exif.gps = None;
+        without_gps = m;
+        &without_gps
+    } else {
+        provenance.metadata
+    };
     metadata.write_exif_tags(tiff, root, exif).map_err(encode)?;
+    put_position(tiff, root, position)?;
 
     // rawler copies these even when the source left them blank.
     if metadata.exif.artist.as_deref().is_none_or(str::is_empty) {
@@ -961,6 +1396,7 @@ fn fill<W: Write + Seek>(
 
     // The picture is written the way up it is shown.
     root.add_tag(ExifTag::Orientation, 1u16);
+    put_resolution(root);
     root.add_tag(ExifTag::Software, provenance.software);
     match provenance
         .written
@@ -1062,6 +1498,71 @@ pub fn zone_text(minutes: i32) -> String {
     let sign = if minutes < 0 { '-' } else { '+' };
     let m = minutes.unsigned_abs();
     format!("{sign}{:02}:{:02}", m / 60, m % 60)
+}
+
+/// The place a file's GPS directory gives; none when it gives no
+/// latitude and longitude, or one off the globe, or marks its fix void
+/// (`GPSStatus` V), or gives 0,0 exactly, which is what a body with a
+/// GPS and no fix writes rather than a place in the Gulf of Guinea. A
+/// missing `Ref` reads as north or east; an altitude that will not read
+/// is none, the place kept.
+pub fn gps_of(gps: &::rawler::exif::ExifGPS) -> Option<Position> {
+    if gps
+        .gps_status
+        .as_deref()
+        .is_some_and(|s| s.trim().eq_ignore_ascii_case("v"))
+    {
+        return None;
+    }
+    let ratio =
+        |r: &::rawler::formats::tiff::Rational| (r.d != 0).then(|| f64::from(r.n) / f64::from(r.d));
+    let angle = |dms: &[::rawler::formats::tiff::Rational; 3], limit: f64| {
+        let (d, m, s) = (ratio(&dms[0])?, ratio(&dms[1])?, ratio(&dms[2])?);
+        let a = d + m / 60.0 + s / 3600.0;
+        (a <= limit).then_some(a)
+    };
+    let side = |r: &Option<String>, neg: &str| {
+        if r.as_deref()
+            .is_some_and(|r| r.trim().eq_ignore_ascii_case(neg))
+        {
+            -1.0
+        } else {
+            1.0
+        }
+    };
+    let lat = angle(gps.gps_latitude.as_ref()?, 90.0)? * side(&gps.gps_latitude_ref, "S");
+    let lon = angle(gps.gps_longitude.as_ref()?, 180.0)? * side(&gps.gps_longitude_ref, "W");
+    if lat == 0.0 && lon == 0.0 {
+        return None;
+    }
+    let alt = gps.gps_altitude.as_ref().and_then(ratio).map(|a| {
+        if gps.gps_altitude_ref == Some(1) {
+            -a
+        } else {
+            a
+        }
+    });
+    Position::new(lat, lon, alt)
+}
+
+/// The GPS directory a camera writes for `place`, as rawler reads
+/// one: EXIF 2.3's version, the two angles as [`put_position`] writes
+/// them, the altitude when known, and the datum.
+pub fn gps_directory(place: Position) -> ::rawler::exif::ExifGPS {
+    let side = |v: i64, pos: &str, neg: &str| if v < 0 { neg } else { pos }.to_string();
+    ::rawler::exif::ExifGPS {
+        gps_version_id: Some([2, 3, 0, 0]),
+        gps_latitude_ref: Some(side(place.latitude, "N", "S")),
+        gps_latitude: Some(dms(place.latitude)),
+        gps_longitude_ref: Some(side(place.longitude, "E", "W")),
+        gps_longitude: Some(dms(place.longitude)),
+        gps_altitude_ref: place.altitude.map(|mm| u8::from(mm < 0)),
+        gps_altitude: place
+            .altitude
+            .map(|mm| Rational::new(mm.unsigned_abs() as u32, 1000)),
+        gps_map_datum: Some("WGS-84".into()),
+        ..Default::default()
+    }
 }
 
 /// `date` (as [`seconds_of`] reads it) moved by `by` seconds, in
@@ -1938,6 +2439,79 @@ mod tests {
         assert_eq!(with_capture_shifted(&m, 60).exif.create_date, None);
     }
 
+    /// A place written as a GPS directory reads back as itself to well
+    /// under a millionth of a degree, on every side of the globe, with
+    /// and without an altitude.
+    #[test]
+    fn a_place_reads_back_from_its_gps_directory() {
+        for place in [
+            at(50.829612, -0.857104, Some(3.2)),
+            at(-33.856784, 151.215297, Some(-12.5)),
+            at(90.0, -180.0, None),
+            at(-0.000001, 0.000001, Some(0.0)),
+        ] {
+            let dir = gps_directory(place);
+            assert_eq!(dir.gps_map_datum.as_deref(), Some("WGS-84"));
+            let back = super::gps_of(&dir).unwrap();
+            assert!(
+                (back.latitude() - place.latitude()).abs() < 2e-7,
+                "{place:?} {back:?}"
+            );
+            assert!(
+                (back.longitude() - place.longitude()).abs() < 2e-7,
+                "{place:?} {back:?}"
+            );
+            assert_eq!(back.altitude(), place.altitude(), "{place:?}");
+        }
+        let dir = gps_directory(at(-33.5, -70.25, Some(-1.0)));
+        assert_eq!(dir.gps_latitude_ref.as_deref(), Some("S"));
+        assert_eq!(dir.gps_longitude_ref.as_deref(), Some("W"));
+        assert_eq!(dir.gps_altitude_ref, Some(1));
+    }
+
+    /// What a camera writes with no fix is no place: a void status, a
+    /// latitude with no longitude, 0,0 exactly, or an angle off the
+    /// globe. A ref in lower case is read, and none is north or east.
+    #[test]
+    fn a_gps_directory_without_a_fix_is_no_place() {
+        let fix = gps_directory(at(10.0, 20.0, None));
+        let void = ::rawler::exif::ExifGPS {
+            gps_status: Some("V".into()),
+            ..fix.clone()
+        };
+        assert_eq!(super::gps_of(&void), None);
+        assert!(
+            super::gps_of(&::rawler::exif::ExifGPS {
+                gps_status: Some("A".into()),
+                ..fix.clone()
+            })
+            .is_some()
+        );
+        let half = ::rawler::exif::ExifGPS {
+            gps_longitude: None,
+            ..fix.clone()
+        };
+        assert_eq!(super::gps_of(&half), None);
+        assert_eq!(super::gps_of(&gps_directory(at(0.0, 0.0, Some(5.0)))), None);
+        assert_eq!(super::gps_of(&::rawler::exif::ExifGPS::default()), None);
+        let off = ::rawler::exif::ExifGPS {
+            gps_longitude: Some([
+                Rational::new(200, 1),
+                Rational::new(0, 1),
+                Rational::new(0, 1),
+            ]),
+            ..fix.clone()
+        };
+        assert_eq!(super::gps_of(&off), None);
+        let unsided = ::rawler::exif::ExifGPS {
+            gps_latitude_ref: None,
+            gps_longitude_ref: Some("w".into()),
+            ..fix
+        };
+        let p = super::gps_of(&unsided).unwrap();
+        assert_eq!((p.latitude(), p.longitude()), (10.0, -20.0));
+    }
+
     /// Text given for a right: trimmed, its control characters spaces,
     /// cut on a character at the cap, and nothing for blank.
     #[test]
@@ -2060,8 +2634,102 @@ mod tests {
         assert!(!xmp(&theirs, None).contains("dc"));
     }
 
+    /// The place an export's GPS directory gives, read as an index reads
+    /// a file's.
+    fn gps_in(root: &IFD) -> Option<Position> {
+        ::rawler::exif::Exif::new(root)
+            .ok()?
+            .gps
+            .as_ref()
+            .and_then(super::gps_of)
+    }
+
+    fn near(a: Option<Position>, b: Position) -> bool {
+        a.is_some_and(|a| {
+            (a.latitude() - b.latitude()).abs() < 2e-7
+                && (a.longitude() - b.longitude()).abs() < 2e-7
+                && a.altitude() == b.altitude()
+        })
+    }
+
+    /// A position the tests know is on the globe.
+    fn at(lat: f64, lon: f64, alt: Option<f64>) -> Position {
+        Position::new(lat, lon, alt).unwrap()
+    }
+
+    /// The test metadata with a camera's GPS directory at `camera`.
+    fn metadata_at(camera: Position) -> RawMetadata {
+        let mut m = metadata();
+        m.exif.gps = Some(gps_directory(camera));
+        m
+    }
+
+    /// A position the user set goes into the export's GPS directory over
+    /// the camera's, from the source's tags and from the rights alone;
+    /// unset, the camera's stands. It is the EXIF's alone: no packet is
+    /// made for it.
+    #[test]
+    fn a_position_set_is_written_over_the_cameras_gps() {
+        let camera = at(10.0, 20.0, None);
+        let ours = at(50.829612, -0.857104, Some(3.2));
+        let m = metadata_at(camera);
+        let placed = Rights::default().with_position(Some(ours));
+        let (root, _) = read(
+            &payload(&Provenance {
+                rights: &placed,
+                ..provenance(&m, None)
+            })
+            .unwrap(),
+        );
+        assert!(near(gps_in(&root), ours), "{:?}", gps_in(&root));
+        let (root, _) = read(&payload(&provenance(&m, None)).unwrap());
+        assert!(near(gps_in(&root), camera), "the camera's stands");
+
+        let bytes = rights_payload(&placed).unwrap().expect("a payload");
+        let reader = GenericTiffReader::new_with_buffer(&bytes, 0, 0, None).unwrap();
+        assert!(near(gps_in(reader.root_ifd()), ours));
+        assert!(rights_xmp(&placed).is_none());
+        let mut file = Cursor::new(Vec::new());
+        write_rgb16_tiff_tagged(&mut file, 2, 2, &[0u16; 12], None, Tags::Rights(&placed)).unwrap();
+        let bytes = file.into_inner();
+        let reader = GenericTiffReader::new_with_buffer(&bytes, 0, 0, None).unwrap();
+        assert!(near(gps_in(reader.root_ifd()), ours));
+        // The settings' rights under a frame's position keep it.
+        let over = placed.clone().over(&Rights::new("Jo", ""));
+        assert_eq!(over.position, Some(ours));
+        assert_eq!(Rights::new("Jo", "").over(&placed).position, Some(ours));
+    }
+
+    /// A position withheld leaves the camera's GPS directory out of the
+    /// export, and with nothing else said it is nothing to write; a
+    /// frame's withheld word stands over rights beneath it.
+    #[test]
+    fn a_position_withheld_leaves_the_cameras_gps_out() {
+        let camera = at(10.0, 20.0, None);
+        let m = metadata_at(camera);
+        let withheld = Rights::default().with_position_withheld();
+        let (root, _) = read(
+            &payload(&Provenance {
+                rights: &withheld,
+                ..provenance(&m, None)
+            })
+            .unwrap(),
+        );
+        assert_eq!(gps_in(&root), None);
+        assert!(withheld.is_empty(), "nothing of its own to write");
+        assert!(rights_payload(&withheld).unwrap().is_none());
+        assert!(rights_xmp(&withheld).is_none());
+        // Over the settings' rights it stands; a place set takes it off.
+        let over = withheld.clone().over(&Rights::new("Jo", ""));
+        assert!(over.position_withheld && over.position.is_none());
+        let ours = at(1.0, 2.0, None);
+        let set = withheld.with_position(Some(ours));
+        assert!(!set.position_withheld);
+        assert_eq!(set.position, Some(ours));
+    }
+
     /// With nothing else to carry, the rights alone: the two tags in
-    /// the root, no EXIF directory, a packet of `dc:` alone; nothing
+    /// the root beside the resolution, no EXIF directory, a packet of `dc:` alone; nothing
     /// at all when none is said.
     #[test]
     fn the_rights_alone() {
@@ -2074,7 +2742,15 @@ mod tests {
             Some("Zoë Ångström; Jo Doe")
         );
         assert!(root.get_entry(ExifTag::Copyright).is_some());
-        assert_eq!(root.entries().len(), 2, "{root:?}");
+        // And the export's resolution, which every EXIF says.
+        for tag in [
+            ExifTag::XResolution,
+            ExifTag::YResolution,
+            ExifTag::ResolutionUnit,
+        ] {
+            assert!(root.get_entry(tag).is_some(), "{tag:?}");
+        }
+        assert_eq!(root.entries().len(), 5, "{root:?}");
         let p = rights_xmp(&r).unwrap();
         assert!(p.contains("<rdf:li>Jo Doe</rdf:li>") && !p.contains("greycard"));
         assert!(rights_payload(&NO_RIGHTS).unwrap().is_none());
@@ -2444,6 +3120,57 @@ mod tests {
         assert!(!packet.contains("photoshop") && !packet.contains("xmlns:xmp="));
     }
 
+    /// Keyword paths go into the XMP as Lightroom's
+    /// `lr:hierarchicalSubject`, escaped, its namespace bound once, in
+    /// both packets; never into the EXIF; and with no paths, none.
+    #[test]
+    fn keyword_paths_go_into_the_xmp_alone() {
+        let r = framed()
+            .with_keywords(["Places", "Fish & <chips>"])
+            .with_hierarchy(["Places|Fish & <chips>", " ", "places|fish & <chips>"]);
+        assert_eq!(r.hierarchy, ["Places|Fish & <chips>"]);
+        for packet in packets(&r) {
+            let doc = roxmltree::Document::parse(&packet).unwrap();
+            let paths: Vec<&str> = doc
+                .descendants()
+                .filter(|n| {
+                    n.tag_name().namespace() == Some(LIGHTROOM)
+                        && n.tag_name().name() == "hierarchicalSubject"
+                })
+                .flat_map(|n| n.descendants().filter(|l| l.has_tag_name("li")))
+                .filter_map(|l| l.text())
+                .collect();
+            assert_eq!(paths, ["Places|Fish & <chips>"], "{packet}");
+            assert_eq!(packet.matches("xmlns:lr=").count(), 1, "{packet}");
+        }
+        assert_eq!(r.in_exif().hierarchy, Vec::<String>::new());
+        // A path whose word the caps cut, or left off, goes too: the
+        // paths never say a word `dc:subject` does not.
+        let long = "x".repeat(KEYWORD_MAX + 10);
+        let path = format!("Places|{long}");
+        let capped = Rights::default()
+            .with_keywords(["Places", long.as_str(), "Sea"])
+            .with_hierarchy([path.as_str(), "Places|Skye", "PLACES|sea"]);
+        assert_eq!(capped.keywords.len(), 3);
+        assert_eq!(capped.hierarchy, ["PLACES|sea"]);
+        // The paths go with the keywords they belong to.
+        let under = Rights::default()
+            .with_keywords(["A", "B"])
+            .with_hierarchy(["A|B"]);
+        assert_eq!(Rights::default().over(&under).hierarchy, ["A|B"]);
+        // A part with a `|` of its own is the word whole, spaced or not.
+        let bars = Rights::default()
+            .with_keywords(["Music", "A|B", "X | Y"])
+            .with_hierarchy(["Music|A|B", "Music|X | Y", "Music|A|C"]);
+        assert_eq!(bars.hierarchy, ["Music|A|B", "Music|X | Y"]);
+        let own = Rights::default().with_keywords(["Sea"]);
+        assert!(own.over(&under).hierarchy.is_empty());
+        for packet in packets(&framed().with_keywords(["Sea"])) {
+            assert!(!packet.contains("hierarchicalSubject"), "{packet}");
+            assert!(!packet.contains("xmlns:lr"), "{packet}");
+        }
+    }
+
     /// No keywords, or only blank ones, write exactly what was written
     /// before exports carried keywords: no `dc:subject`, no
     /// `XPKeywords`, and every byte the same.
@@ -2544,5 +3271,263 @@ mod tests {
         };
         let packet = xmp(&p, Some(JPEG_PACKET_LIMIT));
         assert!(packet.len() <= JPEG_PACKET_LIMIT, "{}", packet.len());
+    }
+
+    /// Degrees from EXIF's three rationals and a hemisphere.
+    fn degrees(dms: &[Rational; 3], negative: bool) -> f64 {
+        let v: f64 = dms
+            .iter()
+            .zip([1.0, 60.0, 3600.0])
+            .map(|(r, per)| f64::from(r.n) / f64::from(r.d) / per)
+            .sum();
+        if negative { -v } else { v }
+    }
+
+    /// The GPS directory a payload carries, read back as rawler reads
+    /// a raw's.
+    fn gps_of(bytes: &[u8]) -> Option<::rawler::exif::ExifGPS> {
+        let reader = GenericTiffReader::new_with_buffer(bytes, 0, 0, None).unwrap();
+        Exif::new(reader.root_ifd()).unwrap().gps
+    }
+
+    /// XMP's two coordinate forms, every hemisphere, the altitude as a
+    /// rational above and below sea level, read to the centimeter.
+    #[test]
+    fn a_sidecar_position_reads_in_both_forms_and_every_hemisphere() {
+        let near = |a: f64, b: f64| (a - b).abs() < 1e-7;
+        let p = Position::from_xmp(Some("48,51.5N"), Some("2,17,40.2E"), None, None).unwrap();
+        assert!(near(p.latitude(), 48.0 + 51.5 / 60.0), "{p:?}");
+        assert!(near(p.longitude(), 2.0 + 17.0 / 60.0 + 40.2 / 3600.0));
+        assert_eq!(p.altitude(), None);
+        let p = Position::from_xmp(
+            Some(" 33,52.1234S "),
+            Some("151,12,30W"),
+            Some("1234/10"),
+            Some("1"),
+        )
+        .unwrap();
+        assert!(near(p.latitude(), -(33.0 + 52.1234 / 60.0)));
+        assert!(near(p.longitude(), -(151.0 + 12.5 / 60.0)));
+        assert_eq!(p.altitude(), Some(-123.4));
+        let p = Position::from_xmp(Some("0,0n"), Some("180,0e"), Some("8848"), Some("0")).unwrap();
+        assert_eq!(
+            (p.latitude(), p.longitude(), p.altitude()),
+            (0.0, 180.0, Some(8848.0))
+        );
+        // No ref is above sea level.
+        let p = Position::from_xmp(Some("1,0N"), Some("1,0E"), Some("5/2"), None).unwrap();
+        assert_eq!(p.altitude(), Some(2.5));
+    }
+
+    /// What will not read is no position: a coordinate missing, out of
+    /// range, malformed, or in the other axis' hemisphere. A bad
+    /// altitude is left off and the rest kept.
+    #[test]
+    fn a_bad_sidecar_position_is_none() {
+        let of = |lat: Option<&str>, lon: Option<&str>| Position::from_xmp(lat, lon, None, None);
+        assert_eq!(of(Some("48,51.5N"), None), None, "no longitude");
+        assert_eq!(of(None, Some("2,17E")), None, "no latitude");
+        for bad in [
+            "",
+            "N",
+            "48N",
+            "48,51.5",
+            "48,51.5X",
+            "48,51.5E",
+            "91,0N",
+            "90,0.1N",
+            "48,60N",
+            "48,30,60N",
+            "48,30.5,10N",
+            "48.5,30N",
+            "-48,30N",
+            "48,-30N",
+            "48,3e1N",
+            "48,inf N",
+            "48,NaNN",
+            "48, 30N",
+            "48,,30N",
+            "48,30,N",
+            "48,1.2.3N",
+            "48,30,10,5N",
+            "４８,30N",
+        ] {
+            assert_eq!(of(Some(bad), Some("2,17E")), None, "latitude {bad:?}");
+        }
+        for bad in ["181,0E", "180,0.5W", "2,17N", "2,17S", "2,17"] {
+            assert_eq!(of(Some("48,51.5N"), Some(bad)), None, "longitude {bad:?}");
+        }
+        for (alt, alt_ref) in [
+            ("1/0", None),
+            ("-5", None),
+            ("1.5/2", None),
+            ("abc", None),
+            ("100001", None),
+            ("12001", Some("1")),
+            ("10", Some("2")),
+            ("NaN", None),
+            ("inf", None),
+        ] {
+            let p = Position::from_xmp(Some("48,51.5N"), Some("2,17E"), Some(alt), alt_ref)
+                .unwrap_or_else(|| panic!("{alt:?} costs the position"));
+            assert_eq!(p.altitude(), None, "{alt:?} {alt_ref:?}");
+        }
+        assert_eq!(Position::new(f64::NAN, 0.0, None), None);
+        assert_eq!(Position::new(0.0, f64::INFINITY, None), None);
+    }
+
+    /// The sidecar's position over the camera's: the whole GPS
+    /// directory is the sidecar's, the camera's time and heading gone
+    /// with its fix; with none, the camera's as it was.
+    #[test]
+    fn a_sidecar_position_stands_in_for_the_cameras() {
+        let mut m = metadata();
+        m.exif.gps = Some(::rawler::exif::ExifGPS {
+            gps_latitude_ref: Some("N".into()),
+            gps_latitude: Some([
+                Rational::new(10, 1),
+                Rational::new(0, 1),
+                Rational::new(0, 1),
+            ]),
+            gps_longitude_ref: Some("E".into()),
+            gps_longitude: Some([
+                Rational::new(20, 1),
+                Rational::new(0, 1),
+                Rational::new(0, 1),
+            ]),
+            gps_timestamp: Some([
+                Rational::new(12, 1),
+                Rational::new(0, 1),
+                Rational::new(0, 1),
+            ]),
+            gps_img_direction: Some(Rational::new(90, 1)),
+            ..Default::default()
+        });
+        let camera = gps_of(&payload(&provenance(&m, None)).unwrap()).expect("the camera's");
+        assert_eq!(camera.gps_latitude.unwrap()[0].n, 10);
+        assert!(camera.gps_timestamp.is_some());
+
+        let rights =
+            Rights::default().with_position(Position::new(-33.8568, 151.2153, Some(-3.25)));
+        let p = Provenance {
+            rights: &rights,
+            ..provenance(&m, None)
+        };
+        let gps = gps_of(&payload(&p).unwrap()).expect("a GPS directory");
+        let south = gps.gps_latitude_ref.as_deref() == Some("S");
+        let west = gps.gps_longitude_ref.as_deref() == Some("W");
+        assert!((degrees(&gps.gps_latitude.unwrap(), south) + 33.8568).abs() < 1e-6);
+        assert!((degrees(&gps.gps_longitude.unwrap(), west) - 151.2153).abs() < 1e-6);
+        assert!(south && !west, "{gps:?}");
+        assert_eq!(gps.gps_altitude_ref, Some(1));
+        let alt = gps.gps_altitude.unwrap();
+        assert_eq!(f64::from(alt.n) / f64::from(alt.d), 3.25);
+        assert_eq!(gps.gps_version_id, Some([2, 3, 0, 0]));
+        assert_eq!(
+            gps.gps_timestamp, None,
+            "the camera's time went with its fix"
+        );
+        assert_eq!(gps.gps_img_direction, None);
+
+        // The 16-bit TIFF the same.
+        let mut file = Cursor::new(Vec::new());
+        write_rgb16_tiff(&mut file, 2, 2, &[0u16; 12], None, Some(&p)).unwrap();
+        let gps = gps_of(&file.into_inner()).expect("a GPS directory in the TIFF");
+        assert!((degrees(&gps.gps_latitude.unwrap(), true) + 33.8568).abs() < 1e-6);
+    }
+
+    /// With no source's tags, a position alone still makes an EXIF, and
+    /// a TIFF of the rights carries it.
+    #[test]
+    fn a_sidecar_position_alone_makes_an_exif() {
+        let rights = Rights::default().with_position(Position::new(60.3913, 5.3221, None));
+        let bytes = rights_payload(&rights).unwrap().expect("a payload");
+        let gps = gps_of(&bytes).expect("a GPS directory");
+        assert!((degrees(&gps.gps_latitude.unwrap(), false) - 60.3913).abs() < 1e-6);
+        assert!((degrees(&gps.gps_longitude.unwrap(), false) - 5.3221).abs() < 1e-6);
+        assert_eq!(gps.gps_altitude, None);
+        let mut file = Cursor::new(Vec::new());
+        write_rgb8_tiff_tagged(&mut file, 2, 2, &[0u8; 12], None, Tags::Rights(&rights)).unwrap();
+        assert!(gps_of(&file.into_inner()).is_some());
+        // The position is the EXIF's alone: no packet of it by itself.
+        assert_eq!(rights_xmp(&rights), None);
+        let titled = Rights {
+            title: Some("Dusk".into()),
+            ..rights.clone()
+        };
+        assert!(rights_xmp(&titled).is_some_and(|p| p.contains("Dusk")));
+        // Seconds never reach 60, however close the degree.
+        let [_, _, s] = dms(9_999_999);
+        assert!(f64::from(s.n) / f64::from(s.d) < 60.0);
+    }
+
+    /// A sidecar position that copies the camera's, as Lightroom's and
+    /// darktable's writers do, keeps the camera's directory whole: its
+    /// time, heading, datum, and altitude. A millionth of a degree off
+    /// is the same place; a thousandth is not.
+    #[test]
+    fn a_sidecar_position_that_is_the_cameras_keeps_the_cameras_directory() {
+        let mut m = metadata();
+        let dms = |d: u32, m: u32, s100: u32| {
+            [
+                Rational::new(d, 1),
+                Rational::new(m, 1),
+                Rational::new(s100, 100),
+            ]
+        };
+        let camera = ::rawler::exif::ExifGPS {
+            gps_latitude_ref: Some("S".into()),
+            gps_latitude: Some(dms(33, 51, 2448)),
+            gps_longitude_ref: Some("E".into()),
+            gps_longitude: Some(dms(151, 12, 5508)),
+            gps_altitude_ref: Some(0),
+            gps_altitude: Some(Rational::new(42, 1)),
+            gps_timestamp: Some(dms(12, 0, 0)),
+            gps_img_direction: Some(Rational::new(90, 1)),
+            gps_map_datum: Some("WGS-84".into()),
+            gps_date_stamp: Some("2026:09:01".into()),
+            ..Default::default()
+        };
+        m.exif.gps = Some(camera.clone());
+        let lat = -(33.0 + 51.0 / 60.0 + 24.48 / 3600.0);
+        let lon = 151.0 + 12.0 / 60.0 + 55.08 / 3600.0;
+        let written = |p: Option<Position>| {
+            let rights = Rights::default().with_position(p);
+            let bytes = payload(&Provenance {
+                rights: &rights,
+                ..provenance(&m, None)
+            })
+            .unwrap();
+            gps_of(&bytes).expect("a GPS directory")
+        };
+        let kept = written(Position::new(lat + 4e-7, lon - 4e-7, Some(-1.0)));
+        assert_eq!(kept.gps_timestamp, camera.gps_timestamp);
+        assert_eq!(kept.gps_img_direction, camera.gps_img_direction);
+        assert_eq!(kept.gps_map_datum, camera.gps_map_datum);
+        assert_eq!(kept.gps_date_stamp, camera.gps_date_stamp);
+        assert_eq!(kept.gps_latitude, camera.gps_latitude);
+        assert_eq!(
+            kept.gps_altitude, camera.gps_altitude,
+            "the camera's altitude"
+        );
+        assert_eq!(kept.gps_altitude_ref, Some(0));
+
+        let moved = written(Position::new(lat + 1e-3, lon, None));
+        assert_eq!(moved.gps_timestamp, None);
+        assert_eq!(moved.gps_map_datum, None);
+        assert_eq!(moved.gps_altitude, None);
+        assert!((degrees(&moved.gps_latitude.unwrap(), true) - (lat + 1e-3)).abs() < 1e-6);
+    }
+
+    /// A coordinate longer than any real one is refused before it is
+    /// split: a sidecar's attribute of a million commas costs nothing.
+    #[test]
+    fn a_long_coordinate_is_refused_unread() {
+        let commas = format!("{}N", ",".repeat(1_000_000));
+        assert_eq!(coordinate(&commas, ['N', 'S'], 90.0), None);
+        let padded = format!("48,{}1N", "0".repeat(COORDINATE_MAX));
+        assert_eq!(coordinate(&padded, ['N', 'S'], 90.0), None);
+        // A long but real one still reads.
+        assert!(coordinate("48,30,10.123456789012345N", ['N', 'S'], 90.0).is_some());
     }
 }

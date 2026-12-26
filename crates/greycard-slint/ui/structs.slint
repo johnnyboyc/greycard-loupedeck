@@ -74,6 +74,12 @@ export struct CarryRow {
     col: int,
     line: int,
     sub: int,
+    /// For the heading of a section with parts, the lines its card
+    /// takes: the section's own and one more, half above its rows and
+    /// half below. None for a section that is one check and no card.
+    span: int,
+    /// On a card, and so half a line below its line's top.
+    card: bool,
 }
 
 /// A row of the PRESETS list (`panel::preset_list`): a section's
@@ -156,8 +162,26 @@ export struct ScopeMark {
     channel: int,
 }
 
+export struct RgbReadout {
+    id: int,
+    x: float,
+    y: float,
+    red: string,
+    green: string,
+    blue: string,
+    luma: string,
+    luma-only: bool,
+}
+
 export struct Thumb {
     name: string,
+    /// The name as its caption shows it: without its extension, which
+    /// `kind` says. "X.y.NEF" is "X.y".
+    stem: string,
+    /// The file's kind, from its extension, in capitals ("NEF"), with
+    /// those of the camera's JPEG beside a raw ("NEF + JPG"). Empty for
+    /// a name with no extension.
+    kind: string,
     image: image,
     /// The lightbox's picture of the frame, the size of its tile: the
     /// picture of its edit, or the camera's for a frame with none.
@@ -189,10 +213,15 @@ export struct Thumb {
     /// owns what they mean; see `greycard_library::develop_marks`.
     edited: bool,
     exported: bool,
-    /// The picture is in a collection: a third mark beside those two.
+    /// The edit crops the picture or turns it off level: a crop mark
+    /// beside the edit's.
+    cropped: bool,
+    /// The edit runs the learned denoiser: sparkles beside them.
+    denoised: bool,
+    /// The picture is in a collection: a mark beside those.
     collected: bool,
     /// The camera's JPEG of the frame is beside its raw, and goes where
-    /// it goes: a fourth mark. Only on the file's own cell.
+    /// it goes, as `kind` says. Only on the file's own cell.
     paired: bool,
     /// The picture is behind the frame's edit: from a change to the
     /// edit until the picture made from it shows (`behind`), or its
@@ -217,8 +246,8 @@ export struct Thumb {
     stack-place: int,
     stack-open: bool,
     /// In the export queue's view while it runs: the frame's export is
-    /// written (the exported mark), or it is the one being written (the
-    /// status plate's running bar, on the tile).
+    /// written, which the cell does not draw, or it is the one being
+    /// written (the status plate's running bar, on the tile).
     queue-done: bool,
     queue-busy: bool,
 }
@@ -298,8 +327,9 @@ export struct MaskPick {
 }
 
 /// One frame of the culling loupe's compare view: its box on the
-/// view, logical pixels, its name, whether it is the selection, and
-/// its stars, flag and label as `Thumb` has them, for its badge.
+/// view, logical pixels, its name, whether it is the selection,
+/// whether it is the one kept on the left while the arrows go by, and
+/// its stars, flag, and label as `Thumb` has them, for its badge.
 export struct CompareTile {
     x: float,
     y: float,
@@ -307,6 +337,7 @@ export struct CompareTile {
     h: float,
     name: string,
     on: bool,
+    kept: bool,
     rating: int,
     flag: int,
     label: int,
@@ -318,10 +349,20 @@ export struct Panes {
     left: bool,
     right: bool,
     strip: bool,
+    top: bool,
+    modules: bool,
+    tools: bool,
 }
 
 /// What Tab leaves: the panes put away, and what it will bring back.
 export struct TabPanes {
+    hidden: Panes,
+    kept: Panes,
+}
+
+/// One workspace's saved pane layout: which panes are hidden, and what
+/// Tab will bring back.
+export struct WorkspaceLayout {
     hidden: Panes,
     kept: Panes,
 }
@@ -339,10 +380,38 @@ export struct FilterChip {
     code: int,
 }
 
-/// A keyword on the selection, in the METADATA section: the word, and
+/// One frame on the Geotag from GPX sheet: its name, its capture time,
+/// what a geotag would do to it, in words, and whether it is left as it
+/// is, off the track or with no time to match by; whether Geotag writes
+/// its position (`will`), and whether it was left out by hand (`left`):
+/// a click on the line of either turns it to the other; and whether
+/// Geotag moves a position it had further than a street's width
+/// (`far`), its line in red.
+export struct GeotagRow {
+    name: string,
+    time: string,
+    said: string,
+    off: bool,
+    will: bool,
+    left: bool,
+    far: bool,
+}
+
+/// Single item in the filmstrip filter pill summary.
+/// `kind` is "pick", "unflagged", "reject", "stars" (`value`+), "stars-exact",
+/// "no-label", "label" (label code in `value`), "text", "facets", "dot", or "more".
+export struct FilterMark {
+    kind: string,
+    value: int,
+}
+
+/// A keyword on the selection, in the METADATA section: the word as
+/// the meta keeps it (what taking it off or spreading it sends), the
+/// word as it is shown (`meta::shown`, a `\/` read as a slash), and
 /// whether every frame chosen carries it (one on only some is dimmed).
 export struct KeywordChip {
     word: string,
+    shown: string,
     all: bool,
 }
 
@@ -379,6 +448,11 @@ export struct FacetChip {
     on: bool,
     /// Held out: the frames it names are hidden.
     out: bool,
+    /// Its level in a column of nested rows (the Date's year, month,
+    /// day: 0, 1, 2), and whether it has rows under it and shows them.
+    depth: int,
+    expandable: bool,
+    expanded: bool,
 }
 
 /// The filter bar's Sort menu, as the view's choice has it: Rust owns
@@ -498,24 +572,10 @@ export struct FacetRow {
     name: string,
     code: int,
     chips: [FacetChip],
+    /// Its values nest (the Date's): each row leaves room for the
+    /// triangle that opens it.
+    tree: bool,
     inert: bool,
-}
-
-/// A number facet as the CULLING section's range (ISO, the focal
-/// length): its caption and code as a `FacetRow`'s, the folder's
-/// values in order as shown ("24 mm") and as a term writes them
-/// ("24"), the longest of them as shown, for the width its numbers
-/// keep, the ends shown by their place among them, and whether a term
-/// on the field is typed. No values, no row.
-export struct FacetRange {
-    name: string,
-    code: int,
-    values: [string],
-    keys: [string],
-    widest: string,
-    low: int,
-    high: int,
-    on: bool,
 }
 
 /// One row of the history, newest first: a state, named for what it
@@ -540,10 +600,12 @@ export struct SectionResets {
     white-balance: bool,
     camera: bool,
     light: bool,
+    film: bool,
     color: bool,
     curves: bool,
     mixer: bool,
     black-and-white: bool,
+    negative: bool,
     grading: bool,
     tint: bool,
     detail: bool,
@@ -553,6 +615,10 @@ export struct SectionResets {
     output-sharpen: bool,
     vignette: bool,
     grain: bool,
+    bloom: bool,
+    halation: bool,
+    diffusion: bool,
+    lens-blur: bool,
     demosaic: bool,
     crop: bool,
     rotate: bool,
@@ -560,11 +626,21 @@ export struct SectionResets {
 }
 
 /// One group on the camera match sheet: its look's name, the line that
-/// says what the fit will do with it, and whether it is checked.
+/// says what the fit will do with it, whether it is checked, and
+/// optional custom naming state for new (unfitted) camera recipes.
 export struct MatchGroup {
     name: string,
     text: string,
     checked: bool,
+    /// True for a new (unfitted) camera recipe group that can be given
+    /// a custom look name before its first fit.
+    can-name: bool,
+    /// User-typed custom name for this recipe (empty = default name).
+    custom-name: string,
+    /// Validation or collision refusal for `custom-name` (empty = valid).
+    name-error: string,
+    /// Whether the inline name input is open on this row.
+    editing-name: bool,
 }
 
 /// One row of the LOOK section's list: a group's heading (a body, or
@@ -608,6 +684,23 @@ export struct ProfileRow {
     indented: bool,
 }
 
+/// One job of the jobs list: its name, the line under it, how far it
+/// has got (0 to 1, or -1 when it cannot say), where it stands
+/// ("running", "stopping", "done", "failed", "stopped"), and what its
+/// row offers.
+export struct JobRow {
+    id: int,
+    name: string,
+    line: string,
+    progress: float,
+    phase: string,
+    can-stop: bool,
+    /// Queued behind another and not begun.
+    waiting: bool,
+    /// Ended failed: it stays until its × takes it off.
+    can-dismiss: bool,
+}
+
 /// One set of the export queue as the export sheet lists it: the
 /// preset it was queued under (the format when none), its frames, and
 /// where it goes; `running` while it is the set the queue is on.
@@ -616,4 +709,71 @@ export struct QueueRow {
     frames: string,
     folder: string,
     running: bool,
+}
+
+/// One figure of a `Tally`: what a job holds or would do, as a number
+/// or a word over its name ("5" over "Frames", "218.6 MB" over "Size").
+export struct Fact {
+    value: string,
+    label: string,
+    /// Said, and not the news: dimmed.
+    quiet: bool,
+    /// Something is wrong with it: in the warning red.
+    warn: bool,
+}
+
+/// What a naming pattern makes of one file, for a `NamePreview`: the
+/// name the file has, the folder it goes to (ending in its separator;
+/// empty when the place is not said), and the name it is given.
+export struct Renamed {
+    from: string,
+    folder: string,
+    name: string,
+}
+
+/// A preset that came in without some of its settings, for the import's
+/// report: the preset as the list of whole ones names it, and what of
+/// it greycard does not support, a bullet a line.
+export struct PartLine {
+    text: string,
+    left: string,
+}
+
+/// A file and where it is, for a sheet's list of files: the name and
+/// the path, each set in the paths' face.
+export struct PathLine {
+    name: string,
+    path: string,
+}
+
+/// A run of a `NamedLine`: words, or a file's name set on its plate.
+export struct TextRun {
+    text: string,
+    name: bool,
+    /// A space stood before it in the sentence.
+    gap: bool,
+}
+
+/// One entry in the left module strip or right tool strip.
+export struct SidebarEntry {
+    id: string,
+    name: string,
+    key: string,
+    icon: image,
+}
+
+/// Row data for the top bar's Export menu (quick export or saved preset).
+export struct ExportMenuRow {
+    id: string,
+    name: string,
+    detail: string,
+    place: string,
+}
+
+/// An entry of a section header's + menu: its words, the key the
+/// section's callback is given, and whether it can be chosen now.
+export struct SectionAdd {
+    text: string,
+    key: string,
+    enabled: bool,
 }

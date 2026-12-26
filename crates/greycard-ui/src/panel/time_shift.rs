@@ -19,7 +19,7 @@
 //! then minutes then hours, so `5:00` is five minutes.
 
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
@@ -187,6 +187,46 @@ pub(crate) fn camera_time(st: &mut State, file: usize) -> Option<String> {
     camera_time_read(st, file, true)
 }
 
+/// [`camera_time`] as far as the window has read it or the index has
+/// it, the file itself never read: for a caller that reads the files
+/// it lacks off the window's thread, and [`seed`]s what it finds.
+pub(crate) fn camera_time_known(st: &mut State, file: usize) -> Option<String> {
+    camera_time_read(st, file, false)
+}
+
+/// Drop cached capture times for files changed on disk and refresh the
+/// info line if the current frame is among them.
+pub(crate) fn forget_changed(st: &mut State, app: &App, changed_files: &[PathBuf]) {
+    if changed_files.is_empty() {
+        return;
+    }
+    if !st.sheets.time_shift.times.is_empty() {
+        let keys: Vec<&Path> = st
+            .sheets
+            .time_shift
+            .times
+            .keys()
+            .map(PathBuf::as_path)
+            .collect();
+        let hit = crate::roots::changed_among(st, changed_files, keys.iter().copied());
+        let drop_keys: Vec<PathBuf> = keys
+            .into_iter()
+            .zip(hit)
+            .filter(|&(_, hit)| hit)
+            .map(|(path, _)| path.to_path_buf())
+            .collect();
+        for path in drop_keys {
+            st.sheets.time_shift.times.remove(&path);
+        }
+    }
+    let current_changed = st.current.and_then(|c| st.path_at(c)).is_some_and(|p| {
+        crate::roots::changed_among(st, changed_files, std::iter::once(p.as_path()))[0]
+    });
+    if current_changed {
+        show_shot_time(st, app);
+    }
+}
+
 /// [`camera_time`] as far as the window has read it already, with
 /// nothing read now.
 pub(crate) fn camera_time_kept(st: &State, file: usize) -> Option<String> {
@@ -241,16 +281,60 @@ pub(crate) fn time_words(st: &mut State, file: usize) -> String {
     }
 }
 
-/// The panel's capture-time line for the frame on screen.
+/// Format a capture timestamp for the Info card header ("Jul 25, 10:08"
+/// for "2026-07-25 10:08:05", with `*` when shifted), returning `time`
+/// unchanged if it does not match.
+pub(crate) fn short_when(time: &str, shifted: bool) -> String {
+    let month = time.get(5..7).and_then(|m| m.parse::<u8>().ok());
+    let day = time.get(8..10).and_then(|d| d.parse::<u8>().ok());
+    let clock = time.get(11..16);
+    let (Some(month), Some(day), Some(clock)) = (month, day, clock) else {
+        return time.to_string();
+    };
+    // A month's short name, for the short time on Info's card
+    let month = match month {
+        1 => tr!("short month" => "Jan"),
+        2 => tr!("short month" => "Feb"),
+        3 => tr!("short month" => "Mar"),
+        4 => tr!("short month" => "Apr"),
+        5 => tr!("short month" => "May"),
+        6 => tr!("short month" => "Jun"),
+        7 => tr!("short month" => "Jul"),
+        8 => tr!("short month" => "Aug"),
+        9 => tr!("short month" => "Sep"),
+        10 => tr!("short month" => "Oct"),
+        11 => tr!("short month" => "Nov"),
+        12 => tr!("short month" => "Dec"),
+        _ => return time.to_string(),
+    };
+    // Info's card, first line: when the frame was taken, short; the
+    // order of month, day, and clock may be changed for the language
+    let when = tr!(
+        "{month} {day}, {clock}",
+        month = month,
+        day = day,
+        clock = clock
+    );
+    if shifted { format!("{when}*") } else { when }
+}
+
+/// The panel's capture-time line for the frame on screen, whole and
+/// short.
 pub(crate) fn show_shot_time(st: &mut State, app: &App) {
-    let words = match st.current {
-        Some(c) => {
-            let file = st.file_of(c);
-            time_words(st, file)
+    let (words, short) = match st.current.and_then(|c| st.file_at(c)) {
+        Some(file) => {
+            let words = time_words(st, file);
+            let shifted = st
+                .sidecars
+                .get(file)
+                .is_some_and(|s| s.meta.time_shift != 0);
+            let short = short_when(&words, shifted);
+            (words, short)
         }
-        None => String::new(),
+        None => (String::new(), String::new()),
     };
     app.set_shot_time(words.into());
+    app.set_shot_when(short.into());
 }
 
 /// The selection's shift was just written (`set_meta`, or culling's
@@ -551,7 +635,7 @@ mod tests {
     /// The sheet over two chosen frames in culling, one shifted a
     /// minute already: Apply moves both by the difference typed, the
     /// word over the picture says so, the selection stays where it is
-    /// with the CULLING section's move-on switch on, and culling's undo
+    /// with the Move on switch on, and culling's undo
     /// and redo take the shift back and make it again. Clear shift takes
     /// both back to the camera's time; Cancel does nothing; a rating
     /// key after it still moves on.
@@ -608,12 +692,12 @@ mod tests {
         assert!(!app.get_time_shift_open());
         assert_eq!(shifts(&state.borrow()), [0, 300, 360, 0]);
         assert_eq!(state.borrow().current, Some(1), "no move on for a shift");
-        assert_eq!(app.get_notice(), "Capture time +5:00");
+        assert_eq!(crate::testing::toast(&app), "Capture time +5:00");
 
         // Culling's undo, both frames back; its redo, both again.
         app.invoke_undo();
         assert_eq!(shifts(&state.borrow()), [0, 0, 60, 0]);
-        assert_eq!(app.get_notice(), "Undone");
+        assert_eq!(crate::testing::toast(&app), "Undone");
         app.invoke_redo();
         assert_eq!(shifts(&state.borrow()), [0, 300, 360, 0]);
 
@@ -622,7 +706,10 @@ mod tests {
         app.invoke_time_shift_answered(2);
         assert!(!app.get_time_shift_open());
         assert_eq!(shifts(&state.borrow()), [0, 0, 0, 0]);
-        assert_eq!(app.get_notice(), "Capture time as the camera set it");
+        assert_eq!(
+            crate::testing::toast(&app),
+            "Capture time as the camera set it"
+        );
         // Cancel: nothing.
         app.invoke_time_shift_asked();
         assert!(!app.get_time_shift_can_clear(), "nothing shifted now");
@@ -724,6 +811,7 @@ mod tests {
         st.sidecars[0].meta.set_time_shift(300);
         show_shot_time(&mut st, &app);
         assert_eq!(app.get_shot_time(), "2026-05-01 10:05:00 (shifted +5:00)");
+        assert_eq!(app.get_shot_when(), "May 1, 10:05*");
     }
 
     fn asked(camera: Option<&str>, shift: i64, count: usize) -> Asked {
@@ -774,5 +862,15 @@ mod tests {
             frame_line(&a)
         );
         assert!(frame_line(&a).contains("the other 2 frames move with it"));
+    }
+
+    /// The card's short time: the month's short name, the day, the
+    /// minute; marked when shifted; and anything else as it came.
+    #[test]
+    fn the_short_time_is_month_day_and_minute() {
+        assert_eq!(short_when("2026-07-25 10:08:05", false), "Jul 25, 10:08");
+        assert_eq!(short_when("2026-01-02 00:01:00", true), "Jan 2, 00:01*");
+        assert_eq!(short_when("", false), "");
+        assert_eq!(short_when("yesterday", false), "yesterday");
     }
 }

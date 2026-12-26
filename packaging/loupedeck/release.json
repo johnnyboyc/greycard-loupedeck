@@ -1,8 +1,8 @@
 {
-  "version": "0.14.1",
-  "upstream_commit": "4fe2c50b310b6c896c76380f814ad97fb576f827",
-  "setup_sha256": "d1036a8f6109df83aebc54468eabd8140c6295c8ae3d7344a3b9b2808bd2a4a0",
-  "zip_sha256": "eaa268e8db8db7fd7fab2fe455e21f78fc0be1adc10e4d90effc02fb8375606f",
+  "version": "0.15.0",
+  "upstream_commit": "4c8fd67addd2df99b576b14a492335f16a0c900e",
+  "setup_sha256": "516b28c3e38f61761667ef0fda40f663bbd7028dd72520e431b2a6c60d3492d0",
+  "zip_sha256": "2f08ff4eabc63ca64d6d2df947a33cc4d9bb69e49263922b71c8cb23980562b9",
   "compatible_gui_sha256": {
     "0.13.1": [
       "a5fa0fc1ba27a061323c0908baa5d23350c6eba02c596fbc6af0601d43a62c8f",
@@ -16,7 +16,16 @@
       "8b44cbcce4b11fac58169f5c4093982537299ae320a2c58095d8164381bbba86",
       "49980feff61ab41ff2c3814209624dfe25a271bef649ad51493badf4a9bb02c6",
       "48321b16b334df9e52cdf91a6d670a20f8731299f29483eaacd9f8e59c9ea912",
-      "6e4116c3109f0c84bdddaecf1aa8bfb57a55a215759360803b5aea82ba06bd98"
+      "6e4116c3109f0c84bdddaecf1aa8bfb57a55a215759360803b5aea82ba06bd98",
+      "78a3601162e674b42844dd53e284e8d3f85d66a8a8fa013324de790dbc788311"
+    ],
+    "0.15.0": [
+      "727014579535bb7950174c0c5d601c1d99d251553be6bd7da03be8575d3ecdfe"
     ]
+  },
+  "previous": {
+    "tag": "loupedeck-0.14.1-r4",
+    "setup_sha256": "404234e2622b9b340d8ee715d37fa88e5fcc4a40033442dbd98b232d26c5092b",
+    "editor_sha256": "78a3601162e674b42844dd53e284e8d3f85d66a8a8fa013324de790dbc788311"
   }
 }

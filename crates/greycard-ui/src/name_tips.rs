@@ -3,6 +3,7 @@
 //! grid header's line naming the chosen frame, the open frame's name
 //! over the Develop panel, and the folder tree. A name that fits says
 //! nothing, and a press takes the name down until the pointer leaves.
+//! A strip cell says its file's name whether it is cut or not.
 
 use i_slint_backend_testing::{ElementHandle, mock_elapsed_time};
 use slint::platform::{PointerEventButton, WindowEvent};
@@ -142,6 +143,9 @@ fn rows(names: &[&str]) -> Vec<Thumb> {
         .iter()
         .map(|n| Thumb {
             name: (*n).into(),
+            stem: crate::panel::browser::stem_and_kind(std::path::Path::new(n))
+                .0
+                .into(),
             ..Default::default()
         })
         .collect()
@@ -156,12 +160,15 @@ fn the_strips_names_cut_short_come_up_whole() {
     let short = *texts(&app, SHORT)
         .last()
         .expect("the short name in the strip");
-    says_the_whole(&app, long, Some(short), LONG, PointerEventButton::Left);
-    // The picture above the name says its own tip, which for a frame
-    // the index has not reached is its name, whole (`picture_tip`).
+    says_the_whole(&app, long, None, LONG, PointerEventButton::Left);
+    // The cell says its file's name wherever the pointer rests on it,
+    // so a name that fits is said too.
+    rest(&app, short);
+    assert_eq!(app.get_tip_text(), SHORT, "a name that fits is said");
+    away(&app);
     let picture = crate::testing::strip_cell(&app, 0);
     rest(&app, picture);
-    assert_eq!(app.get_tip_text(), LONG, "the picture's own tip");
+    assert_eq!(app.get_tip_text(), LONG, "over the picture as well");
     away(&app);
     // A press held on the picture and slid onto the name is no rest
     // on the name.
@@ -240,20 +247,18 @@ fn the_grids_names_and_folders_cut_short_come_up_whole() {
         .iter()
         .find(|p| p.1 > 100.0)
         .expect("the long name in the grid");
-    // The picture above the name says its own tip, the name whole.
-    rest(&app, (long.0, long.1 - 40.0));
+    // The picture under the name says its own tip, the name whole.
+    rest(&app, (long.0, long.1 + 40.0));
     assert_eq!(app.get_tip_text(), LONG, "the picture's own tip");
-    // A re-flow, a picture's shape come in, moves the cells under a
-    // still pointer: the name goes with it.
+    // A shape come in moves no cell, the grid's rows being square:
+    // the name stays up.
     rest(&app, long);
     assert_eq!(app.get_tip_text(), LONG);
     assert!(crate::cells::note_aspect(&app, 1, 0.5));
     assert!(crate::cells::take_aspects(&app));
     slint::platform::update_timers_and_animations();
-    assert_eq!(app.get_tip_text(), "", "a re-flow took the name down");
-    mock_elapsed_time(Duration::from_secs(2));
-    slint::platform::update_timers_and_animations();
-    assert_eq!(app.get_tip_text(), "", "and put up none while still");
+    assert_eq!(app.get_tip_text(), LONG, "no re-flow, the name still up");
+    away(&app);
     let long = *texts(&app, LONG)
         .iter()
         .find(|p| p.1 > 100.0)
@@ -342,35 +347,6 @@ fn the_grid_holding_its_place_leaves_a_buttons_word_up() {
 }
 
 #[test]
-fn the_grid_headers_chosen_name_cut_short_comes_up_whole() {
-    let long = "a frame named at such length that the grid's header line cannot hold it, \
-                not even across the wide sheet of a large window, nor at half the size \
-                of the type, which is to say a name a card reader would never make, 0001.CR3";
-    let (app, _state) = frames(&[long, SHORT]);
-    app.set_grid_open(true);
-    settle(&app);
-    // The header's line, above the sheet's cells.
-    let header = |name: &str| {
-        *texts(&app, name)
-            .iter()
-            .find(|p| p.1 < 100.0)
-            .expect("the header's line")
-    };
-    app.invoke_select(1);
-    settle(&app);
-    let short = header(SHORT);
-    app.invoke_select(0);
-    settle(&app);
-    let at = header(long);
-    says_the_whole(&app, at, None, long, PointerEventButton::Left);
-    // A name that fits, in the same place, says nothing.
-    app.invoke_select(1);
-    settle(&app);
-    rest(&app, short);
-    assert_eq!(app.get_tip_text(), "", "a name that fits says nothing");
-}
-
-#[test]
 fn the_open_frames_name_cut_short_comes_up_whole() {
     let app = window(1);
     app.window()
@@ -412,6 +388,8 @@ fn the_folder_trees_names_cut_short_come_up_whole() {
         row("shoots", 0),
         row(long, 1),
     ])));
+    // FOLDERS is Library's.
+    app.set_grid_open(true);
     app.set_folder_tree_shown(true);
     settle(&app);
     let at = *texts(&app, long).first().expect("the long folder's row");
@@ -421,8 +399,8 @@ fn the_folder_trees_names_cut_short_come_up_whole() {
     says_the_whole(&app, at, Some(short), long, PointerEventButton::Left);
 }
 
-/// A slider's or a switch's label the panel cuts short, as French cuts
-/// Highlights and Cull's Move on at the default width, comes up whole
+/// A slider's label the panel cuts short, as French cuts Highlights at
+/// the default width, comes up whole
 /// after a rest on the label; a label that fits says nothing, and nor
 /// does the slider's track.
 #[test]
@@ -453,13 +431,5 @@ fn a_cut_label_in_the_panel_comes_up_whole() {
     let (_, fits, _) = label_of("LightSection::shadows-slider");
     rest(&app, fits);
     assert_eq!(app.get_tip_text(), "", "a label that fits says nothing");
-    away(&app);
-
-    app.set_panel_tab("Cull".into());
-    settle(&app);
-    let (whole, at, _) = label_of("CullSection::move-on-toggle");
-    assert!(whole.starts_with("Passer"), "the switch's label: {whole}");
-    rest(&app, at);
-    assert_eq!(app.get_tip_text(), whole, "the switch's whole label");
     away(&app);
 }

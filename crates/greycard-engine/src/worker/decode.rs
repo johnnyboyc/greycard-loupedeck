@@ -35,6 +35,31 @@ pub(super) fn open_told(
     timed_open(path)
 }
 
+/// The open of a raw from its decode kept on the shelf
+/// ([`super::shelf::Shelf::decoded`]): the frame the file's bytes gave
+/// when the file system and the file's ends said of it what they say
+/// now. Said in the log
+/// as [`timed_open`] says a decode, and told to the thumbnails' frames
+/// as a decode is.
+pub(super) fn kept_open(
+    path: &std::path::Path,
+    kept: super::shelf::Decoded,
+) -> (Input, Arc<greycard_core::decode::RawMetadata>) {
+    if let Input::Raw(f) = &kept.input {
+        let name = super::engine::file_label(path);
+        tracing::info!(
+            "opened {name}: {} {} {}x{} from its decode on the shelf",
+            f.make,
+            f.model,
+            f.width,
+            f.height
+        );
+        super::prefetch::tap(&format!("the decode of {name} from the shelf"));
+        crate::edited_pictures::note_decoded(path, f.shot.camera_frame);
+    }
+    (kept.input, kept.metadata)
+}
+
 /// `open`, with a line in the log for what it was and how long it took.
 pub(super) fn timed_open(
     path: &std::path::Path,
@@ -97,6 +122,13 @@ pub(super) fn lens_report(db: Option<&greycard_lens::Database>, input: &Input) -
     };
     let (make, model, shot) = input.identity();
     let named = shot.lens_model.as_deref();
+    // A merge another program made gets no profile by itself
+    // (`greycard_lens::picked_correction`): said as a lens with none.
+    if shot.merged {
+        return named.map_or(LensReport::NoLensName, |n| {
+            LensReport::Unknown(n.to_string())
+        });
+    }
     match db.profile_for(make, model, shot, input.is_raw()) {
         Some(p) => {
             tracing::info!(
@@ -175,4 +207,49 @@ pub fn correct_lens_of(
         image = greycard_core::develop::lens::correct(&image, &c).0;
     }
     image
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A merge another program made reports its lens with no profile,
+    /// as one the database lacks, so the panel's switches stand down;
+    /// the same frame not merged reports the profile found.
+    #[test]
+    fn a_merged_frames_lens_reports_no_profile() {
+        use greycard_core::decode::Decoder;
+        use greycard_core::testing::panorama::{Panorama, panorama_dng};
+        let mut db = greycard_lens::Database::default();
+        db.read_xml(
+            r#"<lensdatabase version="2">
+            <camera><maker>Canon</maker><model>Canon EOS R5</model>
+            <mount>Canon RF</mount><cropfactor>1</cropfactor></camera>
+            <lens><maker>Canon</maker><model>Canon RF 50mm F1.8 STM</model>
+            <mount>Canon RF</mount><cropfactor>1.0</cropfactor><calibration>
+            <distortion model="poly3" focal="50" k1="0.02"/>
+            </calibration></lens></lensdatabase>"#,
+        )
+        .unwrap();
+        let report = |p: Panorama| {
+            let mut f = greycard_core::decode::rawler_backend::RawlerDecoder
+                .decode_bytes(&panorama_dng(&p))
+                .unwrap();
+            f.make = "Canon".into();
+            f.model = "Canon EOS R5".into();
+            f.shot.lens_model = Some("Canon RF 50mm F1.8 STM".into());
+            f.shot.focal_length = Some(50.0);
+            lens_report(Some(&db), &Input::Raw(Arc::new(f)))
+        };
+        assert_eq!(
+            report(Panorama::default()),
+            LensReport::Unknown("Canon RF 50mm F1.8 STM".into())
+        );
+        let plain = Panorama {
+            opaque: None,
+            reduced: None,
+            ..Default::default()
+        };
+        assert!(matches!(report(plain), LensReport::Found { .. }));
+    }
 }

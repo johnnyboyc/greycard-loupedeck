@@ -615,10 +615,14 @@ mod tests {
 
     #[test]
     fn a_tile_asks_for_the_least_size_that_covers_it() {
-        // Four across a 1500 window: 351 and the name's room, 373.
-        assert_eq!(picture_size(351.0, 1.0), 384);
-        // On a screen at twice the scale: 746, so 768.
-        assert_eq!(picture_size(351.0, 2.0), 768);
+        // Four across a 1500 window: 351 and the lines' room, 389, so
+        // 512.
+        assert_eq!(picture_size(351.0, 1.0), 512);
+        // On a screen at twice the scale: 778, so 1024.
+        assert_eq!(picture_size(351.0, 2.0), 1024);
+        // A slightly smaller tile is covered by 384 and 768.
+        assert_eq!(picture_size(340.0, 1.0), 384);
+        assert_eq!(picture_size(340.0, 2.0), 768);
         // Two across a 2560 window at 2: 2048 and no more.
         assert_eq!(picture_size(1250.0, 2.0), BIG);
         assert_eq!(picture_size(f32::INFINITY, 1.0), BIG);
@@ -673,13 +677,15 @@ mod tests {
     /// The viewport's badge under the sheet is not a cell's.
     fn drawn_badges(app: &App) -> usize {
         [
-            "GridSheet::cell-badges",
+            "GridSheet::cell-stars",
             "GridSheet::tile-badges",
-            "Filmstrip::cell-badges",
+            "Filmstrip::cell-stars",
         ]
         .into_iter()
         .flat_map(|id| crate::testing::all_by_id(app, id))
         .filter(|e| e.accessible_label().is_some_and(|l| !l.is_empty()))
+        // Drawn: a cell's stars take no room while they show none.
+        .filter(|e| e.size().width > 0.0)
         .count()
     }
 
@@ -710,7 +716,10 @@ mod tests {
         press(&app, Key::Escape);
         assert!(!app.get_lightbox());
         assert!(app.get_grid_open(), "Escape leaves to the grid");
-        assert!(!app.get_left_hidden() && !app.get_right_hidden() && !app.get_strip_hidden());
+        // The grid keeps its own sidebar folds: the left pane open, Info
+        // closed as it starts, and the filmstrip as before.
+        assert!(!app.get_left_hidden() && !app.get_strip_hidden());
+        assert!(app.get_right_hidden());
         assert!(state.borrow().culling.lightbox.is_none());
         // From the grid, with the left pane put away: kept so.
         app.set_left_hidden(true);
@@ -718,7 +727,7 @@ mod tests {
         assert!(app.get_lightbox());
         press(&app, "g");
         assert!(!app.get_lightbox() && app.get_grid_open());
-        assert!(app.get_left_hidden() && !app.get_right_hidden());
+        assert!(app.get_left_hidden() && app.get_right_hidden());
         press(&app, "l");
         press(&app, "l");
         assert!(!app.get_lightbox() && app.get_grid_open());
@@ -775,7 +784,7 @@ mod tests {
             t.flag = 1;
             t.label = 2;
             t.edited = true;
-            t.exported = true;
+            t.cropped = true;
             model.set_row_data(r, t);
         }
         press(&app, "g");
@@ -783,30 +792,70 @@ mod tests {
             (
                 drawn_badges(app),
                 crate::testing::count_id(app, "ThumbMarks::edited-mark"),
-                crate::testing::count_id(app, "ThumbMarks::exported-mark"),
+                crate::testing::count_id(app, "ThumbMarks::cropped-mark"),
                 // Named on the sheet: the words under a cell, or any
                 // element of the name that is not a cell's own, read to
                 // a screen reader.
                 crate::testing::cell_names(app, "f03.CR3").len()
                     + crate::testing::count_labeled(app, "f03.CR3")
                     - f03_cells(app),
-                crate::testing::count_id(app, "GridSheet::lightbox-button"),
+                crate::testing::count_id(app, "ViewSwitch::lightbox-item"),
             )
         };
-        let (badges, edited, exported, name, button) = counts(&app);
+        let (badges, edited, cropped, name, button) = counts(&app);
         assert!(
-            badges >= 6 && edited >= 6 && exported >= 6,
+            badges >= 6 && edited >= 6 && cropped >= 6,
             "the grid draws them"
         );
         assert!(name >= 1, "the grid names the frame");
-        assert_eq!(button, 1, "the header offers the lightbox");
+        assert_eq!(button, 1, "the toolbar offers the lightbox");
         press(&app, "l");
-        assert_eq!(counts(&app), (0, 0, 0, 0, 0));
+        // Library's toolbar stays, its switch lit on the lightbox.
+        assert_eq!(counts(&app), (0, 0, 0, 0, 1));
+        let item = &crate::testing::all_by_id(&app, "ViewSwitch::lightbox-item")[0];
+        assert_eq!(item.accessible_checked(), Some(true));
         assert_eq!(f03_cells(&app), 1);
         // The rating key still rates, and still draws nothing.
         press(&app, "4");
         assert_eq!(model.row_data(0).unwrap().rating, 4);
         assert_eq!(counts(&app).0, 0);
+    }
+
+    #[test]
+    fn librarys_toolbar_stays_over_the_lightbox_and_its_switch_leaves_it() {
+        use i_slint_backend_testing::{AccessibleRole, ElementHandle};
+        let (app, _state) = lightbox_window(6);
+        press(&app, "g");
+        press(&app, "l");
+        assert!(app.get_lightbox());
+        assert!(app.get_library_bar_h() > 0.0, "the toolbar's room");
+        let item = |id: &str| crate::testing::all_by_id(&app, id).remove(0);
+        assert_eq!(
+            item("ViewSwitch::lightbox-item").accessible_checked(),
+            Some(true)
+        );
+        let sliders = ElementHandle::find_by_element_type_name(&app, "SizeSlider")
+            .filter(|e| e.accessible_role() == Some(AccessibleRole::Slider))
+            .count();
+        assert_eq!(sliders, 1, "the toolbar's, for the tiles across");
+        // The pointer over the tiles brings no bar up.
+        app.window().dispatch_event(WindowEvent::PointerMoved {
+            position: slint::LogicalPosition::new(700.0, 500.0),
+        });
+        crate::testing::settle(&app);
+        assert!(!app.get_lightbox_bar_up());
+        item("ViewSwitch::lightbox-item").invoke_accessible_default_action();
+        crate::testing::settle(&app);
+        assert!(app.get_lightbox(), "Lightbox again stays");
+        item("ViewSwitch::grid-item").invoke_accessible_default_action();
+        crate::testing::settle(&app);
+        assert!(!app.get_lightbox() && app.get_grid_open(), "the grid");
+        press(&app, "l");
+        item("ViewSwitch::loupe-item").invoke_accessible_default_action();
+        crate::testing::settle(&app);
+        assert!(!app.get_lightbox() && !app.get_grid_open(), "the Loupe");
+        assert!(app.get_culling());
+        assert_eq!(app.get_library_view(), "loupe");
     }
 
     /// J puts the grid's badges on the lightbox's tiles, and only the
@@ -901,7 +950,7 @@ mod tests {
         });
         assert!(app.get_sync_open());
         assert_eq!(
-            app.get_sync_text(),
+            crate::panel::unmarked(app.get_sync_text()),
             "From IMG_0002.CR3 onto 2 other frames."
         );
         assert_eq!(state.borrow().current, Some(2));
@@ -1187,6 +1236,8 @@ mod tests {
         let fresh: Vec<crate::Thumb> = (0..6)
             .map(|i| crate::Thumb {
                 name: format!("f{i:02}.CR3").into(),
+                stem: format!("f{i:02}").into(),
+                kind: "CR3".into(),
                 ..Default::default()
             })
             .collect();
@@ -1265,8 +1316,16 @@ mod tests {
         assert!(!app.get_lightbox_loupe());
         press(&app, Key::Escape);
         assert!(!app.get_lightbox());
-        assert_eq!(hidden(&app), (true, true, true), "as before the lightbox");
+        settle(&app);
+        // The grid's own strip, showing: the one put away was Develop's.
+        assert_eq!(hidden(&app), (false, true, false), "Library's own");
         app.set_grid_open(false);
+        settle(&app);
+        assert_eq!(
+            hidden(&app),
+            (true, true, true),
+            "Develop's as before the lightbox"
+        );
         press(&app, Key::Tab);
         assert_eq!(
             hidden(&app),

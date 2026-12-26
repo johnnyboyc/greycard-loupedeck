@@ -115,6 +115,11 @@ pub(crate) enum Shown {
     Guide,
     /// The Retouch tab, no tool in hand: its list of repairs.
     Retouch,
+    /// The Effects tab: the vignette, the grain, the three glows, and
+    /// the lens blur.
+    Effects,
+    /// The Film tab: the film simulation, where its data is.
+    Film,
     /// The masks panel's People menu, open over the chosen mask.
     Parts,
     /// The masks panel's Landscape button pressed on the chosen mask:
@@ -126,12 +131,25 @@ pub(crate) enum Shown {
     Sort,
     /// The keys sheet, as ? opens it.
     Keys,
-    /// The Help menu at the left pane's foot, open.
+    /// The Help menu under the top bar's help button, open.
     Help,
+    /// The jobs list under the top bar's jobs button, open over a
+    /// sample: an export running, a root's index pass, and one waiting.
+    Jobs,
+    /// The top bar's Export menu, open.
+    ExportMenu,
     /// The Fit button's menu of zooms, open.
     Zoom,
     /// The white balance's presets, open off Auto's chevron.
     WhitePresets,
+    /// The Crop tab's Guides list, open.
+    Guides,
+    /// The Crop tab's Aspect list, open.
+    Aspects,
+    /// Filmstrip bar filter popover open.
+    StripFilter,
+    /// Filmstrip bar selection marks revealed (as on hover).
+    StripMarks,
 }
 
 /// Which step of the RawTherapee profiles' offer and sheet a capture
@@ -191,8 +209,14 @@ impl Shown {
             "sort" => Ok(Self::Sort),
             "keys" => Ok(Self::Keys),
             "help" => Ok(Self::Help),
+            "jobs" => Ok(Self::Jobs),
+            "export-menu" => Ok(Self::ExportMenu),
             "zoom" => Ok(Self::Zoom),
             "wb-presets" => Ok(Self::WhitePresets),
+            "guides" => Ok(Self::Guides),
+            "aspects" => Ok(Self::Aspects),
+            "strip-filter" => Ok(Self::StripFilter),
+            "strip-marks" => Ok(Self::StripMarks),
             _ => Err(format!(
                 "want export, preset, fetch, lenses, settings, sync, synced, \
                  preset-onto-set, preset-remove, preset-report, paste, pasted, import, \
@@ -200,7 +224,8 @@ impl Shown {
                  time-shift, root-name, \
                  delete, archive, archive-rejects, parts, landscape, lightroom, \
                  lightroom-report, lightroom-written, rawtherapee-offer, rawtherapee, \
-                 rawtherapee-written, sort, keys, help, zoom, or wb-presets, not {name}"
+                 rawtherapee-written, sort, keys, help, jobs, export-menu, zoom, wb-presets, strip-filter, \
+                 or strip-marks, not {name}"
             )),
         }
     }
@@ -227,7 +252,11 @@ impl Shown {
             "level" => Ok(Self::Level),
             "guide" => Ok(Self::Guide),
             "retouch" => Ok(Self::Retouch),
-            _ => Err(format!("want crop, level, guide or retouch, not {name}")),
+            "effects" => Ok(Self::Effects),
+            "film" => Ok(Self::Film),
+            _ => Err(format!(
+                "want crop, level, guide, retouch, effects, or film, not {name}"
+            )),
         }
     }
 
@@ -407,6 +436,8 @@ impl Shown {
                 app.set_guide_mode("Vertical".into());
             }
             Self::Retouch => app.set_panel_tab("Retouch".into()),
+            Self::Effects => app.set_panel_tab("Effects".into()),
+            Self::Film => app.set_panel_tab("Film".into()),
             Self::Parts => {
                 app.set_panel_tab("Masks".into());
                 app.set_parts_menu_shown(true);
@@ -422,14 +453,64 @@ impl Shown {
             Self::Sort => app.set_sort_menu_shown(true),
             Self::Keys => app.set_keys_open(true),
             Self::Help => app.set_help_menu_shown(true),
+            Self::Jobs => {
+                sample_jobs(app);
+                app.set_jobs_shown(true);
+            }
+            Self::ExportMenu => app.global::<crate::ExportMenuState>().set_asked(true),
             Self::Zoom => app.set_zoom_menu_shown(true),
             Self::WhitePresets => {
                 app.set_panel_tab("Develop".into());
                 app.set_wb_presets_shown(true);
             }
+            Self::Guides => {
+                app.set_panel_tab("Crop".into());
+                app.set_crop_guides_shown(true);
+            }
+            Self::Aspects => {
+                app.set_panel_tab("Crop".into());
+                app.set_crop_aspects_shown(true);
+            }
+            Self::StripFilter => app.global::<crate::FilterState>().set_popover_shown(true),
+            Self::StripMarks => app.global::<crate::StripMarks>().set_pointer_in(true),
         }
         app.window().request_redraw();
     }
+}
+
+/// The jobs list as a capture shows it: an export running, a root's
+/// index pass that cannot say how far it is, and one waiting its turn.
+fn sample_jobs(app: &App) {
+    use slint::{ModelRc, VecModel};
+    let row = |id: i32, name: &str, line: &str, progress: f32, waiting: bool| crate::JobRow {
+        id,
+        name: name.into(),
+        line: line.into(),
+        progress,
+        phase: "running".into(),
+        can_stop: id == 1,
+        waiting,
+        can_dismiss: false,
+    };
+    let rows = vec![
+        row(
+            1,
+            "Export 8 frames to Pictures",
+            "Exporting 3 of 8: IMG_0412.CR3",
+            0.4,
+            false,
+        ),
+        row(2, "Index 2026", "", -1.0, false),
+        row(3, "Index Archive", "", -1.0, true),
+    ];
+    app.set_jobs(ModelRc::new(VecModel::from(rows)));
+    app.set_jobs_any(true);
+    app.set_jobs_running(2);
+    app.set_jobs_share(0.4);
+    app.set_jobs_label(crate::tr!("Exporting").into());
+    app.set_jobs_label_more(
+        format!("+1 · {}", crate::tr!("{n} pending" | "{n} pending" % 1)).into(),
+    );
 }
 
 /// `--keys`, kept here since the snapshot is scheduled while the
@@ -610,9 +691,11 @@ pub(crate) fn schedule_snapshot(
                         "tab" => Key::Tab.into(),
                         "home" => Key::Home.into(),
                         "end" => Key::End.into(),
+                        "f5" => Key::F5.into(),
                         "f6" => Key::F6.into(),
                         "f7" => Key::F7.into(),
                         "f8" => Key::F8.into(),
+                        "f9" => Key::F9.into(),
                         "f11" => Key::F11.into(),
                         other => other.into(),
                     };

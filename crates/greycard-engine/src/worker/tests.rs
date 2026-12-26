@@ -43,6 +43,7 @@ fn run_fake_set(
                 turn: 0,
                 time_shift: 0,
                 said: Default::default(),
+                read_position: false,
                 seed_blend: false,
                 ours: None,
                 moved_from: None,
@@ -298,6 +299,7 @@ fn a_panic_in_a_job_is_the_failure_that_job_was_waited_on_for() {
         shape: Shape::Linear {
             from: [0.0, 0.0],
             to: [1.0, 1.0],
+            curvature: 0.0,
         },
         model: None,
     };
@@ -321,7 +323,7 @@ pub(super) fn aberrated_frame(width: usize, height: usize) -> RawFrame {
 }
 
 /// [`aberrated_frame`] on `pattern`.
-fn aberrated_frame_on(
+pub(super) fn aberrated_frame_on(
     pattern: greycard_core::raw::CfaPattern,
     width: usize,
     height: usize,
@@ -382,7 +384,7 @@ fn aberrated_frame_on(
 
 /// `develop_job` on `frame` under the default edit with `gpu`,
 /// from `base`: the outcome and the picture.
-fn develop_once(
+pub(super) fn develop_once(
     frame: &Arc<RawFrame>,
     base: &mut Option<FrameKept>,
     gpu: &mut Option<greycard_gpu::Context>,
@@ -557,13 +559,19 @@ fn the_gpu_x_trans_ca_is_within_its_figure() {
     let held = ctx.ca_xtrans_held(w, h, true) as f64 / px as f64;
     println!("the X-Trans CA holds {held:.2} B a pixel with its follower");
     assert!(held <= COST.ca_xtrans as f64, "{held} a pixel");
-    assert_eq!(COST.making(px, Gpu::Unified), COST.making_unified * px);
+    assert_eq!(
+        COST.making(px, Gpu::Unified, false),
+        COST.making_unified * px
+    );
     let more = Cost {
         ca_xtrans: 60,
         ..COST
     };
-    assert_eq!(more.making(px, Gpu::Unified), 60 * px);
-    assert_eq!(more.making(px, Gpu::Discrete), COST.making_memory * px);
+    assert_eq!(more.making(px, Gpu::Unified, false), 60 * px);
+    assert_eq!(
+        more.making(px, Gpu::Discrete, false),
+        COST.making_memory * px
+    );
 }
 
 /// `develop_job` on `frame` under `edit` at the frame's `turn`,
@@ -861,6 +869,7 @@ fn an_export_makes_a_masks_white_balance_from_its_own_develop() {
                 shape: Shape::Linear {
                     from: [0.5, 10.0],
                     to: [0.5, 11.0],
+                    curvature: 0.0,
                 },
                 ..Default::default()
             }],
@@ -935,6 +944,7 @@ fn a_masks_offset_follows_the_global_and_its_light_does_not() {
                 shape: Shape::Linear {
                     from: [0.5, 10.0],
                     to: [0.5, 11.0],
+                    curvature: 0.0,
                 },
                 ..Default::default()
             }],
@@ -3876,7 +3886,12 @@ fn a_base_taken_back_on_the_gpu_is_uploaded_again_and_develops_as_a_fresh_one() 
 
 /// A scratch folder with linear DNGs of our own named `names`, each
 /// `width` by `height`: raws the worker decodes from the disk.
-fn dngs(what: &str, names: &[&str], width: usize, height: usize) -> (PathBuf, Vec<PathBuf>) {
+fn dngs(
+    what: &str,
+    names: &[&str],
+    width: usize,
+    height: usize,
+) -> (crate::testing::Scratch, Vec<PathBuf>) {
     let dir = crate::testing::scratch_dir(what);
     let paths = names
         .iter()
@@ -4056,9 +4071,8 @@ fn a_request_stops_a_prefetch_between_its_stages() {
 
 /// A frame whose edit asks for the learned denoiser is skipped before
 /// anything is read: its model would run for seconds with no stage to
-/// stop between, and its pair would hold a gigabyte on the shelf. So
-/// is the frame whose base is the one in hand, another version of the
-/// open file under the same base.
+/// stop between. So is the frame whose base is the one in hand,
+/// another version of the open file under the same base.
 #[test]
 fn a_learned_frame_and_the_open_one_are_not_prefetched() {
     use super::prefetch::{Ahead, Fetched, prefetch, said, watch};
@@ -4213,6 +4227,38 @@ fn walking_worker() -> (Worker, std::sync::mpsc::Receiver<u64>) {
     (worker, rx)
 }
 
+/// [`walking_worker`], each landing with its time, taken on the
+/// worker's own thread: no wait it makes after is measured short by a
+/// test that heard of the landing late.
+fn timed_worker() -> (Worker, std::sync::mpsc::Receiver<(u64, Instant)>) {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let tx = Mutex::new(tx);
+    let worker = Worker::new(move |o| {
+        if let Outcome::Developed { generation, .. } | Outcome::Failed { generation, .. } = o {
+            let landed = (generation, Instant::now());
+            tx.lock().unwrap().send(landed).unwrap();
+        }
+    });
+    (worker, rx)
+}
+
+/// A device to lend a worker as the window lends its own
+/// (`Worker::set_gpu`), or none on a machine with no adapter.
+fn device_to_lend(label: &str) -> Option<(greycard_gpu::wgpu::Device, greycard_gpu::wgpu::Queue)> {
+    use greycard_gpu::wgpu;
+    let instance = greycard_gpu::instance();
+    let adapter =
+        pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))
+            .ok()?;
+    eprintln!("adapter: {}", adapter.get_info().name);
+    pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+        label: Some(label),
+        required_limits: adapter.limits(),
+        ..Default::default()
+    }))
+    .ok()
+}
+
 fn open_default(path: &std::path::Path, generation: u64) -> Job {
     Job::Open {
         path: path.to_path_buf(),
@@ -4347,12 +4393,9 @@ fn shelved_bytes(path: &std::path::Path) -> u64 {
         }),
         Fetched::Landed
     );
-    let facts = super::decode::open(path)
-        .expect("our DNG decodes")
-        .0
-        .walked()
-        .facts(0);
-    let reckoned = base_estimate(&facts);
+    let input = super::decode::open(path).expect("our DNG decodes").0;
+    let facts = input.walked().facts(0);
+    let reckoned = base_estimate(&facts) + super::shelf::kept_bytes(&input);
     assert!(
         reckoned >= shelf.bytes(),
         "{reckoned} against {}",
@@ -4437,7 +4480,7 @@ fn a_prefetch_counts_the_sharpen_s_set_still_held() {
     assert!(set > 0, "the develop's sharpen holds its set");
     let (dir, paths) = dngs("prefetch-set", &["pf-set-n.dng"], 96, 64);
     let n = neighbor_at(&paths[0], Edit::default(), Side::Next);
-    let made = (96 * 64 * 12) + COST.making(96 * 64, Gpu::Unified);
+    let made = (96 * 64 * 12) + COST.making(96 * 64, Gpu::Unified, false);
     // Sized as a frame of one pixel on the CPU would be, so the room
     // the budget keeps is a making's and not the set's.
     let (held, room) = COST.charged(1, Gpu::None, Uses::NONE);
@@ -4553,6 +4596,161 @@ fn the_shelf_s_budget_is_worked_out_again_at_each_open() {
     worker.stop();
     crate::testing::remove_dir_retry(&dir);
     crate::testing::remove_dir_retry(&dir2);
+}
+
+/// A return to a frame whose base is on the shelf takes the decode
+/// kept beside it: the file is not decoded again, and the base is
+/// still taken back.
+#[test]
+fn a_return_to_a_shelved_frame_takes_its_decode() {
+    use super::prefetch::said;
+    use super::shelf::Budget;
+    let (dir, p) = dngs("shelf-decode", &["sd-0.dng", "sd-1.dng"], 96, 64);
+    let (worker, rx) = walking_worker();
+    worker.shelf_by_test(Budget::Bytes(1 << 30));
+    let wait = std::time::Duration::from_secs(60);
+    let count = |name: &str, what: &str| {
+        said(name)
+            .iter()
+            .filter(|l| **l == format!("the {what} of {name} from the shelf"))
+            .count()
+    };
+    let open = |path: &std::path::Path, generation: u64| {
+        worker.send(open_default(path, generation));
+        assert_eq!(rx.recv_timeout(wait).expect("a develop"), generation);
+    };
+    open(&p[0], 1);
+    open(&p[1], 2);
+    assert_eq!(count("sd-0.dng", "decode"), 0, "a first open decodes");
+    open(&p[0], 3);
+    assert_eq!(
+        count("sd-0.dng", "decode"),
+        1,
+        "the return takes the decode"
+    );
+    assert_eq!(count("sd-0.dng", "base"), 1, "and the base with it");
+    worker.stop();
+    crate::testing::remove_dir_retry(&dir);
+}
+
+/// A file written since its base was shelved is decoded again: its
+/// modification time moved, so the decode kept is of bytes that are
+/// gone, and the base made from them is not taken either.
+#[test]
+fn a_file_written_since_is_decoded_again() {
+    use super::prefetch::said;
+    use super::shelf::Budget;
+    let (dir, p) = dngs("shelf-decode-written", &["sw-0.dng", "sw-1.dng"], 96, 64);
+    let (worker, rx) = walking_worker();
+    worker.shelf_by_test(Budget::Bytes(1 << 30));
+    let wait = std::time::Duration::from_secs(60);
+    let count = |name: &str, what: &str| {
+        said(name)
+            .iter()
+            .filter(|l| **l == format!("the {what} of {name} from the shelf"))
+            .count()
+    };
+    let open = |path: &std::path::Path, generation: u64| {
+        worker.send(open_default(path, generation));
+        assert_eq!(rx.recv_timeout(wait).expect("a develop"), generation);
+    };
+    open(&p[0], 1);
+    open(&p[1], 2);
+    let later = std::time::SystemTime::now() + std::time::Duration::from_secs(10);
+    std::fs::File::options()
+        .write(true)
+        .open(&p[0])
+        .and_then(|f| f.set_modified(later))
+        .expect("the file's time moved");
+    open(&p[0], 3);
+    assert_eq!(count("sw-0.dng", "decode"), 0, "written since: decoded");
+    assert_eq!(count("sw-0.dng", "base"), 0, "and its base made again");
+    worker.stop();
+    crate::testing::remove_dir_retry(&dir);
+}
+
+/// Where the value of the orientation tag sits in the bytes of a
+/// little-endian TIFF, in its first directory.
+fn orientation_value_at(bytes: &[u8]) -> usize {
+    assert_eq!(&bytes[..4], b"II*\0", "a little-endian TIFF");
+    let word = |at: usize| u16::from_le_bytes([bytes[at], bytes[at + 1]]);
+    let ifd = u32::from_le_bytes([bytes[4], bytes[5], bytes[6], bytes[7]]) as usize;
+    (0..word(ifd) as usize)
+        .map(|i| ifd + 2 + 12 * i)
+        .find(|&entry| word(entry) == 0x0112)
+        .map(|entry| entry + 8)
+        .expect("an orientation tag")
+}
+
+/// A file whose orientation tag was written in place since its base
+/// was shelved, by a tool that keeps the file's length and puts its
+/// modification time back, is decoded again: the hash of its ends
+/// moved, so the decode kept is not trusted, and the new decode's word
+/// on the frame keeps the base from being taken. On Unix the change
+/// time says so before the hash does. The DNG is one of greycard's own
+/// writing, whose first directory is after its pixels: the tag is in
+/// the file's last 64 KB, not its first.
+#[test]
+fn a_file_rewritten_with_its_time_put_back_is_decoded_again() {
+    use super::prefetch::said;
+    use super::shelf::Budget;
+    use std::io::{Seek, SeekFrom, Write};
+    let (dir, p) = dngs("shelf-decode-rewritten", &["sr-0.dng", "sr-1.dng"], 96, 64);
+    // A time in whole seconds, which every file system puts back as it
+    // was: WSL's drvfs drops the nanoseconds of a time set.
+    std::fs::File::options()
+        .write(true)
+        .open(&p[0])
+        .and_then(|f| {
+            f.set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(1 << 30))
+        })
+        .expect("the file's time set");
+    let (worker, rx) = walking_worker();
+    worker.shelf_by_test(Budget::Bytes(1 << 30));
+    let wait = std::time::Duration::from_secs(60);
+    let count = |name: &str, what: &str| {
+        said(name)
+            .iter()
+            .filter(|l| **l == format!("the {what} of {name} from the shelf"))
+            .count()
+    };
+    let open = |path: &std::path::Path, generation: u64| {
+        worker.send(open_default(path, generation));
+        assert_eq!(rx.recv_timeout(wait).expect("a develop"), generation);
+    };
+    open(&p[0], 1);
+    open(&p[1], 2);
+    let before = std::fs::metadata(&p[0]).expect("the file's stat");
+    let at = orientation_value_at(&std::fs::read(&p[0]).expect("the file's bytes"));
+    let block = greycard_library::hash::HEAD as u64;
+    assert!(
+        at as u64 >= block && at as u64 >= before.len() - block,
+        "the tag is past the file's head, in its last block"
+    );
+    let mut file = std::fs::File::options()
+        .write(true)
+        .open(&p[0])
+        .expect("the file opens to write");
+    file.seek(SeekFrom::Start(at as u64))
+        .expect("the tag's value");
+    // A quarter turn, where the frame was written upright.
+    file.write_all(&6u16.to_le_bytes())
+        .expect("the tag written");
+    file.set_modified(before.modified().expect("its time"))
+        .expect("its time put back");
+    drop(file);
+    let after = std::fs::metadata(&p[0]).expect("the file's stat");
+    assert_eq!(after.len(), before.len(), "the same length");
+    assert_eq!(
+        after.modified().ok(),
+        before.modified().ok(),
+        "the same time"
+    );
+    open(&p[0], 3);
+    assert_eq!(count("sr-0.dng", "decode"), 0, "rewritten since: decoded");
+    assert_eq!(count("sr-0.dng", "base"), 0, "and its base made again");
+    worker.stop();
+    crate::testing::remove_dir_retry(&dir);
 }
 
 /// With room for one base, a compare of two frames keeps both: walking
@@ -4839,21 +5037,7 @@ fn walk_timing() {
         super::prefetch::watch(&super::engine::file_label(path));
     }
     let (worker, rx) = walking_worker();
-    let device = {
-        use greycard_gpu::wgpu;
-        let instance = greycard_gpu::instance();
-        pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))
-            .ok()
-            .and_then(|adapter| {
-                eprintln!("adapter: {}", adapter.get_info().name);
-                pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
-                    label: Some("walk timing"),
-                    required_limits: adapter.limits(),
-                    ..Default::default()
-                }))
-                .ok()
-            })
-    };
+    let device = device_to_lend("walk timing");
     match &device {
         Some((d, q)) => worker.set_gpu(d, q),
         None => skipped("the walk's timing"),
@@ -5772,7 +5956,8 @@ fn develop_and_walk(
     (greycard_render::export::Rendered, Vec<String>),
     (greycard_render::export::Rendered, Vec<String>),
 ) {
-    let empty = crate::testing::scratch_dir(what).join("models");
+    let dir = crate::testing::scratch_dir(what);
+    let empty = dir.join("models");
     std::fs::create_dir_all(&empty).unwrap();
     let settings = greycard_render::export::Settings {
         format: greycard_render::export::Format::Tiff,
@@ -5884,6 +6069,7 @@ fn edit_without_its_models() -> Edit {
                     shape: Shape::Linear {
                         from: [0.55, 0.3],
                         to: [0.549, 0.3],
+                        curvature: 0.0,
                     },
                     ..Component::default()
                 },
@@ -6220,6 +6406,7 @@ fn the_edits_pictures_are_refined() {
                 shape: Shape::Linear {
                     from: [0.51, 0.3],
                     to: [0.5, 0.3],
+                    curvature: 0.0,
                 },
                 ..Component::default()
             }],
@@ -6327,6 +6514,7 @@ fn masked_sharpen(sharpen: f32, global: bool) -> Edit {
         shape: greycard_edit::mask::Shape::Linear {
             from: [0.5, 10.0],
             to: [0.5, 11.0],
+            curvature: 0.0,
         },
         ..Default::default()
     });
@@ -6395,7 +6583,9 @@ fn a_masks_sharpen_delta_is_made_on_both_paths() {
     };
     let picture = |image: &Developed, gpu: &Option<greycard_gpu::Context>| -> Vec<f32> {
         match image {
-            Developed::Texture(t) => read_viewport(gpu.as_ref().unwrap(), t).data,
+            Developed::Texture(t) | Developed::Reduced { texture: t, .. } => {
+                read_viewport(gpu.as_ref().unwrap(), t).data
+            }
             Developed::Halves(h) => h
                 .pixels
                 .chunks(4)
@@ -6564,9 +6754,10 @@ fn at(image: &WorkingImage, u: f32) -> f32 {
     image.data[(y * image.width + x) * 3]
 }
 
-/// A removal whose window is past the remove's largest is made by LaMa,
-/// as before, and its start says so (issue 310): `lesser` on its
-/// `Filling`, and not on a removal the remove makes, nor on a Patch.
+/// A thin removal whose window is past four times the remove's largest
+/// is made by LaMa, and its start says so (issue 310): `lesser` on its
+/// `Filling`; not on a wide removal past it, which the remove makes
+/// taken down further, nor on one within it, nor on a Patch.
 #[test]
 fn a_removal_past_the_remove_s_largest_says_so_as_it_starts() {
     use greycard_edit::retouch::{Method, Patch};
@@ -6580,19 +6771,30 @@ fn a_removal_past_the_remove_s_largest_says_so_as_it_starts() {
         remove,
         ..Default::default()
     };
+    // Across the frame and as deep as it allows: a window past 4096
+    // round a hole LaMa would see at half its pixels.
+    let wide = Patch {
+        radius: 0.03,
+        ..fill(4, vec![[0.03, 0.034], [0.97, 0.034]], true)
+    };
     let edit = Edit {
         retouch: Retouch {
             enabled: true,
             patches: vec![
-                // Across the frame: a window past 4096.
+                // Across the frame, thin: a window past 4096.
                 fill(1, vec![[0.02, 0.034], [0.98, 0.034]], true),
                 fill(2, vec![[0.5, 0.034]], true),
                 fill(3, vec![[0.3, 0.034]], false),
+                wide,
             ],
         },
         ..Default::default()
     };
-    let mut ai = Ai::for_test(greycard_ai::Store::at("no-store"), Vec::new());
+    // A machine the remove runs on.
+    let mut ai = Ai::for_test(
+        greycard_ai::Store::at("no-store"),
+        vec![greycard_ai::Provider::WebGpu, greycard_ai::Provider::Cpu],
+    );
     ai.fill_by_test = Some(0.9);
     let input = picture_input(&Arc::new(image));
     let said = Arc::new(std::sync::Mutex::new(Vec::new()));
@@ -6606,7 +6808,7 @@ fn a_removal_past_the_remove_s_largest_says_so_as_it_starts() {
     };
     let mut base = None;
     let mut round = Round::first();
-    for _ in 0..4 {
+    for _ in 0..5 {
         develop_round(
             &input,
             &edit,
@@ -6627,7 +6829,8 @@ fn a_removal_past_the_remove_s_largest_says_so_as_it_starts() {
         [
             ("Fill 1".to_string(), true),
             ("Fill 2".to_string(), false),
-            ("Fill 3".to_string(), false)
+            ("Fill 3".to_string(), false),
+            ("Fill 4".to_string(), false)
         ]
     );
 }
@@ -7127,7 +7330,7 @@ fn fill_worker(
     value: f32,
 ) -> (
     Worker,
-    PathBuf,
+    crate::testing::Scratch,
     PathBuf,
     std::sync::mpsc::Receiver<String>,
     std::sync::mpsc::Sender<()>,
@@ -7142,7 +7345,7 @@ fn fill_worker_at(
     size: (usize, usize),
 ) -> (
     Worker,
-    PathBuf,
+    crate::testing::Scratch,
     PathBuf,
     std::sync::mpsc::Receiver<String>,
     std::sync::mpsc::Sender<()>,
@@ -7164,7 +7367,7 @@ fn fill_worker_noting(
     (width, height): (usize, usize),
 ) -> (
     Worker,
-    PathBuf,
+    crate::testing::Scratch,
     PathBuf,
     std::sync::mpsc::Receiver<String>,
     std::sync::mpsc::Sender<()>,
@@ -7259,6 +7462,7 @@ fn rounds_whose_fill_fails_each_time_end() {
         shape: Shape::Linear {
             from: [0.2, 0.5],
             to: [0.8, 0.5],
+            curvature: 0.0,
         },
         model: None,
     });
@@ -7285,6 +7489,7 @@ fn leaving_the_editor_pauses_the_fills() {
         shape: Shape::Linear {
             from: [0.2, 0.5],
             to: [0.8, 0.5],
+            curvature: 0.0,
         },
         model: None,
     });
@@ -7333,6 +7538,7 @@ fn the_worker_gives_the_card_back_when_its_fills_are_done() {
         shape: Shape::Linear {
             from: [0.2, 0.5],
             to: [0.8, 0.5],
+            curvature: 0.0,
         },
         model: None,
     });
@@ -7356,6 +7562,7 @@ fn the_worker_gives_the_card_back_when_its_fills_are_done() {
         shape: Shape::Linear {
             from: [0.2, 0.5],
             to: [0.8, 0.5],
+            curvature: 0.0,
         },
         model: None,
     });
@@ -7405,6 +7612,7 @@ fn on_unified_memory_the_removals_are_let_go_only_when_needed() {
         shape: Shape::Linear {
             from: [0.2, 0.5],
             to: [0.8, 0.5],
+            curvature: 0.0,
         },
         model: None,
     };
@@ -7413,14 +7621,13 @@ fn on_unified_memory_the_removals_are_let_go_only_when_needed() {
         Some(Here {
             ram: Some(ram),
             unified: Some(true),
-            apple: true,
         })
     };
     // The machine (none for a card with room, as a test's worker reads
     // none), what its system could give, what was let go once the queue
     // was over, and after the editor was left.
     type Case = (Option<Here>, u64, Vec<usize>, Vec<usize>);
-    let cases: [Case; 7] = [
+    let cases: [Case; 6] = [
         (mac(4 * GIB), 64 * GIB, vec![], vec![3]),
         (mac(4 * GIB), 0, vec![3], vec![3]),
         // Short of the frame's work at the round's end, not of the
@@ -7428,17 +7635,8 @@ fn on_unified_memory_the_removals_are_let_go_only_when_needed() {
         (mac(4 * GIB), crate::ai::PRESSURE_MARGIN, vec![], vec![3]),
         (mac(64 * GIB), 64 * GIB, vec![], vec![]),
         (None, 0, vec![], vec![]),
-        // Unified memory not Apple's, and a discrete card as production
-        // reads it (its memory known): master's path, nothing let go.
-        (
-            Some(Here {
-                apple: false,
-                ..mac(4 * GIB).unwrap()
-            }),
-            0,
-            vec![],
-            vec![],
-        ),
+        // A discrete card as production reads it (its memory known):
+        // the card's path, nothing let go here.
         (
             Some(Here {
                 unified: Some(false),
@@ -7530,6 +7728,7 @@ fn on_unified_memory_a_frame_switch_lets_go_only_when_needed() {
             shape: Shape::Linear {
                 from: [0.2, 0.5],
                 to: [0.8, 0.5],
+                curvature: 0.0,
             },
             model: None,
         });
@@ -7552,6 +7751,7 @@ fn on_unified_memory_a_frame_switch_lets_go_only_when_needed() {
             shape: Shape::Linear {
                 from: [0.2, 0.5],
                 to: [0.8, 0.5],
+                curvature: 0.0,
             },
             model: None,
         });
@@ -7718,6 +7918,7 @@ fn fills_said_at(
         shape: Shape::Linear {
             from: [0.2, 0.5],
             to: [0.8, 0.5],
+            curvature: 0.0,
         },
         model: None,
     };
@@ -8170,6 +8371,7 @@ fn a_set_short_by_the_engines_own_sets_waits_for_nothing() {
             turn: 0,
             time_shift: 0,
             said: Default::default(),
+            read_position: false,
             seed_blend: false,
             ours: None,
             out: dir.join(format!("waits-none-{i}.jpg")),
@@ -8244,6 +8446,7 @@ fn a_set_short_of_the_card_waits_once() {
             turn: 0,
             time_shift: 0,
             said: Default::default(),
+            read_position: false,
             seed_blend: false,
             ours: None,
             out: dir.join(format!("waits-once-{i}.jpg")),
@@ -8368,6 +8571,7 @@ fn a_fill_job_lets_go_for_a_removal_and_clears_it_after() {
             shape: Shape::Linear {
                 from: [0.2, 0.5],
                 to: [0.8, 0.5],
+                curvature: 0.0,
             },
             model: None,
         });
@@ -8590,6 +8794,7 @@ fn a_set_short_of_the_card_gives_it_back_once() {
         turn: 0,
         time_shift: 0,
         said: Default::default(),
+        read_position: false,
         seed_blend: false,
         ours: None,
         out: dir.join(format!("short-set-{i}.jpg")),
@@ -8657,6 +8862,7 @@ fn a_set_short_of_1024_alone_is_written_at_512() {
         turn: 0,
         time_shift: 0,
         said: Default::default(),
+        read_position: false,
         seed_blend: false,
         ours: None,
         out: dir.join(format!("short-set-big-{i}.jpg")),
@@ -8730,6 +8936,7 @@ fn a_canceled_set_is_not_tried_again_at_512() {
             turn: 0,
             time_shift: 0,
             said: Default::default(),
+            read_position: false,
             seed_blend: false,
             ours: None,
             out: dir.join("short-set-cancel.jpg"),
@@ -8755,7 +8962,12 @@ fn a_canceled_set_is_not_tried_again_at_512() {
 fn sky_frames(
     what: &str,
     names: &[(&str, Option<u8>)],
-) -> (PathBuf, Vec<PathBuf>, Edit, greycard_ai::Store) {
+) -> (
+    crate::testing::Scratch,
+    Vec<PathBuf>,
+    Edit,
+    greycard_ai::Store,
+) {
     use greycard_edit::mask::Component;
     let files: Vec<&str> = names.iter().map(|(n, _)| *n).collect();
     let (dir, paths) = dngs(what, &files, 96, 64);
@@ -10341,7 +10553,7 @@ fn a_neighbor_on_a_network_mount_is_not_read_first() {
             (share == folder).then(|| what.to_string())
         })
     }
-    SHARE.with(|s| *s.borrow_mut() = (dir.clone(), "an automount not mounted yet"));
+    SHARE.with(|s| *s.borrow_mut() = (dir.to_path_buf(), "an automount not mounted yet"));
     let mut peeks = Peeks::default();
     peeks.set_remote(on_share);
     let before = touches();
@@ -10601,6 +10813,39 @@ fn a_save_waits_for_its_develop_past_another_job() {
     rig.quiet();
 }
 
+/// A rig let go of right after the keeper says it kept the edit's
+/// pictures, while it is still busy writing the rest, leaves no folder
+/// behind: the rig stops the worker, its pool, and the keeping before
+/// the folder's removal, so nothing writes the folder again after it.
+#[test]
+fn a_rig_let_go_of_mid_keep_leaves_no_folder() {
+    let Some(ctx) = greycard_gpu::Context::own().ok() else {
+        skipped("a rig let go of mid keep");
+        return;
+    };
+    let rig = crate::testing::edited::rig("let-go");
+    rig.worker.set_context(ctx);
+    let dir = rig.dir.to_path_buf();
+    // Clarity: a develop of its own, whose pictures the keeper makes
+    // after the develop lands on the device.
+    let mut clearer = Edit::for_picture();
+    clearer.detail.clarity = 0.4;
+    rig.save(&clearer, 0);
+    rig.worker.send(crate::worker::Job::Develop {
+        edit: clearer,
+        generation: 2,
+        turn: 0,
+        of: None,
+    });
+    rig.kept();
+    drop(rig);
+    let asked = std::time::Instant::now();
+    while asked.elapsed() < std::time::Duration::from_secs(3) {
+        assert!(!dir.exists(), "the folder came back: {}", dir.display());
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
 /// Two sets on the worker back to back, the same file for each, under
 /// Skip and under Increment: the second sees the first's file on the
 /// disk, as it did a frame at a time, though that file was written on
@@ -10632,6 +10877,7 @@ fn a_set_queued_behind_another_sees_its_last_file() {
             turn: 0,
             time_shift: 0,
             said: Default::default(),
+            read_position: false,
             seed_blend: false,
             ours: None,
             out: out.clone(),
@@ -10700,6 +10946,7 @@ fn overwrite_if_changed_passes_over_only_its_own_current_file() {
         turn: 0,
         time_shift: 0,
         said: Box::new(greycard_render::export::said_of(meta)),
+        read_position: false,
         seed_blend: false,
         ours,
         out: out.clone(),
@@ -10814,6 +11061,7 @@ fn a_set_s_frames_are_written_beside_the_next_develop_with_room() {
                 turn: 0,
                 time_shift: 0,
                 said: Default::default(),
+                read_position: false,
                 seed_blend: false,
                 ours: None,
                 out: dir.join(format!("beside-{i}.jpg")),
@@ -10924,6 +11172,7 @@ fn the_worker_waits_for_the_windows_pictures_before_its_next_job() {
         shape: Shape::Linear {
             from: [0.2, 0.5],
             to: [0.8, 0.5],
+            curvature: 0.0,
         },
         model: None,
     });
@@ -11192,6 +11441,210 @@ fn keep_moving(
 /// before it is given up as a machine too loaded to say.
 const OVERSLEPT_TRIES: usize = 4;
 
+/// The same for a test each of whose tries is quick and needs a whole
+/// prefetch without a stall.
+const LOADED_TRIES: usize = 20;
+
+/// After a step, the next frame's base is begun before the whole quiet
+/// is out, once a prefetch has been made and its stages were short. It
+/// waits the whole quiet with none made yet, with a slider moved on the
+/// open frame once it landed, with no graphics card, and for a frame on
+/// a network share.
+#[test]
+fn a_step_begins_the_next_frame_sooner_only_where_a_slider_meets_little() {
+    use super::prefetch::{AFTER_A_STEP, AtCheck, QUIET, at_next_check, said};
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    enum Case {
+        Plain,
+        Touched,
+        NoCard,
+        OnShare,
+        /// On a share, the third step off it.
+        OffShare,
+    }
+    static SHARED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+    fn on_share(_folder: &std::path::Path) -> Option<String> {
+        SHARED
+            .load(std::sync::atomic::Ordering::SeqCst)
+            .then(|| "a network mount (nfs4)".into())
+    }
+    let Some((device, queue)) = device_to_lend("the wait after a step") else {
+        skipped("the wait after a step");
+        return;
+    };
+    // From each of three frames' landings to the first check of the next
+    // one's prefetch: no prefetch made before the first, one before the
+    // others.
+    let begun_after = |attempt: usize, case: Case| {
+        let names = ["A", "B", "C", "D"].map(|n| format!("pf-soon-{attempt}-{case:?}-{n}.dng"));
+        let (dir, p) = dngs(
+            &format!("prefetch-soon-{attempt}-{case:?}"),
+            &names.each_ref().map(String::as_str),
+            96,
+            64,
+        );
+        let (worker, rx) = timed_worker();
+        if case != Case::NoCard {
+            worker.set_gpu(&device, &queue);
+        }
+        SHARED.store(true, std::sync::atomic::Ordering::SeqCst);
+        if matches!(case, Case::OnShare | Case::OffShare) {
+            worker.set_remote_check(on_share);
+        }
+        let wait = std::time::Duration::from_secs(60);
+        let step = |open: usize| {
+            if case == Case::OffShare && open == 2 {
+                SHARED.store(false, std::sync::atomic::Ordering::SeqCst);
+            }
+            let generation = open as u64 + 1;
+            let (at_tx, at_rx) = std::sync::mpsc::channel();
+            let (go_tx, go_rx) = std::sync::mpsc::channel();
+            at_next_check(&p[open + 1], AtCheck::Hold(at_tx, go_rx));
+            worker.send(open_default(&p[open], generation));
+            worker.neighbors(
+                generation,
+                Heading::steady(Side::Next),
+                vec![deep_at(&p[open + 1], Side::Next, 1)],
+            );
+            let (of, landed) = rx.recv_timeout(wait).expect("the open lands");
+            assert_eq!(of, generation);
+            // Touched too late to hold the short wait back, it says
+            // nothing.
+            let mut in_time = true;
+            if case == Case::Touched {
+                // Past the end of the develop, which follows its delivery.
+                std::thread::sleep(QUIET / 12);
+                worker.window_at_work();
+                in_time = landed.elapsed() < AFTER_A_STEP;
+            }
+            at_rx.recv_timeout(wait).expect("held");
+            let after = in_time.then(|| landed.elapsed());
+            go_tx.send(()).unwrap();
+            until("the next frame's base made", &|| {
+                said(&names[open + 1])
+                    .iter()
+                    .any(|l| l.starts_with("prefetched"))
+            });
+            after
+        };
+        let after = [step(0), step(1), step(2)];
+        worker.stop();
+        crate::testing::remove_dir_retry(&dir);
+        after
+    };
+    // Never sooner than it may, however loaded the machine. Sooner where
+    // it may be takes one try that met no stall: a stage held up past
+    // half a second rightly keeps the whole wait at the next step.
+    for (case, sooner) in [
+        (Case::Plain, [false, true, true]),
+        (Case::Touched, [false; 3]),
+        (Case::NoCard, [false; 3]),
+        (Case::OnShare, [false; 3]),
+        (Case::OffShare, [false, false, true]),
+    ] {
+        let right = (0..LOADED_TRIES).any(|attempt| {
+            let after = begun_after(attempt, case);
+            eprintln!("{case:?}: begun after {after:?}");
+            let steps = || after.iter().zip(sooner);
+            for (after, may) in steps() {
+                assert!(may || after.is_none_or(|a| a >= QUIET), "{case:?}");
+            }
+            if sooner.contains(&true) {
+                steps().any(|(after, may)| may && after.is_some_and(|a| a < QUIET))
+            } else {
+                after.iter().all(Option::is_some)
+            }
+        });
+        assert!(right, "{case:?}");
+    }
+}
+
+/// The check of what the next frame's folder is on is asked with the
+/// queue free: the window sends to the worker while a slow one runs. Nor
+/// is it asked before the short wait is out.
+#[test]
+fn a_slow_check_for_a_share_never_holds_the_window() {
+    use super::prefetch::{AFTER_A_STEP, said};
+    use std::sync::atomic::{AtomicBool, Ordering};
+    static ASKED: Mutex<Option<Instant>> = Mutex::new(None);
+    static ANSWER: AtomicBool = AtomicBool::new(false);
+    fn slow(_folder: &std::path::Path) -> Option<String> {
+        ASKED.lock().unwrap().get_or_insert_with(Instant::now);
+        while !ANSWER.load(Ordering::SeqCst) {
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        None
+    }
+    let Some((device, queue)) = device_to_lend("a slow check for a share") else {
+        skipped("a slow check for a share");
+        return;
+    };
+    for attempt in 0..LOADED_TRIES {
+        let names = ["A", "B", "C"].map(|n| format!("pf-slow-{attempt}-{n}.dng"));
+        let (dir, p) = dngs(
+            &format!("prefetch-slow-check-{attempt}"),
+            &names.each_ref().map(String::as_str),
+            96,
+            64,
+        );
+        let (worker, rx) = timed_worker();
+        worker.set_gpu(&device, &queue);
+        worker.set_remote_check(slow);
+        let wait = std::time::Duration::from_secs(60);
+        let open = |at: usize| {
+            let generation = at as u64 + 1;
+            worker.send(open_default(&p[at], generation));
+            worker.neighbors(
+                generation,
+                Heading::steady(Side::Next),
+                vec![deep_at(&p[at + 1], Side::Next, 1)],
+            );
+            let (landed, at) = rx.recv_timeout(wait).expect("the open lands");
+            assert_eq!(landed, generation);
+            at
+        };
+        let made = |name: &String| said(name).iter().any(|l| l.starts_with("prefetched"));
+        open(0);
+        until("the first prefetch", &|| made(&names[1]));
+        assert!(ASKED.lock().unwrap().is_none(), "nothing hangs on it yet");
+        let landed = open(1);
+        until("the check asked, or the next frame made without", &|| {
+            ASKED.lock().unwrap().is_some() || made(&names[2])
+        });
+        let Some(asked) = *ASKED.lock().unwrap() else {
+            // A stage of the first prefetch held up past half a second by
+            // a loaded machine: no short wait, and nothing to ask.
+            worker.stop();
+            crate::testing::remove_dir_retry(&dir);
+            continue;
+        };
+        // A job sent within the short wait is not held by it.
+        assert!(asked - landed >= AFTER_A_STEP, "{:?}", asked - landed);
+        // The check answers after 5 s whatever happens, so a window held
+        // fails the test rather than hang it.
+        let answering = std::thread::spawn(|| {
+            let began = Instant::now();
+            while began.elapsed().as_secs() < 5 && !ANSWER.load(Ordering::SeqCst) {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            ANSWER.swap(true, Ordering::SeqCst)
+        });
+        worker.neighbors(
+            2,
+            Heading::steady(Side::Next),
+            vec![deep_at(&p[2], Side::Next, 1)],
+        );
+        let held = ANSWER.swap(true, Ordering::SeqCst);
+        answering.join().unwrap();
+        assert!(!held, "the window waited for the check");
+        until("the next frame made after the answer", &|| made(&names[2]));
+        worker.stop();
+        crate::testing::remove_dir_retry(&dir);
+        return;
+    }
+    panic!("the machine too loaded to say");
+}
+
 /// A slider moved on the open frame (the window's preview, which asks
 /// the worker for nothing) has a prefetch under way give way at its next
 /// stage, said as the window's doing, and none begins again until the
@@ -11377,4 +11830,60 @@ fn a_save_s_pictures_wait_for_the_window_to_rest() {
         eprintln!("moves {gap:?} apart against a quiet of {quiet:?}: again");
     }
     panic!("every try's moves overslept the quiet");
+}
+
+/// A develop of a `w` by `h` ramp carrying a guide plane and the
+/// masks' detail bands made on it, as a full-size develop has them.
+fn develop_with_planes(w: usize, h: usize) -> FrameDevelop {
+    let mut image = WorkingImage::new(w, h);
+    for (i, px) in image.data.as_chunks_mut::<3>().0.iter_mut().enumerate() {
+        let (x, y) = ((i % w) as f32 / w as f32, (i / w) as f32 / h as f32);
+        *px = [0.05 + 0.5 * x, 0.05 + 0.4 * y, 0.3];
+    }
+    let guide = greycard_render::finish::guide_plane(&image);
+    let planes = greycard_render::detail::DetailPlanes::make(
+        &image,
+        None,
+        1.0,
+        greycard_edit::DetailWants {
+            texture: true,
+            ..Default::default()
+        },
+    )
+    .expect("texture asks for the bands");
+    let mut develop = FrameDevelop::of_image(image);
+    develop.input.guide = Some(Arc::new(guide));
+    develop.input.planes = Some(Arc::new(planes));
+    develop
+}
+
+#[test]
+fn a_develop_fitted_to_a_long_edge_describes_the_reduced_picture() {
+    let mut develop = develop_with_planes(160, 100);
+    develop.fit_long_edge(64);
+    let image = develop.image();
+    assert_eq!((image.width, image.height), (64, 40));
+    assert_eq!(develop.input.source, (64, 40));
+    // The full develop's size is still the full develop's.
+    assert_eq!(develop.input.full, (160, 100));
+    assert!(develop.input.guide.is_none());
+    assert!(develop.input.planes.is_none());
+}
+
+#[test]
+fn a_develop_that_already_fits_is_left_as_it_was() {
+    let mut develop = develop_with_planes(60, 40);
+    let image = develop.image.clone();
+    let guide = develop.input.guide.clone().unwrap();
+    let planes = develop.input.planes.clone().unwrap();
+    develop.fit_long_edge(64);
+    assert!(Arc::ptr_eq(&develop.image, &image));
+    assert_eq!(develop.input.source, (60, 40));
+    assert_eq!(develop.input.full, (60, 40));
+    assert!(Arc::ptr_eq(develop.input.guide.as_ref().unwrap(), &guide));
+    assert!(Arc::ptr_eq(develop.input.planes.as_ref().unwrap(), &planes));
+    // At exactly the long edge it fits too.
+    develop.fit_long_edge(60);
+    assert!(Arc::ptr_eq(&develop.image, &image));
+    assert_eq!(develop.input.source, (60, 40));
 }

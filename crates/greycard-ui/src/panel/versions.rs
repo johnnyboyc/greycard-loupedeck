@@ -169,7 +169,7 @@ fn ask_name(st: &mut State, app: &App, path: &Path, id: &str, name: &str, fresh:
     );
     app.set_collection_sheet_note(
         tr!(
-            "A version of {file}, with an edit of its own; the rating, flag, label and keywords are the file's",
+            "A version of {file}, with an edit of its own; the rating, flag, label, and keywords are the file's",
             file = file_name(path)
         )
         .into(),
@@ -351,14 +351,14 @@ pub(crate) fn ask_delete(st: &mut State, app: &App, cells: &[usize]) {
         .filter_map(|&c| st.key_of(c))
         .collect();
     let Some(first) = cells.iter().find(|&&c| st.version_of(c).is_some()) else {
-        app.set_status(tr!("no version is chosen").into());
+        app.set_status(tr!("no version is selected").into());
         return;
     };
     let title = match keys.len() {
         1 => tr!(
             "Delete the version {name} of {file}?",
-            name = st.version_name(*first).unwrap_or_default(),
-            file = file_name(st.path_of(*first))
+            name = super::name_mark(st.version_name(*first).unwrap_or_default()),
+            file = super::name_mark(file_name(st.path_of(*first)))
         ),
         n => tr!("Delete {n} version?" | "Delete {n} versions?" % n),
     };
@@ -369,7 +369,9 @@ pub(crate) fn ask_delete(st: &mut State, app: &App, cells: &[usize]) {
     };
     app.set_delete_title(title.into());
     app.set_delete_text(text.into());
-    app.set_delete_note(tr!("Its edit, history and snapshots go with it.").into());
+    app.set_delete_facts(super::tally(Vec::new()));
+    app.set_delete_place("".into());
+    app.set_delete_note(tr!("Also deletes edit, history, and snapshots.").into());
     app.set_delete_archive("".into());
     app.set_delete_trash(true);
     app.set_delete_permanent(false);
@@ -521,6 +523,8 @@ pub(crate) fn compare(st: &mut State, app: &App, worker: &Worker, from_menu: boo
     };
     tracing::info!("versions: {said}");
     app.set_status(said.into());
+    // The history records what Compare shows along with its screen.
+    crate::panel::visited::heard(app);
 }
 
 /// The status line's word for `left` versions of `name` that compare
@@ -571,13 +575,13 @@ pub(crate) fn fit_compare(st: &mut State, app: &App, path: &Path, was: Option<us
     let changed = was.unwrap_or(cull.compare) != up;
     cull.compare = up;
     cull.anchor = first;
+    cull.keep_pair(app, None);
     cull.note = note;
     cull.versions_of = (up > 1).then(|| path.to_path_buf());
     cull.stack_of = None;
     cull.set = (up > 1).then_some(set);
     cull.status.clear();
     app.set_compare(up as i32);
-    app.set_compare_text(up.to_string().into());
     if changed {
         // The tiles are another size: fitted afresh.
         st.develop.zoom = 0.0;
@@ -664,6 +668,9 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                     app.invoke_lightbox_leave();
                 }
                 app.set_grid_open(false);
+                // Out of the lightbox's loupe the grid opened and shut
+                // in one go: no change for the strip's handler to hear.
+                app.invoke_swap_strip();
             }
             compare(&mut state.borrow_mut(), &app, &worker, true);
         });

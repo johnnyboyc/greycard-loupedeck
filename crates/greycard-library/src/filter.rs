@@ -16,9 +16,11 @@
 //! `:` on a text field is a case-insensitive substring, `=` the
 //! whole value and `!=` not that value; a value with a space in it
 //! goes in double quotes. On a number `:` and `=` are equality and
-//! `<`, `<=`, `>`, `>=` compare; a shutter may be written `1/250`,
-//! a focal length `50mm`, an aperture `f/2.8`, and ISO and rating
-//! are whole numbers; a focus score is nought to one, the index's own
+//! `<`, `<=`, `>`, `>=` compare. Equality takes several values with
+//! commas between, `focal:35,85` for either and `!=` for neither, a
+//! decimal being written with a full stop. A shutter may be written
+//! `1/250`, a focal length `50mm`, an aperture `f/2.8`, and ISO and
+//! rating are whole numbers; a focus score is nought to one, the index's own
 //! measure of how sharp the frame's preview is, and a frame not scored
 //! yet passes no `focus` test. A date is a prefix, `2026`, `2026-09` or
 //! `2026-09-21`, spelled with dashes or EXIF's colons, and every
@@ -73,6 +75,13 @@ pub enum Term {
         field: NumberField,
         op: Cmp,
         value: f64,
+    },
+    /// Several values of one number field (`focal:35,85`): the field
+    /// is any of them, or with `is` false (`!=`) none of them.
+    NumberList {
+        field: NumberField,
+        is: bool,
+        values: Vec<f64>,
     },
     /// A date prefix, normalized to `YYYY-MM-DD HH:MM:SS` as far as
     /// it goes, compared against that much of the file's own.
@@ -593,24 +602,49 @@ fn parse_term(token: &str) -> Result<Term, ParseError> {
         _ => unreachable!("every operator is listed"),
     };
     if let Some(field) = number_field {
-        let value = number(&value, field)
-            .ok_or_else(|| err(format!("{name} wants a number, not {value:?}")))?;
-        if field == NumberField::Rating && (value < 0.0 || value > f64::from(STARS)) {
-            return Err(err(format!("a rating is 0 to {STARS} stars")));
-        }
-        if field == NumberField::Focus && value > 1.0 {
-            return Err(err("a focus score is 0 to 1".to_string()));
-        }
-        // A whole-number field takes a whole number: `rating>2.5`
-        // rounded to `rating>3` would drop the three-star frames it
-        // was asking for.
-        if field.is_whole() && value.fract() != 0.0 {
-            return Err(err(format!("{name} is a whole number; {value} is not one")));
+        let read = |part: &str| {
+            let n = number(part, field)
+                .ok_or_else(|| err(format!("{name} wants a number, not {part:?}")))?;
+            if field == NumberField::Rating && (n < 0.0 || n > f64::from(STARS)) {
+                return Err(err(format!("a rating is 0 to {STARS} stars, not {part:?}")));
+            }
+            if field == NumberField::Focus && n > 1.0 {
+                return Err(err(format!("a focus score is 0 to 1, not {part:?}")));
+            }
+            // A whole-number field takes a whole number: `rating>2.5`
+            // rounded to `rating>3` would drop the three-star frames it
+            // was asking for.
+            if field.is_whole() && n.fract() != 0.0 {
+                return Err(err(format!("{name} is a whole number; {n} is not one")));
+            }
+            Ok(n)
+        };
+        // A comma lists values, a decimal being written with a full
+        // stop. An ordering has one bound, so there a comma is left
+        // to be refused as no number. A bad value is named with its
+        // place in the list, so a long list need not be searched.
+        if matches!(cmp, Cmp::Eq | Cmp::Ne) && value.contains(',') {
+            let count = value.split(',').count();
+            let values = value
+                .split(',')
+                .enumerate()
+                .map(|(i, part)| {
+                    read(part).map_err(|mut e| {
+                        e.reason = format!("{} (value {} of {count})", e.reason, i + 1);
+                        e
+                    })
+                })
+                .collect::<Result<_, _>>()?;
+            return Ok(Term::NumberList {
+                field,
+                is: cmp == Cmp::Eq,
+                values,
+            });
         }
         return Ok(Term::Number {
             field,
             op: cmp,
-            value,
+            value: read(&value)?,
         });
     }
     match field.as_str() {
@@ -764,7 +798,7 @@ fn number(value: &str, field: NumberField) -> Option<f64> {
     let parsed = match v.split_once('/') {
         Some((n, d)) => {
             let (n, d): (f64, f64) = (n.trim().parse().ok()?, d.trim().parse().ok()?);
-            (d != 0.0).then(|| n / d)?
+            (d != 0.0).then_some(n / d)?
         }
         None => v.parse().ok()?,
     };
@@ -828,6 +862,74 @@ fn contains_pattern(value: &str) -> String {
     }
     p.push('%');
     p
+}
+
+/// A LIKE pattern for the keywords under `value` (a path's parent,
+/// `places` for `places/skye`), its wildcards escaped as
+/// [`contains_pattern`]'s are.
+fn child_pattern(value: &str) -> String {
+    let mut p = contains_pattern(value);
+    p.remove(0);
+    p.pop();
+    p.push_str("/%");
+    p
+}
+
+/// Whether `keyword` is `value` or a keyword under it, both folded:
+/// `places` holds `places/skye`. The meta keeps a slash within a part
+/// escaped (`ac\/dc`), so `ac` holds no `ac\/dc`.
+fn is_or_under(keyword: &str, value: &str) -> bool {
+    keyword == value
+        || keyword
+            .strip_prefix(value)
+            .is_some_and(|rest| rest.starts_with('/'))
+}
+
+/// The SQL test of a keyword `k.word` against a value's [`Forms`]:
+/// the keyword itself, one under it ([`is_or_under`]), or the value as
+/// one word.
+const IS_OR_UNDER: &str =
+    "(ulower(k.word) = ? OR ulower(k.word) LIKE ? ESCAPE '\\' OR ulower(k.word) = ?)";
+
+/// A keyword value as it is compared, folded: as typed into a keyword
+/// field (`places / skye` is `places/skye`, a path), and as one word
+/// (`ac/dc` is the word `AC/DC`, which the meta keeps as `ac\/dc`), so
+/// what a chip shows finds it. A facet's value is a keyword as it is
+/// kept, and is both.
+struct Forms {
+    path: String,
+    word: String,
+}
+
+impl Forms {
+    fn typed(value: &str) -> Self {
+        Forms {
+            path: greycard_edit::meta::keyword(value).to_lowercase(),
+            word: greycard_edit::meta::literal(value).to_lowercase(),
+        }
+    }
+
+    fn kept(value: &str) -> Self {
+        let value = value.to_lowercase();
+        Forms {
+            path: value.clone(),
+            word: value,
+        }
+    }
+
+    /// [`IS_OR_UNDER`]'s three parameters.
+    fn params(&self) -> [Param; 3] {
+        [
+            Param::Text(self.path.clone()),
+            Param::Text(child_pattern(&self.path)),
+            Param::Text(self.word.clone()),
+        ]
+    }
+
+    /// The same test of a folded keyword in hand.
+    fn holds(&self, keyword: &str) -> bool {
+        is_or_under(keyword, &self.path) || keyword == self.word
+    }
 }
 
 impl TextField {
@@ -921,15 +1023,16 @@ impl Term {
                             params.push(Param::Text(contains_pattern(value)));
                             ("EXISTS", "ulower(k.word) LIKE ? ESCAPE '\\'")
                         }
+                        // A parent finds the keywords under it.
                         TextOp::Equals => {
-                            params.push(Param::Text(value.clone()));
-                            ("EXISTS", "ulower(k.word) = ?")
+                            params.extend(Forms::typed(value).params());
+                            ("EXISTS", IS_OR_UNDER)
                         }
                         // No keywords is a known thing, not an
                         // unknown one, so such a file passes.
                         TextOp::NotEquals => {
-                            params.push(Param::Text(value.clone()));
-                            ("NOT EXISTS", "ulower(k.word) = ?")
+                            params.extend(Forms::typed(value).params());
+                            ("NOT EXISTS", IS_OR_UNDER)
                         }
                     };
                     format!(
@@ -972,6 +1075,27 @@ impl Term {
                     }
                 }
             }
+            // Each value as its own test, so a real is matched through
+            // the same window as one asked alone.
+            Term::NumberList { field, is, values } => {
+                let (op, join) = if *is {
+                    (Cmp::Eq, " OR ")
+                } else {
+                    (Cmp::Ne, " AND ")
+                };
+                let each: Vec<String> = values
+                    .iter()
+                    .map(|&value| {
+                        Term::Number {
+                            field: *field,
+                            op,
+                            value,
+                        }
+                        .sql(params)
+                    })
+                    .collect();
+                format!("({})", each.join(join))
+            }
             Term::Date { op, value } => {
                 params.push(Param::Int(value.len() as i64));
                 params.push(Param::Text(value.clone()));
@@ -1005,19 +1129,40 @@ impl Term {
                 if values.is_empty() {
                     return "1".to_string();
                 }
+                // Date prefixes ("2026" or "2026-04") match all days under that
+                // year or month via LIKE. Strip LIKE wildcards before filtering
+                // out empties so a wildcard-only input never becomes `LIKE '%'`.
+                if *facet == Facet::Date {
+                    let starts: Vec<String> = values
+                        .iter()
+                        .map(|v| v.trim().replace(['%', '_'], ""))
+                        .filter(|v| !v.is_empty())
+                        .collect();
+                    if starts.is_empty() {
+                        return "0".to_string();
+                    }
+                    let like = format!("{} LIKE ?", facet.key());
+                    let clause = vec![like.as_str(); starts.len()].join(" OR ");
+                    params.extend(starts.into_iter().map(|v| Param::Text(format!("{v}%"))));
+                    return format!("({clause})");
+                }
+                if *facet == Facet::Keyword {
+                    // Each keyword picked, and the keywords under it.
+                    let clause = vec![IS_OR_UNDER; values.len()].join(" OR ");
+                    for v in values {
+                        params.extend(Forms::kept(v).params());
+                    }
+                    return format!(
+                        "EXISTS (SELECT 1 FROM keywords k WHERE k.file = files.id AND ({clause}))"
+                    );
+                }
                 let bound: Vec<Param> = values.iter().filter_map(|v| facet.param(v)).collect();
                 if bound.is_empty() {
                     return "0".to_string();
                 }
                 let marks = vec!["?"; bound.len()].join(", ");
                 params.extend(bound);
-                match facet {
-                    Facet::Keyword => format!(
-                        "EXISTS (SELECT 1 FROM keywords k WHERE k.file = files.id \
-                         AND ulower(k.word) IN ({marks}))"
-                    ),
-                    _ => format!("{} IN ({marks})", facet.key()),
-                }
+                format!("{} IN ({marks})", facet.key())
             }
             // A file with no value is NULL in the `IN`, and passes.
             Term::NotFacet { facet, values } => {
@@ -1068,8 +1213,8 @@ impl Term {
                 value,
             } => match op {
                 TextOp::Contains => keywords().any(|k| k.contains(value.as_str())),
-                TextOp::Equals => keywords().any(|k| k == *value),
-                TextOp::NotEquals => !keywords().any(|k| k == *value),
+                TextOp::Equals => keywords().any(|k| Forms::typed(value).holds(&k)),
+                TextOp::NotEquals => !keywords().any(|k| Forms::typed(value).holds(&k)),
             },
             Term::Text {
                 field: TextField::Name,
@@ -1091,6 +1236,11 @@ impl Term {
                     Cmp::Ge => r >= v,
                 }
             }
+            Term::NumberList {
+                field: NumberField::Rating,
+                is,
+                values,
+            } => values.iter().any(|v| *v as i64 == i64::from(meta.rating)) == *is,
             Term::Flag { is, flag } => (meta.flag == *flag) == *is,
             Term::Label { is, label } => (meta.label == *label) == *is,
             Term::Missing(yes) => !*yes,
@@ -1100,7 +1250,7 @@ impl Term {
                 values,
             } => {
                 values.is_empty()
-                    || keywords().any(|k| values.iter().any(|v| v.to_lowercase() == k))
+                    || keywords().any(|k| values.iter().any(|v| Forms::kept(v).holds(&k)))
             }
             Term::Facet {
                 facet: Facet::Kind,
@@ -1347,6 +1497,42 @@ mod tests {
     }
 
     #[test]
+    fn a_picked_date_holds_the_days_under_a_year_or_a_month() {
+        let filter = Filter {
+            terms: vec![Term::Facet {
+                facet: Facet::Date,
+                values: vec!["2026".into(), "2025-04".into(), "2024-01-02".into()],
+            }],
+        };
+        let (sql, params) = filter.to_sql();
+        let like = "substr(files.taken_at, 1, 10) LIKE ?";
+        assert_eq!(sql, format!("({like} OR {like} OR {like})"));
+        assert_eq!(
+            params,
+            [
+                Param::Text("2026%".into()),
+                Param::Text("2025-04%".into()),
+                Param::Text("2024-01-02%".into())
+            ]
+        );
+        // Wildcard characters in a value are stripped; a wildcard-only value matches nothing.
+        let odd = Filter {
+            terms: vec![Term::Facet {
+                facet: Facet::Date,
+                values: vec!["20_6%".into()],
+            }],
+        };
+        assert_eq!(odd.to_sql().1, [Param::Text("206%".into())]);
+        let only_wild = Filter {
+            terms: vec![Term::Facet {
+                facet: Facet::Date,
+                values: vec!["%_".into()],
+            }],
+        };
+        assert_eq!(only_wild.to_sql(), ("0".to_string(), vec![]));
+    }
+
+    #[test]
     fn flags_labels_and_missing_are_named_values() {
         assert_eq!(
             one("flag:pick"),
@@ -1436,11 +1622,11 @@ mod tests {
             ),
             (
                 "keyword=wedding",
-                "EXISTS (SELECT 1 FROM keywords k WHERE k.file = files.id AND ulower(k.word) = ?)",
+                "EXISTS (SELECT 1 FROM keywords k WHERE k.file = files.id AND (ulower(k.word) = ? OR ulower(k.word) LIKE ? ESCAPE '\\' OR ulower(k.word) = ?))",
             ),
             (
                 "keyword!=wedding",
-                "NOT EXISTS (SELECT 1 FROM keywords k WHERE k.file = files.id AND ulower(k.word) = ?)",
+                "NOT EXISTS (SELECT 1 FROM keywords k WHERE k.file = files.id AND (ulower(k.word) = ? OR ulower(k.word) LIKE ? ESCAPE '\\' OR ulower(k.word) = ?))",
             ),
             ("kind:raw", "filekind(files.name) = ?"),
             ("kind!=jpg", "filekind(files.name) <> ?"),
@@ -1492,6 +1678,76 @@ mod tests {
         assert_eq!(
             Filter::parse("camera:ÄRGER").unwrap().to_sql().1,
             vec![Param::Text("%ärger%".into())]
+        );
+    }
+
+    /// `focal:35,85` is either of the two, `!=` neither, and each
+    /// value is read and checked as it would be on its own.
+    #[test]
+    fn a_number_takes_several_values() {
+        let sql = |t: &str| Filter::parse(t).unwrap().to_sql();
+        assert_eq!(
+            sql("iso:400,800,1600"),
+            (
+                "(files.iso = ? OR files.iso = ? OR files.iso = ?)".to_string(),
+                vec![Param::Int(400), Param::Int(800), Param::Int(1600)]
+            )
+        );
+        assert_eq!(sql("iso!=400,800").0, "(files.iso <> ? AND files.iso <> ?)");
+        assert_eq!(
+            sql("focal=35,85").0,
+            "((files.focal >= ? AND files.focal <= ?) \
+             OR (files.focal >= ? AND files.focal <= ?))"
+        );
+        assert_eq!(sql("focal:35mm,85mm"), sql("focal:35,85"));
+        assert_eq!(sql("iso:ISO400,ISO800"), sql("iso:400,800"));
+        assert_eq!(sql("shutter:1/250,1/60").1.len(), 4);
+        assert_eq!(sql(r#"iso:"400, 800""#), sql("iso:400,800"));
+        assert!(is_term("focal:35,85"));
+        // An empty place or a value that is no number refuses the
+        // whole term, and an ordering has no list to compare with.
+        for text in [
+            "iso:400,",
+            "iso:,400",
+            "iso:400,,800",
+            "iso:400,high",
+            "iso>=400,800",
+            "focal<35,85",
+        ] {
+            assert!(refused(text).contains("wants a number"), "{text}");
+        }
+        assert!(refused("rating:3,9").contains("0 to 5"));
+        assert!(refused("iso:400,1.5").contains("whole number"));
+        assert!(refused("focus:0.5,2").contains("0 to 1"));
+    }
+
+    /// A bad value in a list is named, with its place in the list.
+    #[test]
+    fn a_bad_value_in_a_list_is_named_with_its_place() {
+        assert_eq!(
+            refused("iso:400,high,800"),
+            r#"iso:400,high,800: iso wants a number, not "high" (value 2 of 3)"#
+        );
+        assert_eq!(
+            refused("iso:400,"),
+            r#"iso:400,: iso wants a number, not "" (value 2 of 2)"#
+        );
+        assert_eq!(
+            refused("rating:9,3"),
+            r#"rating:9,3: a rating is 0 to 5 stars, not "9" (value 1 of 2)"#
+        );
+        assert_eq!(
+            refused("focus:0.5,2"),
+            r#"focus:0.5,2: a focus score is 0 to 1, not "2" (value 2 of 2)"#
+        );
+        assert_eq!(
+            refused("iso:400,1.5"),
+            "iso:400,1.5: iso is a whole number; 1.5 is not one (value 2 of 2)"
+        );
+        // One value alone has no place to name.
+        assert_eq!(
+            refused("iso:high"),
+            r#"iso:high: iso wants a number, not "high""#
         );
     }
 

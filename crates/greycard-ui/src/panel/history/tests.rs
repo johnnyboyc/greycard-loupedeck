@@ -1,4 +1,5 @@
 use super::*;
+use crate::FilterState;
 use crate::worker::Outcome;
 use greycard_edit::{Exported, Sidecar};
 use std::path::PathBuf;
@@ -47,7 +48,7 @@ fn undo_in_develop_takes_back_a_mark_and_brings_the_frame_back() {
     let (state, _worker) = crate::testing::state_for(&app, crate::testing::folder(3));
     app.invoke_select(0);
     // The rejects hidden.
-    app.invoke_filter_flag_toggled(2, true);
+    app.global::<FilterState>().invoke_flag_toggled(2, true);
     assert_eq!(state.borrow().views.shown, vec![0, 1, 2]);
 
     app.invoke_meta_key("x".into());
@@ -58,7 +59,7 @@ fn undo_in_develop_takes_back_a_mark_and_brings_the_frame_back() {
     assert_eq!(state.borrow().sidecars[0].meta.flag, Flag::None);
     assert_eq!(state.borrow().views.shown, vec![0, 1, 2]);
     assert_eq!(state.borrow().current, Some(0), "back on the frame");
-    assert_eq!(app.get_status(), "Undo: Unflagged");
+    assert_eq!(crate::testing::toast(&app), "Undo: Unflagged");
     for i in 0..3 {
         assert_eq!(state.borrow().sidecars[i].states(), 1, "no edit moved");
     }
@@ -67,7 +68,7 @@ fn undo_in_develop_takes_back_a_mark_and_brings_the_frame_back() {
     assert_eq!(state.borrow().sidecars[0].meta.flag, Flag::Reject);
     assert_eq!(state.borrow().views.shown, vec![1, 2]);
     assert_eq!(state.borrow().current, Some(1));
-    assert_eq!(app.get_status(), "Redo: Rejected");
+    assert_eq!(crate::testing::toast(&app), "Redo: Rejected");
 }
 
 /// Last done first: an edit and then a mark undo the mark and
@@ -163,7 +164,7 @@ fn undo_in_the_library_takes_back_a_mark() {
     let (state, _worker) = crate::testing::state_for(&app, crate::testing::folder(3));
     app.invoke_select(1);
     app.set_grid_open(true);
-    app.invoke_filter_flag_toggled(2, true);
+    app.global::<FilterState>().invoke_flag_toggled(2, true);
     app.invoke_meta_key("x".into());
     assert_eq!(state.borrow().views.shown, vec![0, 2]);
     app.invoke_undo();
@@ -353,7 +354,7 @@ fn the_undo_after_a_mark_s_steps_the_frame_it_went_to() {
         app.set_exposure(0.5);
         save(&app, &state);
     }
-    app.invoke_filter_flag_toggled(2, true);
+    app.global::<FilterState>().invoke_flag_toggled(2, true);
     app.invoke_meta_key("x".into());
     assert_eq!(state.borrow().current, Some(1));
     app.invoke_undo();
@@ -379,7 +380,7 @@ fn a_mark_s_undo_with_a_tool_or_the_crop_up_moves_as_a_click_does() {
         app.invoke_new_mask();
         save(&app, &state);
         app.invoke_select(0);
-        app.invoke_filter_flag_toggled(2, true);
+        app.global::<FilterState>().invoke_flag_toggled(2, true);
         app.invoke_meta_key("x".into());
         assert_eq!(state.borrow().current, Some(1));
         if crop {
@@ -465,7 +466,7 @@ fn undo_in_develop_reaches_only_the_open_frame_s_marks() {
 
     // Cull walks every frame's marks, the redone one first, then
     // those passed over in the order they were made.
-    app.invoke_cull_toggled();
+    crate::testing::cull_toggled(&app);
     assert!(crate::panel::cull::cull_mode(&state.borrow()));
     app.invoke_undo();
     assert_eq!(ratings(&state), [3, 0, 5]);
@@ -493,7 +494,7 @@ fn the_mark_that_moved_the_window_is_undone_and_no_older_one() {
     app.invoke_select(2);
     app.invoke_meta_key("2".into());
     app.invoke_select(0);
-    app.invoke_filter_flag_toggled(2, true);
+    app.global::<FilterState>().invoke_flag_toggled(2, true);
     app.invoke_meta_key("x".into());
     assert_eq!(state.borrow().current, Some(1));
 
@@ -540,7 +541,7 @@ fn a_redo_follows_an_undo_that_moved_the_window() {
     app.invoke_select(0);
     app.invoke_meta_key("p".into());
     // The picks alone shown.
-    app.invoke_filter_flag_toggled(1, false);
+    app.global::<FilterState>().invoke_flag_toggled(1, false);
     assert_eq!(state.borrow().views.shown, vec![0, 1]);
     app.invoke_undo();
     assert_eq!(state.borrow().sidecars[0].meta.flag, Flag::None);
@@ -558,7 +559,7 @@ fn a_redo_follows_an_undo_that_moved_the_window() {
 /// each, the ratings after each walk.
 fn cull_walk(app: &App, state: &Rc<Shared>, n: usize) -> (Vec<u8>, Vec<u8>) {
     if !crate::panel::cull::cull_mode(&state.borrow()) {
-        app.invoke_cull_toggled();
+        crate::testing::cull_toggled(app);
     }
     for _ in 0..n {
         app.invoke_undo();
@@ -670,13 +671,13 @@ fn a_carry_ends_when_cull_steps_off_the_frame() {
     let app = crate::testing::window(3);
     let (state, _worker) = crate::testing::state_for(&app, crate::testing::folder(3));
     app.invoke_select(0);
-    app.invoke_filter_flag_toggled(2, true);
+    app.global::<FilterState>().invoke_flag_toggled(2, true);
     app.invoke_meta_key("x".into());
     assert_eq!(state.borrow().current, Some(1));
-    app.invoke_cull_toggled();
+    crate::testing::cull_toggled(&app);
     crate::panel::cull::cull_select(&mut state.borrow_mut(), &app, 2);
     crate::panel::cull::cull_select(&mut state.borrow_mut(), &app, 1);
-    app.invoke_cull_toggled();
+    crate::testing::cull_toggled(&app);
     assert!(!crate::panel::cull::cull_mode(&state.borrow()));
     assert_eq!(state.borrow().current, Some(1));
     app.invoke_undo();
@@ -705,7 +706,7 @@ fn a_carried_selection_reject_goes_whole_in_a_share_or_not_at_all() {
         let (state, _worker) = crate::testing::state_for(&app, crate::testing::folder(3));
         app.invoke_select(0);
         app.invoke_step(1, true);
-        app.invoke_filter_flag_toggled(2, true);
+        app.global::<FilterState>().invoke_flag_toggled(2, true);
         app.invoke_meta_key("x".into());
         assert_eq!(state.borrow().current, Some(2));
         for &f in later {
@@ -737,7 +738,7 @@ fn a_reject_in_the_grid_that_moved_the_window_is_undone_in_develop() {
     let (state, _worker) = crate::testing::state_for(&app, crate::testing::folder(3));
     app.invoke_select(0);
     app.set_grid_open(true);
-    app.invoke_filter_flag_toggled(2, true);
+    app.global::<FilterState>().invoke_flag_toggled(2, true);
     app.invoke_meta_key("x".into());
     assert_eq!(state.borrow().current, Some(1));
     app.set_grid_open(false);
@@ -757,8 +758,8 @@ fn a_reject_in_cull_that_moved_the_window_is_undone_in_develop() {
         let app = crate::testing::window(3);
         let (state, _worker) = crate::testing::state_for(&app, crate::testing::folder(3));
         app.invoke_select(0);
-        app.invoke_filter_flag_toggled(2, true);
-        app.invoke_cull_toggled();
+        app.global::<FilterState>().invoke_flag_toggled(2, true);
+        crate::testing::cull_toggled(&app);
         app.invoke_meta_key("x".into());
         assert_eq!(state.borrow().current, Some(1), "{moved_on}");
         if moved_on {
@@ -766,7 +767,7 @@ fn a_reject_in_cull_that_moved_the_window_is_undone_in_develop() {
             app.invoke_select(1);
             assert_eq!(state.borrow().current, Some(2));
         }
-        app.invoke_cull_toggled();
+        crate::testing::cull_toggled(&app);
         assert!(!crate::panel::cull::cull_mode(&state.borrow()));
         app.invoke_undo();
         let st = state.borrow();
@@ -874,7 +875,7 @@ fn marks(app: &App, row: usize) -> (bool, bool) {
     (t.edited, t.exported)
 }
 
-/// A saved edit puts the pencil on the frame's cell, a reset takes
+/// A saved edit puts its mark on the frame's cell, a reset takes
 /// it off again whatever history it leaves, and a frame never
 /// touched wears nothing.
 #[test]
@@ -894,10 +895,6 @@ fn a_saved_edit_shows_its_mark_and_a_reset_hides_it() {
         1,
         "drawn once, on the one cell"
     );
-    assert_eq!(
-        crate::testing::count_id(&app, "ThumbMarks::exported-mark"),
-        0
-    );
 
     // Reset: the panel back to the default is a state of its own,
     // and the frame is no longer edited.
@@ -908,9 +905,9 @@ fn a_saved_edit_shows_its_mark_and_a_reset_hides_it() {
     assert_eq!(crate::testing::count_id(&app, "ThumbMarks::edited-mark"), 0);
 }
 
-/// An export landing puts its mark on the cell, beside the pencil
-/// when the frame is edited as well, and one that failed puts
-/// none.
+/// An export landing is on the frame's row, beside its edit when the
+/// frame is edited as well, and one that failed is not. The cell draws
+/// no mark for it.
 #[test]
 fn an_export_landing_shows_its_mark() {
     let app = crate::testing::window(2);
@@ -946,20 +943,12 @@ fn an_export_landing_shows_its_mark() {
     );
     assert_eq!(marks(&app, 0), (false, true));
     assert_eq!(marks(&app, 1), (false, false));
-    assert_eq!(
-        crate::testing::count_id(&app, "ThumbMarks::exported-mark"),
-        1
-    );
     assert_eq!(crate::testing::count_id(&app, "ThumbMarks::edited-mark"), 0);
 
-    // Edited as well: both, together.
+    // Edited as well: both on the row, and the edit's mark drawn.
     app.set_exposure(0.5);
     save(&app, &state);
     assert_eq!(marks(&app, 0), (true, true));
-    assert_eq!(
-        crate::testing::count_id(&app, "ThumbMarks::exported-mark"),
-        1
-    );
     assert_eq!(crate::testing::count_id(&app, "ThumbMarks::edited-mark"), 1);
 }
 
@@ -1819,11 +1808,11 @@ fn a_click_away_from_a_new_snapshot_s_name_ends_the_naming() {
     );
     past_double_click();
     assert!(
-        app.get_status()
+        crate::testing::toast(&app)
             .as_str()
             .contains("Keep is the current state"),
         "{}",
-        app.get_status()
+        crate::testing::toast(&app)
     );
 }
 
@@ -1925,18 +1914,7 @@ fn a_snapshot_s_icons_restore_and_rename_and_a_double_click_only_renames() {
     assert_eq!(app.get_tip_text(), "", "the press took the hover text down");
     assert_eq!(exposure(&state), 0.0, "restored");
     assert_eq!(app.get_snapshot_editing(), -1, "and not renamed");
-    // The hover's words stand over the status while the pointer
-    // stays on the row; away from it, the restore's are there.
-    app.window()
-        .dispatch_event(slint::platform::WindowEvent::PointerMoved {
-            position: slint::LogicalPosition::new(750.0, 450.0),
-        });
-    slint::platform::update_timers_and_animations();
-    assert!(
-        app.get_status().as_str().contains("Base restored"),
-        "{}",
-        app.get_status()
-    );
+    assert_eq!(testing::toast(&app), "Base restored");
 }
 
 /// The part `part` (its row, its restore or rename icon) of the
@@ -2598,4 +2576,417 @@ fn a_flip_back_keeps_a_step_an_export_waiting_on_its_folder_holds() {
     );
     assert!(lens_on(&state));
     crate::testing::remove_dir_retry(&dir);
+}
+
+/// Issue 634: the open frame, its develop at the default edit, then a
+/// move of `change` recorded and developed; with `raw` a decoded frame
+/// behind it, so the engine's own test decides, and without one the
+/// window's. Undoing the move asks for a develop, and so does redoing
+/// it.
+fn undo_and_redo_develop(change: impl Fn(&mut Edit), raw: bool) {
+    use greycard_core::color::profile_from_frame;
+    let app = crate::testing::window(1);
+    let (state, worker) = crate::testing::state_for(&app, crate::testing::folder(1));
+    app.invoke_select(0);
+    if raw {
+        let frame = crate::panel::viewport::tests::daylight_frame();
+        let profile = profile_from_frame(&frame).unwrap();
+        state.borrow_mut().develop.frame = Some((Arc::new(frame), Box::new(profile)));
+    }
+    {
+        let mut st = state.borrow_mut();
+        let mut edit = st.develop.edit.clone();
+        change(&mut edit);
+        st.line_mut(0).expect("the open frame's line").record(edit);
+        take_current_settled(&mut st, &app, &worker);
+    }
+    let generation = || state.borrow().develop.generation;
+    let before = generation();
+    app.invoke_undo_edit();
+    assert_eq!(generation(), before + 1, "the undo develops");
+    app.invoke_redo_edit();
+    assert_eq!(generation(), before + 2, "the redo develops");
+    crate::STATE.with(|s| *s.borrow_mut() = None);
+}
+
+fn bloom(e: &mut Edit) {
+    e.effects.bloom.enabled = true;
+    e.effects.bloom.amount = 0.5;
+}
+
+fn lens_blur(e: &mut Edit) {
+    e.lens_blur.enabled = true;
+    e.lens_blur.amount = 0.5;
+}
+
+fn film(e: &mut Edit) {
+    e.film.enabled = true;
+    e.film.negative = "kodak_portra_400".into();
+    e.film.paper = "kodak_portra_endura".into();
+}
+
+#[test]
+fn undoing_a_bloom_develops() {
+    undo_and_redo_develop(bloom, false);
+    undo_and_redo_develop(bloom, true);
+}
+
+#[test]
+fn undoing_a_lens_blur_develops() {
+    undo_and_redo_develop(lens_blur, false);
+    undo_and_redo_develop(lens_blur, true);
+}
+
+/// The window's test only: on a raw the engine's list decides, and
+/// whether the film is in it turns on the process's film data, which
+/// other tests set (`stages`' own tests read the film's lists).
+#[test]
+fn undoing_a_film_develops() {
+    undo_and_redo_develop(film, false);
+}
+
+/// The window's own test, where it has no frame: a Bloom's threshold
+/// reads the Exposure, so an Exposure move under one develops; with
+/// no effect and no film it stays the finish's.
+#[test]
+fn the_exposure_develops_only_under_an_effect_or_the_film() {
+    let moved = |e: &Edit| {
+        let mut m = e.clone();
+        m.light.exposure = 1.0;
+        m
+    };
+    let plain = Edit::default();
+    assert!(same_develop(&plain, &moved(&plain)));
+    for change in [bloom, film] {
+        let mut e = Edit::default();
+        change(&mut e);
+        assert!(!same_develop(&e, &moved(&e)));
+    }
+}
+
+/// Two sliders moved within the rest are two steps, each the panel as
+/// its slider left it; one slider moved many times within the rest is
+/// one step, at its last value; and a rest between two runs of one
+/// slider makes two.
+#[test]
+fn each_setting_moved_within_the_rest_is_a_step_of_its_own() {
+    let app = crate::testing::window(1);
+    let (state, _worker) = crate::testing::state_for(&app, crate::testing::folder(1));
+    app.invoke_select(0);
+    let rest = || {
+        i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(
+            crate::panel::edit::SAVE_MS + 100,
+        ));
+        slint::platform::update_timers_and_animations();
+    };
+    let quick = || {
+        i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(100));
+        slint::platform::update_timers_and_animations();
+    };
+    rest();
+    let looks = |state: &Rc<Shared>| {
+        let st = state.borrow();
+        let line = &st.sidecars[0];
+        line.history
+            .iter()
+            .map(|s| s.edit())
+            .chain([line.current()])
+            .map(|e| (e.light.exposure, e.light.tone.shadows))
+            .collect::<Vec<_>>()
+    };
+    let before = looks(&state).len();
+
+    // Exposure, a little at a time, then Shadows, all within the rest.
+    for ev in [0.1, 0.2, 0.3] {
+        app.set_exposure(ev);
+        app.invoke_view_changed();
+        quick();
+    }
+    app.set_shadows(0.4);
+    app.invoke_view_changed();
+    quick();
+    rest();
+    let now = looks(&state);
+    assert_eq!(now.len(), before + 2, "{now:?}");
+    assert_eq!(now[now.len() - 2..], [(0.3, 0.0), (0.3, 0.4)]);
+    let names: Vec<String> = rows(&app).into_iter().map(|r| r.0).collect();
+    assert!(names[0].contains("Shadows"), "{names:?}");
+    assert!(names[1].contains("Exposure"), "{names:?}");
+
+    // Exposure again, past the rest twice: two steps.
+    app.set_exposure(0.5);
+    app.invoke_view_changed();
+    rest();
+    app.set_exposure(0.6);
+    app.invoke_view_changed();
+    rest();
+    let now = looks(&state);
+    assert_eq!(now.len(), before + 4, "{now:?}");
+    assert_eq!(now[now.len() - 2..], [(0.5, 0.4), (0.6, 0.4)]);
+
+    // An undo between: the panel before it is no step to make.
+    app.set_exposure(0.7);
+    app.invoke_view_changed();
+    quick();
+    app.invoke_undo();
+    app.set_shadows(0.1);
+    app.invoke_view_changed();
+    rest();
+    let now = looks(&state);
+    assert_eq!(now[now.len() - 2..], [(0.6, 0.4), (0.6, 0.1)], "{now:?}");
+}
+
+/// Something that lands under the panel after the change that asked for
+/// it (here the learned denoiser's blend from the ISO, as the open's
+/// develop brings it) is in that change's step when the next change,
+/// moving another setting, records it: not left out of it, to come in
+/// with the next change's step.
+#[test]
+fn what_lands_after_a_change_is_in_its_step_not_the_next() {
+    let app = crate::testing::window(1);
+    let (state, _worker) = crate::testing::state_for(&app, crate::testing::folder(1));
+    app.invoke_select(0);
+    let pass = |ms| {
+        i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(ms));
+        slint::platform::update_timers_and_animations();
+    };
+    pass(crate::panel::edit::SAVE_MS + 100);
+    let before = state.borrow().sidecars[0].states();
+    let blend = state.borrow().develop.edit.noise.learned_strength + 0.25;
+
+    app.set_exposure(0.3);
+    app.invoke_view_changed();
+    pass(100);
+    // As `deliver` takes the blend.
+    crate::panel::edit::landed_under_panel(&mut state.borrow_mut(), |e| {
+        e.noise.learned_strength = blend;
+    });
+    app.set_denoise_learned_strength(blend);
+    app.set_shadows(0.4);
+    app.invoke_view_changed();
+    pass(crate::panel::edit::SAVE_MS + 100);
+
+    let st = state.borrow();
+    let line = &st.sidecars[0];
+    assert_eq!(line.states(), before + 2);
+    let exposure = line.history.last().expect("the Exposure's step").edit();
+    assert_eq!(
+        (exposure.light.exposure, exposure.light.tone.shadows),
+        (0.3, 0.0)
+    );
+    assert_eq!(
+        exposure.noise.learned_strength, blend,
+        "the Exposure's step"
+    );
+    let shadows = line.current();
+    assert_eq!(
+        greycard_edit::setting::moved(exposure, shadows)
+            .iter()
+            .map(|s| s.path())
+            .collect::<Vec<_>>(),
+        ["light/tone/shadows"]
+    );
+}
+
+/// The step a change owes when the next moves another setting is not
+/// recorded while the hand is on the controls, only before the panel
+/// is: by the rest, or by an Undo before it, which then takes back the
+/// last setting moved and not both.
+#[test]
+fn a_step_owed_waits_for_the_panels_record_and_an_undo_finds_it() {
+    let app = crate::testing::window(1);
+    let (state, _worker) = crate::testing::state_for(&app, crate::testing::folder(1));
+    app.invoke_select(0);
+    let pass = |ms| {
+        i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(ms));
+        slint::platform::update_timers_and_animations();
+    };
+    pass(crate::panel::edit::SAVE_MS + 100);
+    let before = state.borrow().sidecars[0].states();
+
+    app.set_exposure(0.3);
+    app.invoke_view_changed();
+    pass(100);
+    app.set_shadows(0.4);
+    app.invoke_view_changed();
+    pass(100);
+    assert_eq!(
+        state.borrow().sidecars[0].states(),
+        before,
+        "nothing recorded while the hand moves"
+    );
+    app.invoke_undo();
+    let st = state.borrow();
+    let line = &st.sidecars[0];
+    assert_eq!(
+        line.states(),
+        before + 2,
+        "the Exposure's step and the Shadows'"
+    );
+    let now = line.current();
+    assert_eq!((now.light.exposure, now.light.tone.shadows), (0.3, 0.0));
+}
+
+/// With the log at debug, each rest sums up how long the changes since
+/// the last one took to find the settings they moved, and says what the
+/// panel was editing: the global look, or a mask with its brush strokes
+/// counted. Without debug, nothing is timed.
+#[test]
+fn the_settings_moved_check_is_summed_up_in_the_log_at_each_rest() {
+    use std::sync::{Arc, Mutex};
+    #[derive(Clone, Default)]
+    struct Lines(Arc<Mutex<Vec<u8>>>);
+    impl std::io::Write for Lines {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(buf);
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let app = crate::testing::window(1);
+    let (state, _worker) = crate::testing::state_for(&app, crate::testing::folder(1));
+    app.invoke_select(0);
+    let pass = |ms| {
+        i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(ms));
+        slint::platform::update_timers_and_animations();
+    };
+    let rest = || pass(crate::panel::edit::SAVE_MS + 100);
+    rest();
+    // No subscriber takes debug: nothing timed.
+    app.set_exposure(0.2);
+    app.invoke_view_changed();
+    assert!(state.borrow().develop.checked.is_empty());
+    rest();
+
+    let lines = Lines::default();
+    let writer = lines.clone();
+    let subscriber = tracing_subscriber::fmt()
+        .with_writer(move || writer.clone())
+        .with_max_level(tracing::Level::DEBUG)
+        .with_ansi(false)
+        .finish();
+    let id = tracing::subscriber::with_default(subscriber, || {
+        app.set_exposure(0.3);
+        app.invoke_view_changed();
+        pass(100);
+        app.set_shadows(0.4);
+        app.invoke_view_changed();
+        rest();
+        // A mask with a brush of three strokes, one change in it.
+        app.set_panel_tab("Masks".into());
+        app.invoke_new_mask();
+        app.invoke_target_changed(1);
+        let id = {
+            let mut st = state.borrow_mut();
+            let stroke = greycard_edit::brush::Stroke {
+                points: vec![[0.2, 0.2], [0.3, 0.3]],
+                radius: 0.02,
+                feather: 0.5,
+                flow: 1.0,
+                op: Default::default(),
+            };
+            let mask = &mut st.develop.edit.adjustments[0];
+            mask.mask.components = vec![greycard_edit::mask::Component {
+                shape: greycard_edit::mask::Shape::Brush {
+                    strokes: vec![stroke; 3],
+                },
+                ..Default::default()
+            }];
+            mask.id
+        };
+        rest();
+        app.set_exposure(0.5);
+        app.invoke_view_changed();
+        rest();
+        assert!(state.borrow().develop.checked.is_empty(), "summed up");
+        id
+    });
+    let said = String::from_utf8(lines.0.lock().unwrap().clone()).unwrap();
+    let summed: Vec<&str> = said
+        .lines()
+        .filter(|l| l.contains("history: settings moved checked in"))
+        .collect();
+    assert!(
+        summed.iter().any(|l| l.ends_with("over 2 changes; global")),
+        "{said}"
+    );
+    let mask = format!("over 1 change; mask #{id}, 3 strokes");
+    assert!(summed.iter().any(|l| l.ends_with(&mask)), "{said}");
+}
+
+/// Compress history chosen from the frame menu over the open frame `i`,
+/// by a click on its entry; the menu closed after, whatever it did.
+fn choose_compress(app: &App, i: usize) {
+    open_frame_menu(app, i);
+    let title = crate::i18n::text("Compress history");
+    let found: Vec<_> = crate::testing::menu_entries(app)
+        .into_iter()
+        .filter(|e| e.accessible_label().as_deref() == Some(title.as_str()))
+        .collect();
+    assert_eq!(found.len(), 1, "one Compress history in the frame menu");
+    found[0].mock_single_click(slint::platform::PointerEventButton::Left);
+    for _ in 0..5 {
+        i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(5));
+        slint::platform::update_timers_and_animations();
+    }
+    if app.get_menu_up() {
+        crate::testing::press(app, slint::platform::Key::Escape);
+    }
+    assert!(!app.get_menu_up());
+}
+
+/// Compress history in the frame menu: greyed out on a fresh frame;
+/// chosen over Exposure, Shadows, Exposure, Shadows, Exposure, it
+/// leaves one step a setting, Shadows then Exposure, the edit
+/// unchanged and the sidecar written; Undo puts the steps back, and
+/// Redo compresses again.
+#[test]
+fn the_frame_menu_compresses_the_open_frames_history_and_undo_puts_it_back() {
+    let app = crate::testing::window(2);
+    let (state, _worker) = crate::testing::state_for(&app, crate::testing::folder(2));
+    app.invoke_select(0);
+    open_frame_menu(&app, 0);
+    assert!(!app.get_menu_can_compress_history());
+    crate::testing::press(&app, slint::platform::Key::Escape);
+
+    for (ev, shadows) in [(0.3, 0.0), (0.3, 0.2), (0.6, 0.2), (0.6, 0.4), (0.9, 0.4)] {
+        app.set_exposure(ev);
+        app.set_shadows(shadows);
+        save(&app, &state);
+    }
+    let looks = |state: &Rc<Shared>| {
+        let st = state.borrow();
+        let s = &st.sidecars[0];
+        s.history
+            .iter()
+            .map(|s| s.edit())
+            .chain([s.current()])
+            .map(|e| (e.light.exposure, e.light.tone.shadows))
+            .collect::<Vec<_>>()
+    };
+    let before = looks(&state);
+    assert_eq!(before.len(), 6);
+    let current = state.borrow().sidecars[0].current().clone();
+    open_frame_menu(&app, 0);
+    assert!(app.get_menu_can_compress_history());
+    crate::testing::press(&app, slint::platform::Key::Escape);
+    choose_compress(&app, 0);
+    assert_eq!(looks(&state), [(0.0, 0.0), (0.0, 0.4), (0.9, 0.4)]);
+    assert_eq!(state.borrow().sidecars[0].current(), &current);
+    assert_eq!(app.get_history_rows().row_count(), 3);
+    assert!(app.get_can_undo());
+    app.invoke_undo();
+    assert_eq!(looks(&state), before);
+    assert_eq!(state.borrow().sidecars[0].current(), &current);
+    assert!(app.get_can_redo());
+    app.invoke_redo();
+    assert_eq!(looks(&state), [(0.0, 0.0), (0.0, 0.4), (0.9, 0.4)]);
+    open_frame_menu(&app, 0);
+    assert!(
+        !app.get_menu_can_compress_history(),
+        "nothing left to compress"
+    );
+    crate::testing::press(&app, slint::platform::Key::Escape);
 }

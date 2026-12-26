@@ -8,7 +8,7 @@ use slint::{ComponentHandle, Model};
 use crate::roots::{View, land_sent, open_view};
 use crate::testing::{scratch_dir, state_for, window};
 use crate::worker::Worker;
-use crate::{App, Shared};
+use crate::{App, FilterState, Shared};
 
 /// A root of two folders, one and two, of x, y and z each, indexed;
 /// with `version`, two/y.tif's sidecar holds a version, Warm.
@@ -25,7 +25,8 @@ struct Setup {
 fn setup(what: &str, version: bool) -> Setup {
     use greycard_library::fixture::{A7, R5, R6, write_frame};
     let dir = scratch_dir(&format!("go-to-folder-{what}"));
-    let dir = dunce::canonicalize(&dir).unwrap();
+    // Canonical already; the callers remove it.
+    let dir = dir.keep();
     let root = dir.join("photos");
     let mut files = Vec::new();
     for (k, name) in ["one", "two"].into_iter().enumerate() {
@@ -185,7 +186,7 @@ fn from_a_collection_to_the_frames_folder_with_it_chosen() {
     // The folder is the place shown now: nothing to go to.
     s.app.invoke_frame_menu_asked(-1);
     assert!(!s.app.get_menu_go_to_folder());
-    s.app.invoke_visit_folder(true);
+    s.app.invoke_visit(true);
     land_sent(&s.state, &s.app, &s.worker);
     assert_eq!(s.state.borrow().views.view, View::Collection { id });
     assert_eq!(on_screen(&s).0, z2, "back on the frame left");
@@ -266,7 +267,7 @@ fn a_filter_hiding_the_frame_is_cleared_and_one_showing_it_kept() {
     let id = collect(&s, &at);
     let set_filter = |text: &str| {
         s.state.borrow_mut().views.filter.text = text.into();
-        s.app.set_filter_text(text.into());
+        s.app.global::<FilterState>().set_text(text.into());
         crate::panel::cull::apply_filter(&s.state, &s.app);
     };
     view(&s, View::Collection { id: id.clone() });
@@ -296,7 +297,7 @@ fn a_filter_hiding_the_frame_is_cleared_and_one_showing_it_kept() {
             crate::tree::view_for(&s.root, &s.root.join("two"), false)
         );
     }
-    assert_eq!(s.app.get_filter_text(), "");
+    assert_eq!(s.app.global::<FilterState>().get_text(), "");
     assert_eq!(on_screen(&s).0, s.files[4]);
     teardown(s);
 }

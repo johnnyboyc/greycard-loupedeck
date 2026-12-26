@@ -676,11 +676,11 @@ mod tests {
     use greycard_edit::{Edit, Sidecar};
 
     struct Setup {
-        dir: PathBuf,
         files: Vec<PathBuf>,
         app: App,
         state: Rc<Shared>,
         worker: Rc<Worker>,
+        dir: crate::testing::Scratch,
     }
 
     /// A folder of `n` frames (empty files: nothing decodes them), each
@@ -701,8 +701,10 @@ mod tests {
             })
             .collect();
         let app = crate::testing::window(0);
-        app.window()
-            .set_size(slint::LogicalSize::new(1400.0, 900.0));
+        app.window().set_size(slint::LogicalSize::new(
+            1400.0,
+            900.0 + crate::testing::TOP_BAR,
+        ));
         app.set_grid_open(true);
         let (state, worker) = crate::testing::state_for(&app, Vec::new());
         {
@@ -916,7 +918,7 @@ mod tests {
         assert!(s.app.get_collection_sheet_open());
         assert_eq!(
             s.app.get_collection_sheet_title(),
-            "Take 2 frames out of the queue?"
+            "Remove 2 frames from the queue?"
         );
         s.app.invoke_collection_sheet_done();
         {
@@ -937,7 +939,7 @@ mod tests {
         }
         assert!(s.files.iter().all(|f| f.exists()), "no file is touched");
         assert_eq!(listed(&s), [0]);
-        assert_eq!(s.app.get_export_queue_line(), "1 set, 1 frame queued");
+        assert_eq!(s.app.get_export_queue_line(), "1 batch, 1 frame queued");
         assert_eq!(s.app.get_queue_view_count(), 1);
 
         // The menu over a tile outside the selection: that tile alone.
@@ -955,7 +957,7 @@ mod tests {
         s.app.invoke_queue_menu_remove();
         assert_eq!(
             s.app.get_collection_sheet_title(),
-            "Take 1 frame out of the queue?"
+            "Remove 1 frame from the queue?"
         );
         s.app.invoke_collection_sheet_done();
         assert_eq!(listed(&s), [0, 1]);
@@ -1125,7 +1127,7 @@ mod tests {
             assert!(frozen(&st));
             assert!((st.develop.edit.light.exposure - 1.1).abs() < 1e-6);
             let held = st.develop.edit.clone();
-            let job = crate::panel::browser::open_job(&mut st, 0, held);
+            let job = crate::panel::browser::open_job(&mut st, &s.app, 0, held);
             let crate::worker::Job::Open { edit, turn, .. } = job else {
                 panic!("an open");
             };
@@ -1283,7 +1285,7 @@ mod tests {
         open(&s);
         s.app.set_grid_open(false);
         s.app.invoke_select(0);
-        s.app.invoke_cull_toggled();
+        crate::testing::cull_toggled(&s.app);
         assert!(s.state.borrow().culling.cull.is_some());
         s.app.invoke_step(1, false);
         s.app.invoke_cull_leave();
@@ -1300,6 +1302,28 @@ mod tests {
         teardown(s);
     }
 
+    /// Return in the queue's Loupe on the camera's picture goes to the
+    /// queued frame as it will export, and stays in the view.
+    #[test]
+    fn return_in_the_loupe_stays_in_the_queue() {
+        let s = setup("return", 2);
+        queue(&s, vec![entry(&s, &[0, 1], None, "JPEG")]);
+        open(&s);
+        s.app.set_grid_open(false);
+        s.app.invoke_select(0);
+        crate::testing::cull_toggled(&s.app);
+        assert!(s.state.borrow().culling.cull.is_some());
+        crate::testing::press(&s.app, slint::platform::Key::Return);
+        {
+            let st = s.state.borrow();
+            assert!(st.culling.cull.is_none());
+            assert_eq!(st.views.view, View::Queue);
+            assert_eq!(st.current, Some(0));
+            assert!(frozen(&st));
+        }
+        teardown(s);
+    }
+
     /// The Loupe over a queued frame has no tab bar: no develop tabs,
     /// and no Cull tab standing alone where the bar was. Out of the
     /// view the bar is back.
@@ -1311,7 +1335,8 @@ mod tests {
         s.app.set_grid_open(false);
         s.app.invoke_select(0);
         assert!(s.app.get_frozen());
-        assert_eq!(crate::testing::count_id(&s.app, "App::cull-mode-button"), 0);
+        crate::testing::settle(&s.app);
+        assert_eq!(crate::testing::count_id(&s.app, "LookSection::root"), 0);
         // Rating still works from the keys over the frozen frame.
         crate::testing::press(&s.app, "3");
         {
@@ -1329,7 +1354,8 @@ mod tests {
         s.app.set_grid_open(false);
         s.app.invoke_select(1);
         assert!(!s.app.get_frozen());
-        assert_eq!(crate::testing::count_id(&s.app, "App::cull-mode-button"), 1);
+        crate::testing::settle(&s.app);
+        assert_eq!(crate::testing::count_id(&s.app, "LookSection::root"), 1);
         teardown(s);
     }
 
@@ -1343,17 +1369,6 @@ mod tests {
     /// The line in the tab bar's place over a frozen frame.
     // The note that says why the panel will not edit a queued frame.
     const WHY: &str = "App::frozen-note";
-
-    /// A click on the middle of the top's button named `label`.
-    fn press_button(s: &Setup, id: &str) {
-        use i_slint_backend_testing::ElementHandle;
-        crate::testing::count_id(&s.app, id);
-        let button = ElementHandle::find_by_element_id(&s.app, id)
-            .next()
-            .unwrap_or_else(|| panic!("no {id}"));
-        let (at, size) = (button.absolute_position(), button.size());
-        crate::testing::click(&s.app, at.x + size.width / 2.0, at.y + size.height / 2.0);
-    }
 
     /// The top's Loupe pressed in the queue's view, over a queued
     /// frame's frozen Loupe: out of the view, back on the folder's
@@ -1381,9 +1396,9 @@ mod tests {
         s.app.set_grid_open(false);
         s.app.invoke_select(0);
         assert!(s.app.get_frozen());
-        assert_eq!(crate::testing::count_id(&s.app, "App::cull-mode-button"), 0);
+        assert_eq!(crate::testing::count_id(&s.app, "LookSection::root"), 0);
         assert_eq!(crate::testing::count_id(&s.app, WHY), 1);
-        press_button(&s, "App::loupe-view-button");
+        crate::testing::click_workspace_tab(&s.app, "develop");
         crate::roots::land_sent(&s.state, &s.app, &s.worker);
         assert_eq!(starts_on(&s), Some(s.files[1].clone()));
         s.app.invoke_select(1);
@@ -1399,7 +1414,8 @@ mod tests {
         assert!(!s.app.get_grid_open());
         assert!(!s.app.get_frozen());
         assert!(!s.app.get_queue_view_on());
-        assert_eq!(crate::testing::count_id(&s.app, "App::cull-mode-button"), 1);
+        crate::testing::settle(&s.app);
+        assert_eq!(crate::testing::count_id(&s.app, "LookSection::root"), 1);
         assert_eq!(crate::testing::count_id(&s.app, WHY), 0);
         teardown(s);
     }
@@ -1435,16 +1451,13 @@ mod tests {
             drop(st);
             assert!(!s.app.get_frozen());
         };
-        for (button, grid) in [
-            ("App::loupe-view-button", false),
-            ("App::library-view-button", true),
-        ] {
+        for (button, grid) in [("develop", false), ("library", true)] {
             // The queue the first view, or after nothing.
             open(&s);
             s.app.set_grid_open(false);
             s.app.invoke_select(0);
             assert!(s.app.get_frozen());
-            press_button(&s, button);
+            crate::testing::click_workspace_tab(&s.app, button);
             crate::roots::land_sent(&s.state, &s.app, &s.worker);
             gone(&s);
             assert_eq!(s.app.get_grid_open(), grid, "{button}");
@@ -1464,7 +1477,7 @@ mod tests {
         assert_eq!(s.state.borrow().views.view, View::Queue);
         let written = s.dir.join("IMG_0001-edited.jpg");
         std::fs::write(&written, b"").unwrap();
-        press_button(&s, "App::library-view-button");
+        crate::testing::click_workspace_tab(&s.app, "library");
         crate::roots::land_sent(&s.state, &s.app, &s.worker);
         assert_eq!(starts_on(&s), Some(s.files[1].clone()));
         {
@@ -1488,7 +1501,7 @@ mod tests {
         queue(&s, vec![entry(&s, &[0], None, "JPEG")]);
         folder_on(&s, 1);
         open(&s);
-        press_button(&s, "App::loupe-view-button");
+        crate::testing::click_workspace_tab(&s.app, "develop");
         assert!(s.app.get_grid_open(), "no Loupe before the read lands");
         assert_eq!(s.state.borrow().views.view, View::Queue);
         crate::roots::land_sent(&s.state, &s.app, &s.worker);
@@ -1497,7 +1510,7 @@ mod tests {
         // Overtaken.
         s.app.set_grid_open(true);
         open(&s);
-        press_button(&s, "App::loupe-view-button");
+        crate::testing::click_workspace_tab(&s.app, "develop");
         crate::roots::open_listing(
             &s.state,
             &s.app,
@@ -1530,7 +1543,7 @@ mod tests {
             key
         };
         open(&s);
-        press_button(&s, "App::library-view-button");
+        crate::testing::click_workspace_tab(&s.app, "library");
         crate::roots::land_sent(&s.state, &s.app, &s.worker);
         let st = s.state.borrow();
         assert_eq!(st.views.view, View::Folder);
@@ -1575,7 +1588,7 @@ mod tests {
             .dispatch_event(slint::platform::WindowEvent::PointerMoved {
                 position: slint::LogicalPosition::new(0.0, 0.0),
             });
-        let e = ElementHandle::find_by_element_id(&s.app, "GridSheet::queue-run-button").next()?;
+        let e = ElementHandle::find_by_element_id(&s.app, "LibraryBar::queue-run-button").next()?;
         let (at, size) = (e.absolute_position(), e.size());
         Some((at.x + size.width / 2.0, at.y + size.height / 2.0))
     }
@@ -1594,7 +1607,7 @@ mod tests {
         crate::panel::export_queue::show_queue(&s.state.borrow(), &s.app);
         open(&s);
         assert!(s.app.get_grid_open());
-        assert_eq!(s.app.get_export_queue_line(), "2 sets, 2 frames queued");
+        assert_eq!(s.app.get_export_queue_line(), "2 batches, 2 frames queued");
         let (x, y) = run_button(&s).expect("the run control in the header");
         crate::testing::click(&s.app, x, y);
         {
@@ -1723,6 +1736,73 @@ mod tests {
             assert!((st.develop.edit.light.exposure - 1.0).abs() < 1e-6);
         }
         assert_eq!(sidecars_on_disk(&s.dir), before, "no sidecar written");
+        teardown(s);
+    }
+
+    /// The export queue's list is neither a place nor a screen of its
+    /// own. Opening it from a folder's grid makes no stop, and back
+    /// from it leaves it for the previous screen, Develop on the
+    /// folder. Forward from there goes to the folder's grid, not the
+    /// list.
+    #[test]
+    fn back_from_the_queue_s_list_leaves_it_for_the_folder() {
+        use crate::panel::visited::{Module, Screen, screens};
+        let s = setup("visited", 3);
+        queue(&s, vec![entry(&s, &[0, 1], None, "JPEG")]);
+        let land = |s: &Setup| {
+            crate::roots::land_sent(&s.state, &s.app, &s.worker);
+            crate::testing::settle(&s.app);
+        };
+        crate::panel::browser::open_folder(&s.state, &s.app, &s.worker, &s.dir);
+        land(&s);
+        let grid = Screen::default();
+        let develop = Screen {
+            module: Module::Develop,
+            view: None,
+        };
+        s.app.invoke_select(1);
+        s.app.invoke_workspace_asked("develop".into());
+        crate::testing::settle(&s.app);
+        s.app.invoke_workspace_asked("library".into());
+        crate::testing::settle(&s.app);
+        s.app.invoke_queue_view_picked();
+        land(&s);
+        assert_eq!(s.state.borrow().views.view, View::Queue);
+        assert_eq!(s.app.get_screen(), "library/grid");
+        assert_eq!(
+            screens(&s.state.borrow()),
+            (vec![grid, develop], vec![], grid)
+        );
+        s.app.invoke_visit(true);
+        land(&s);
+        assert_ne!(s.state.borrow().views.view, View::Queue);
+        assert_eq!(s.app.get_screen(), "develop/");
+        assert_eq!(
+            screens(&s.state.borrow()),
+            (vec![grid], vec![grid], develop)
+        );
+        s.app.invoke_visit(false);
+        land(&s);
+        assert_ne!(s.state.borrow().views.view, View::Queue);
+        assert_eq!(s.app.get_screen(), "library/grid");
+        assert_eq!(
+            screens(&s.state.borrow()),
+            (vec![grid, develop], vec![], grid)
+        );
+        // Back to a Library view leaves the list too: this shows the
+        // folder's lightbox, not the list's.
+        s.app.invoke_library_view_to("lightbox".into());
+        crate::testing::settle(&s.app);
+        assert_eq!(s.app.get_screen(), "library/lightbox");
+        s.app.invoke_library_view_to("grid".into());
+        crate::testing::settle(&s.app);
+        s.app.invoke_queue_view_picked();
+        land(&s);
+        assert_eq!(s.state.borrow().views.view, View::Queue);
+        s.app.invoke_visit(true);
+        land(&s);
+        assert_ne!(s.state.borrow().views.view, View::Queue);
+        assert_eq!(s.app.get_screen(), "library/lightbox");
         teardown(s);
     }
 }

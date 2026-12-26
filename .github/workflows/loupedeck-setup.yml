@@ -35,7 +35,47 @@ concurrency:
   group: greycard-loupedeck-setup
   cancel-in-progress: false
 
+# Run the one controller test that reads pixels on CI's software Vulkan
+# adapter. A missing device or renamed test must fail the installer run.
+env:
+  PEAKING_TEST: keys::tests::shift_j_paints_the_sharp_half_and_is_kept_across_a_restart
+
 jobs:
+  peaking:
+    if: >-
+      github.repository == 'johnnyboyc/greycard-loupedeck' && inputs.mode != 'validate' &&
+      (github.ref == 'refs/heads/loupedeck' || (github.event_name == 'pull_request' && inputs.mode == 'trial'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_INCREMENTAL: "0"
+      GREYCARD_REQUIRE_GPU: "1"
+      WGPU_BACKEND: vulkan
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.event_name == 'pull_request' && github.ref || inputs.build_sha || github.sha }}
+      - name: Prepare the software GPU used in Linux CI
+        env:
+          EXPECTED: ${{ inputs.build_sha || github.sha }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$EXPECTED"
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            liblcms2-dev libfontconfig1-dev libwayland-dev libxkbcommon-dev \
+            pkg-config mesa-vulkan-drivers
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8
+        with:
+          toolchain: "1.98.0"
+      - name: Check Shift+J drawing and persistence
+        shell: bash
+        run: |
+          cargo test --locked -p greycard-ui --bin greycard-ui -- \
+            --exact "$PEAKING_TEST" --nocapture | tee "$RUNNER_TEMP/peaking.log"
+          grep -F 'test result: ok. 1 passed;' "$RUNNER_TEMP/peaking.log"
+
   setup:
     if: >-
       github.repository == 'johnnyboyc/greycard-loupedeck' &&
@@ -112,8 +152,7 @@ jobs:
       - name: Build the editor
         if: inputs.mode != 'validate'
         run: cargo build --locked --release -p greycard-ui
-      # The focus-peaking shortcut draws the viewport. The hosted Direct3D
-      # adapter falls back to FXC without the DXC pair shipped with Dawn.
+      # Keep the runtime and DXC libraries available to the tests.
       - name: Prepare the Windows test runtime and shader compiler
         if: inputs.mode != 'validate'
         shell: bash
@@ -123,11 +162,11 @@ jobs:
           test -s target/debug/dxil.dll
       - name: Check the controller keyboard handlers
         if: inputs.mode != 'validate'
-        env:
-          WGPU_DX12_COMPILER: dxc
+        # The peaking job runs this exact test with a required GPU.
+        timeout-minutes: 65
         run: |
           $env:PATH = (Resolve-Path 'target/debug').Path + ';' + $env:PATH
-          cargo test --locked -p greycard-ui --bin greycard-ui -- keys::tests honors_the_saved_subfolders_switch the_selected_root_and_a_nested_photo_reopen_together a_saved_library_folder_must_still_apply closing_the_grid_keeps_the_selected_root --test-threads=2
+          cargo test --locked -p greycard-ui --bin greycard-ui -- keys::tests honors_the_saved_subfolders_switch the_selected_root_and_a_nested_photo_reopen_together a_saved_library_folder_must_still_apply closing_the_grid_keeps_the_selected_root --test-threads=2 --skip $env:PEAKING_TEST
           if ($LASTEXITCODE) { throw 'Controller or folder tests failed' }
       - name: Sign and verify the editor before packaging
         if: endsWith(steps.policy.outputs.mode, '-signing')

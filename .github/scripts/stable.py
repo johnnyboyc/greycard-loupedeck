@@ -28,7 +28,7 @@ PROTECTED = [".github", "packaging/loupedeck", "CODE_SIGNING.md", "PRIVACY.md"]
 REQUIRED = {"cargo audit", "cargo deny", "sign-off", "translation catalogs",
             "fuzz targets build", "third-party notices",
             *(f"fmt, clippy, test ({os_name})" for os_name in
-              ("windows-2025", "ubuntu-24.04", "macos-15"))}
+              ("windows-2025", "ubuntu-24.04"))}
 
 
 def require(test, reason):

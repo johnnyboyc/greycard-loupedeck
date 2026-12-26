@@ -152,12 +152,14 @@ fn masks_sharpen_grain_and_a_turn_are_blocks_too() {
                 shape: greycard_edit::mask::Shape::Linear {
                     from: [0.2, 0.0],
                     to: [0.8, 0.0],
+                    curvature: 0.0,
                 },
                 mode: Mode::Add,
                 ..Default::default()
             }],
             ..Default::default()
         },
+        aspect: 1.0,
         enabled: true,
         rasters: Vec::new(),
         refined: None,
@@ -286,12 +288,14 @@ fn whole_zooms_are_blocks_and_fractions_smooth() {
                             shape: greycard_edit::mask::Shape::Linear {
                                 from: [0.2, 0.0],
                                 to: [0.8, 0.0],
+                                curvature: 0.0,
                             },
                             mode: Mode::Add,
                             ..Default::default()
                         }],
                         ..Default::default()
                     },
+                    aspect: 1.0,
                     enabled: true,
                     rasters: Vec::new(),
                     refined: None,
@@ -562,6 +566,122 @@ fn a_stretched_and_sheared_draw_is_the_exports_pixels() {
         // And the export it is held to is a picture, not a flat field.
         assert!(span.1 - span.0 > 60, "{g:?}: {span:?}");
     }
+}
+
+/// A perspective at part of its strength (§829's slider) is the
+/// export's on the GPU too, to the two levels a stretch and a shear
+/// are held to: at 50 and at an odd 37, under a turn, a mirror, a
+/// straighten, and both tilts. At full the strength changes nothing,
+/// the draw and the export to the byte; at zero the tilts do nothing,
+/// the draw and the export those of the same frame with no tilts.
+#[test]
+fn a_perspective_at_part_strength_is_the_exports_pixels() {
+    use greycard_edit::geometry::{FULL_STRENGTH, Geometry};
+    let Some((device, queue)) = device("a perspective at part strength") else {
+        return;
+    };
+    let mut renderer = Renderer::new(&device, &queue);
+    let (w, h) = (96usize, 64usize);
+    let image = WorkingImage {
+        width: w,
+        height: h,
+        data: (0..w * h)
+            .flat_map(|i| {
+                let (x, y) = (i % w, i / w);
+                [
+                    0.05 + 0.9 * x as f32 / w as f32,
+                    0.05 + 0.9 * y as f32 / h as f32,
+                    0.5,
+                ]
+            })
+            .collect(),
+    };
+    let (sw, sh) = (w as f32, h as f32);
+    let whole = Geometry {
+        turns: 1,
+        flip: true,
+        angle: 4.0,
+        vertical: 14.0,
+        horizontal: -9.0,
+        ..Geometry::default()
+    };
+    let at = |strength: f32| Geometry {
+        strength,
+        ..whole.clone()
+    };
+    // The export, and the 1:1 draw of the source through `g` beside it.
+    let mut both = |g: &Geometry| {
+        let frame = g.frame(sw, sh, None);
+        let export = greycard_render::geometry::apply(&image, g).unwrap();
+        let (fw, fh) = (export.width, export.height);
+        assert_eq!((fw as f32, fh as f32), frame.size, "{g:?}");
+        renderer.upload(&Halves::from_image(&export, None));
+        let center = (fw as f32 / 2.0, fh as f32 / 2.0);
+        let at_one = shot(
+            &mut renderer,
+            fw as u32,
+            fh as u32,
+            &view_of(fw, fh, 1.0, center),
+        );
+        renderer.upload(&Halves::from_image(&image, None));
+        let v = View {
+            matrix: g.matrix(),
+            persp: g.perspective(sw, sh),
+            plane: g.plane_size(sw, sh),
+            cubic: g.resamples(),
+            frame_origin: frame.origin,
+            frame_size: frame.size,
+            ..view_of(w, h, 1.0, center)
+        };
+        assert!(v.cubic, "{g:?}");
+        let drawn = shot(&mut renderer, fw as u32, fh as u32, &v);
+        (export, at_one, drawn)
+    };
+
+    for strength in [50.0f32, 37.0] {
+        let g = at(strength);
+        assert!(g.keystoned(), "{g:?}");
+        let (_, at_one, s) = both(&g);
+        let (mut worst, mut span) = (0u8, (255u8, 0u8));
+        for y in 3..s.height() - 3 {
+            for x in 3..s.width() - 3 {
+                let (a, b) = (s.get_pixel(x, y), at_one.get_pixel(x, y));
+                for k in 0..3 {
+                    worst = worst.max(a[k].abs_diff(b[k]));
+                }
+                span = (span.0.min(b[0]), span.1.max(b[0]));
+            }
+        }
+        eprintln!("strength {strength}: {worst} levels from the export");
+        assert!(worst <= 2, "{g:?}: {worst} levels from the export");
+        assert!(span.1 - span.0 > 60, "{g:?}: {span:?}");
+    }
+
+    // At full, the strength is not there at all.
+    let full = at(FULL_STRENGTH);
+    assert_eq!(full, whole);
+    assert_eq!(full.perspective(sw, sh), whole.perspective(sw, sh));
+    let (e_full, _, d_full) = both(&full);
+    let (e_whole, _, d_whole) = both(&whole);
+    assert_eq!(e_full.data, e_whole.data);
+    assert!(d_full == d_whole, "full strength drew otherwise");
+
+    // At zero, the frame with no tilts.
+    let none = at(0.0);
+    let flat = Geometry {
+        vertical: 0.0,
+        horizontal: 0.0,
+        ..whole.clone()
+    };
+    assert!(!none.keystoned(), "{none:?}");
+    assert_eq!(none.perspective(sw, sh), [0.0, 0.0]);
+    let (e_none, _, d_none) = both(&none);
+    let (e_flat, _, d_flat) = both(&flat);
+    assert_eq!((e_none.width, e_none.height), (e_flat.width, e_flat.height));
+    assert_eq!(e_none.data, e_flat.data);
+    assert!(d_none == d_flat, "zero strength drew otherwise");
+    // And that is not the whole correction's.
+    assert!(d_none != d_whole);
 }
 
 /// The loupe's copy half the size of the picture it stands for, at
@@ -879,4 +999,423 @@ fn past_the_edge_a_pixel_keeps_its_share() {
             );
         }
     }
+}
+
+/// The export of a flat `w` by `h` frame at 0.1875 under `edit`'s
+/// grain, the grain read once a pixel at `at(x, y)`, a frame position
+/// in frame pixels, as `export::render` reads it at the pixel's center.
+fn grain_export(
+    edit: &greycard_edit::Edit,
+    (w, h): (usize, usize),
+    (fw, fh): (f32, f32),
+    at: impl Fn(usize, usize) -> (f32, f32) + Sync,
+) -> Vec<f32> {
+    use greycard_render::finish::{finish_reaching, grain_drawn};
+    let flat = WorkingImage {
+        width: w,
+        height: h,
+        data: vec![0.1875; w * h * 3],
+    };
+    let global = Baked::global(edit, Source::SCENE);
+    let grain = grain_drawn(&edit.grain, &[]).map(|(g, _)| g);
+    finish_reaching(
+        &flat,
+        1.0,
+        None,
+        &global,
+        &[],
+        |_, _| (0.5, 0.5),
+        |x, y| {
+            let (qx, qy) = at(x, y);
+            (0.0, grain.map(|g| g.at(qx / fw, qy / fh, fw / fh)))
+        },
+        None,
+        None,
+        None,
+        &greycard_render::export::Space::Srgb.matrix(),
+        |v: f32| v,
+    )
+}
+
+/// Grain finer than a pixel (issue 597): past 1:1 the view's grain is
+/// the export's, read once a picture pixel at its center, magnified as
+/// the picture is. Where the blocks are drawn (200% and 400% with the
+/// setting on) each picture pixel holds the export's pixel, one color
+/// to the byte on a flat frame; elsewhere (blocks off, or a fraction)
+/// each target pixel is the bilinear of the export's pixels at its own
+/// place, and at 300%, where target pixels sit on picture pixels'
+/// centers, those are the export's pixels themselves. All within a
+/// level, straight and under a straighten through the cubic.
+#[test]
+fn grain_past_1_to_1_is_the_exports_magnified() {
+    use greycard_edit::geometry::Geometry;
+    let Some((device, queue)) = device("grain finer than a pixel past 1:1") else {
+        return;
+    };
+    let mut renderer = Renderer::new(&device, &queue);
+    let (w, h) = (48usize, 32usize);
+    let (sw, sh) = (w as f32, h as f32);
+    renderer.upload(&Halves::from_image(
+        &WorkingImage {
+            width: w,
+            height: h,
+            data: vec![0.1875; w * h * 3],
+        },
+        None,
+    ));
+    let edit = greycard_edit::Edit {
+        grain: greycard_edit::Grain {
+            amount: 1.5,
+            size: 0.3,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    for g in [
+        Geometry::default(),
+        Geometry {
+            angle: 7.0,
+            ..Geometry::default()
+        },
+    ] {
+        let frame = g.frame(sw, sh, None);
+        let (fw, fh) = frame.size;
+        let (iw, ih) = (fw as usize, fh as usize);
+        let export = grain_export(&edit, (iw, ih), (fw, fh), |x, y| {
+            (x as f32 + 0.5, y as f32 + 0.5)
+        });
+        let span = export
+            .iter()
+            .fold((1.0f32, 0.0f32), |s, v| (s.0.min(*v), s.1.max(*v)));
+        assert!(span.1 - span.0 > 10.0 / 255.0, "{g:?}: {span:?}");
+        let exported = WorkingImage {
+            width: iw,
+            height: ih,
+            data: export.clone(),
+        };
+        // The centers' check wants a whole center and a target a
+        // multiple of six wide, so target pixels land on centers.
+        for (zoom, pan) in [(4.0f32, 0.31f32), (2.5, 0.17), (1.25, 0.43), (3.0, 0.0)] {
+            // The view inside the frame, two pixels in from its edges.
+            let side = |f: f32| (((f - 4.0) * zoom) as u32) / 6 * 6;
+            let (tw, th) = (side(fw), side(fh));
+            let center = if pan == 0.0 {
+                ((fw / 2.0).round(), (fh / 2.0).round())
+            } else {
+                (fw / 2.0 + pan, fh / 2.0 - pan)
+            };
+            for blocks in [false, true] {
+                let v = View {
+                    zoom,
+                    blocks,
+                    center,
+                    matrix: g.matrix(),
+                    persp: g.perspective(sw, sh),
+                    plane: g.plane_size(sw, sh),
+                    cubic: g.resamples(),
+                    frame_origin: frame.origin,
+                    frame_size: frame.size,
+                    ..View::with_look(&edit)
+                };
+                let snapped = magnify::blocked(zoom, 1.0, blocks);
+                let s = shot(&mut renderer, tw, th, &v);
+                let what = format!("{g:?} at {zoom}, blocks {blocks}");
+                let (mut worst, mut on_centers, mut centers) = (0.0f32, 0.0f32, 0usize);
+                for y in 0..th {
+                    for x in 0..tw {
+                        let q = (
+                            (x as f32 + 0.5 - tw as f32 / 2.0) / zoom + center.0,
+                            (y as f32 + 0.5 - th as f32 / 2.0) / zoom + center.1,
+                        );
+                        let want = if snapped {
+                            let (i, j) = picture_pixel(&v, (tw, th), x, y);
+                            exported.pixel(i as usize, j as usize)
+                        } else {
+                            minify::bilinear(&exported, q)
+                        };
+                        let p = s.get_pixel(x, y);
+                        let mut d = 0.0f32;
+                        for k in 0..3 {
+                            d = d.max((f32::from(p[k]) / 255.0 - want[k]).abs());
+                        }
+                        worst = worst.max(d);
+                        let on = |v: f32| (v - v.floor() - 0.5).abs() < 1e-4;
+                        if on(q.0) && on(q.1) {
+                            let e = exported.pixel(q.0 as usize, q.1 as usize);
+                            for k in 0..3 {
+                                on_centers = on_centers.max((f32::from(p[k]) / 255.0 - e[k]).abs());
+                            }
+                            centers += 1;
+                        }
+                    }
+                }
+                eprintln!(
+                    "{what}: at most {:.2} levels from the export magnified, \
+                     {:.2} on {centers} centers",
+                    worst * 255.0,
+                    on_centers * 255.0
+                );
+                assert!(worst <= 1.0 / 255.0, "{what}: {} levels", worst * 255.0);
+                assert!(
+                    on_centers <= 1.0 / 255.0,
+                    "{what}: {} levels on centers",
+                    on_centers * 255.0
+                );
+                if zoom == 3.0 {
+                    assert!(centers > 50, "{what}: {centers} centers");
+                }
+                if snapped && !g.resamples() {
+                    let steps = picture_blocks(&s, &v, &what);
+                    assert!(steps > 20, "{what}: {steps} steps");
+                }
+            }
+        }
+    }
+}
+
+/// At 1:1 nothing of the grain moves: off the grid, so a target
+/// pixel's center is no frame pixel's, the view reads the grain at
+/// each target pixel's own place, as it always has, within a level.
+#[test]
+fn grain_at_1_to_1_is_read_where_it_always_was() {
+    let Some((device, queue)) = device("grain at 1:1 off the grid") else {
+        return;
+    };
+    let mut renderer = Renderer::new(&device, &queue);
+    let (w, h) = (48usize, 32usize);
+    let (fw, fh) = (w as f32, h as f32);
+    renderer.upload(&Halves::from_image(
+        &WorkingImage {
+            width: w,
+            height: h,
+            data: vec![0.1875; w * h * 3],
+        },
+        None,
+    ));
+    let edit = greycard_edit::Edit {
+        grain: greycard_edit::Grain {
+            amount: 1.5,
+            size: 0.3,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let (tw, th) = (w - 4, h - 4);
+    let center = (fw / 2.0 + 0.31, fh / 2.0 - 0.27);
+    let v = View {
+        center,
+        plane: (fw, fh),
+        frame_size: (fw, fh),
+        ..View::with_look(&edit)
+    };
+    assert!(!v.on_grid);
+    let s = shot(&mut renderer, tw as u32, th as u32, &v);
+    // The frame position under each target pixel's center.
+    let own = |x: usize, y: usize| {
+        (
+            x as f32 + 0.5 - tw as f32 / 2.0 + center.0,
+            y as f32 + 0.5 - th as f32 / 2.0 + center.1,
+        )
+    };
+    let made = grain_export(&edit, (tw, th), (fw, fh), own);
+    let snapped = grain_export(&edit, (tw, th), (fw, fh), |x, y| {
+        magnify::snap(own(x, y), 1.0)
+    });
+    let (mut worst, mut apart) = (0.0f32, 0.0f32);
+    for y in 0..th {
+        for x in 0..tw {
+            let p = s.get_pixel(x as u32, y as u32);
+            let e = (y * tw + x) * 3;
+            for k in 0..3 {
+                worst = worst.max((f32::from(p[k]) / 255.0 - made[e + k]).abs());
+                apart = apart.max((made[e + k] - snapped[e + k]).abs());
+            }
+        }
+    }
+    eprintln!("at 1:1: at most {:.2} levels", worst * 255.0);
+    assert!(worst <= 1.0 / 255.0, "{} levels", worst * 255.0);
+    // And the snap would have moved it: the check can tell.
+    assert!(apart > 4.0 / 255.0, "{} levels", apart * 255.0);
+}
+
+/// What the grain costs a 4K draw at 400% (issue 597), for the cards
+/// to be measured on: no grain, grain under the blocks (one read a
+/// pixel), grain without them (the four reads of `grain_between`), and
+/// grain at 100% for reference. Three draws to warm up, then the median
+/// of nine, each moved by a pan so none is the last one again, and
+/// each timed until the device has finished it. Prints, asserts
+/// nothing on time.
+#[test]
+#[ignore]
+fn grain_cost_at_4k() {
+    let Some((device, queue)) = device("the grain's cost at 4K") else {
+        return;
+    };
+    let mut renderer = Renderer::new(&device, &queue);
+    let (w, h) = (1200usize, 800usize);
+    let (fw, fh) = (w as f32, h as f32);
+    renderer.upload(&Halves::from_image(
+        &WorkingImage {
+            width: w,
+            height: h,
+            data: vec![0.1875; w * h * 3],
+        },
+        None,
+    ));
+    let grained = greycard_edit::Edit {
+        grain: greycard_edit::Grain {
+            amount: 1.0,
+            size: 0.5,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let plain = greycard_edit::Edit::default();
+    let at = |edit: &greycard_edit::Edit, zoom: f32, blocks: bool| View {
+        zoom,
+        blocks,
+        center: (fw / 2.0 + 0.3, fh / 2.0 + 0.2),
+        plane: (fw, fh),
+        frame_size: (fw, fh),
+        ..View::with_look(edit)
+    };
+    let (tw, th) = (3840u32, 2160u32);
+    let mut moved = 0u32;
+    let mut cost = |v: &View| {
+        let mut draw = || {
+            moved += 1;
+            let v = View {
+                center: (v.center.0 + 0.013 * moved as f32, v.center.1),
+                ..v.clone()
+            };
+            let t = std::time::Instant::now();
+            let _ = renderer.render(tw, th, &v);
+            let _ = device.poll(gpu::PollType::wait_indefinitely());
+            t.elapsed().as_secs_f64() * 1000.0
+        };
+        for _ in 0..3 {
+            draw();
+        }
+        let mut ms: Vec<f64> = (0..9).map(|_| draw()).collect();
+        ms.sort_by(f64::total_cmp);
+        ms[4]
+    };
+    let info = device.adapter_info();
+    println!("grain-cost: adapter {} ({:?})", info.name, info.backend);
+    for (case, v) in [
+        ("no-grain-400", at(&plain, 4.0, false)),
+        ("grain-blocks-on-400", at(&grained, 4.0, true)),
+        ("grain-blocks-off-400", at(&grained, 4.0, false)),
+        ("grain-100", at(&grained, 1.0, false)),
+    ] {
+        println!("grain-cost: {case} {:.2} ms", cost(&v));
+    }
+}
+
+/// A flat frame under grain finer than a pixel, up on a renderer of
+/// its own, and the view of it at `zoom` about `center`, blocks or no.
+fn grained(device: &gpu::Device, queue: &gpu::Queue) -> Renderer {
+    let mut renderer = Renderer::new(device, queue);
+    let (w, h) = (96usize, 64usize);
+    renderer.upload(&Halves::from_image(
+        &WorkingImage {
+            width: w,
+            height: h,
+            data: vec![0.1875; w * h * 3],
+        },
+        None,
+    ));
+    renderer
+}
+
+fn grained_view(zoom: f32, center: (f32, f32), blocks: bool) -> View {
+    let edit = greycard_edit::Edit {
+        grain: greycard_edit::Grain {
+            amount: 1.5,
+            size: 0.3,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    View {
+        zoom,
+        blocks,
+        center,
+        plane: (96.0, 64.0),
+        frame_size: (96.0, 64.0),
+        ..View::with_look(&edit)
+    }
+}
+
+/// The grain past 1:1 drawn ahead is drawn again for every draw: a pan
+/// and a zoom on one renderer give what a renderer drawing that view
+/// first gives, to the byte, and what the field read where it is drawn
+/// gives (a renderer that draws nothing ahead), within a level, blocks
+/// or no.
+#[test]
+fn the_grain_drawn_ahead_follows_a_pan_and_a_zoom() {
+    use std::sync::atomic::Ordering;
+    let Some((device, queue)) = device("the grain drawn ahead, panned and zoomed") else {
+        return;
+    };
+    let mut kept = grained(&device, &queue);
+    let (tw, th) = (120u32, 96u32);
+    for blocks in [false, true] {
+        for v in [
+            grained_view(4.0, (40.3, 30.2), blocks),
+            grained_view(4.0, (52.7, 33.9), blocks),
+            grained_view(2.5, (52.7, 33.9), blocks),
+            grained_view(2.0, (20.1, 25.6), blocks),
+        ] {
+            let before = kept.grain_field.draws.load(Ordering::Relaxed);
+            let shown = shot(&mut kept, tw, th, &v);
+            assert!(kept.grain_field.draws.load(Ordering::Relaxed) > before);
+            assert!(kept.grain_field.held_size().is_some());
+            let mut fresh = grained(&device, &queue);
+            assert!(shown == shot(&mut fresh, tw, th, &v), "{v:?}: stale");
+            let mut direct = grained(&device, &queue);
+            direct.grain_field.refuse();
+            let read = shot(&mut direct, tw, th, &v);
+            assert_eq!(direct.grain_field.draws.load(Ordering::Relaxed), 0);
+            let worst = shown
+                .pixels()
+                .zip(read.pixels())
+                .flat_map(|(a, b)| (0..3).map(move |k| a[k].abs_diff(b[k])))
+                .max()
+                .unwrap();
+            eprintln!(
+                "zoom {} blocks {blocks}: {worst} levels from the field read",
+                v.zoom
+            );
+            assert!(
+                worst <= 1,
+                "zoom {} blocks {blocks}: {worst} levels",
+                v.zoom
+            );
+        }
+    }
+    // Back at 1:1 the texture is let go of.
+    let _ = shot(&mut kept, tw, th, &grained_view(1.0, (48.0, 32.0), false));
+    assert_eq!(kept.grain_field.held_size(), None);
+}
+
+/// At 1:1 and below nothing is drawn ahead and no texture is made: the
+/// grain is read where each pixel is drawn, as it always was.
+#[test]
+fn no_grain_is_drawn_ahead_at_1_to_1() {
+    use std::sync::atomic::Ordering;
+    let Some((device, queue)) = device("no grain drawn ahead at 1:1") else {
+        return;
+    };
+    let mut renderer = grained(&device, &queue);
+    for zoom in [1.0f32, 0.5] {
+        let _ = shot(
+            &mut renderer,
+            80,
+            60,
+            &grained_view(zoom, (48.3, 32.1), false),
+        );
+    }
+    assert_eq!(renderer.grain_field.draws.load(Ordering::Relaxed), 0);
+    assert_eq!(renderer.grain_field.held_size(), None);
 }

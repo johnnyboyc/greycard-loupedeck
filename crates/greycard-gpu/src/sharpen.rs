@@ -48,6 +48,7 @@ use std::time::Duration;
 use greycard_core::develop::sharpen::{self as reference, SharpenOptions, SharpenStats, Threshold};
 use greycard_core::image::WorkingImage;
 
+use crate::pace::{cap_for, cap_of, rate_of};
 use crate::plumbing::{
     PICTURE, PICTURE_OUT, SAMPLED, STORAGE_BUFFER, Uniforms, groups, layout, picture_texture,
     picture_view, pipeline, storage_texture, uniform,
@@ -210,31 +211,6 @@ impl Default for Pace {
 /// a tile a submission would make some 125,000 at 102 MP.
 const MOST_BACKGROUND_SUBMITS: f64 = 2000.0;
 
-/// The pixel-iterations a submission may hold: what `budget` holds at
-/// `rate`, at most twice the `last` submission timed; with no rate
-/// yet, the `probe`.
-fn cap_of(rate: Option<f64>, last: Option<f64>, probe: f64, budget: Duration) -> f64 {
-    match rate {
-        None => probe,
-        Some(r) => {
-            let cap = cap_for(r, budget);
-            last.map_or(cap, |l| cap.min(2.0 * l))
-        }
-    }
-}
-
-/// The pixel-iterations that fit `budget` at `rate` seconds a
-/// pixel-iteration.
-fn cap_for(rate: f64, budget: Duration) -> f64 {
-    budget.as_secs_f64() / rate.max(f64::MIN_POSITIVE)
-}
-
-/// The rate a submission of `queued` pixel-iterations that took
-/// `took` shows.
-fn rate_of(took: Duration, queued: f64) -> f64 {
-    took.as_secs_f64() / queued.max(1.0)
-}
-
 /// The columns and rows of tiles of a batch: the atlas's `cap`, cut to
 /// no more than the `fit` tiles one iteration of fits the budget in,
 /// whole rows of the atlas's columns first, but to no fewer than
@@ -314,7 +290,7 @@ fn patch_fits(half: u32, patch: u32) -> bool {
 /// overlaps at most 2x2 blocks for [`mark_block`]) that fits workgroup memory,
 /// then shrinks it evenly across the required patch count to minimize wasted
 /// edge overhang.
-fn patch_for(half: u32, full: u32) -> u32 {
+pub(crate) fn patch_for(half: u32, full: u32) -> u32 {
     let widest = (1..=reference::BLOCK as u32)
         .rev()
         .find(|&p| patch_fits(half, p))
@@ -330,7 +306,7 @@ fn patch_for(half: u32, full: u32) -> u32 {
 /// sums (`taps_along`, `taps_down`) so Naga does not emit per-iteration loop
 /// guards. Each addition is wrapped in `pinned(...)` so fast-math compilers
 /// preserve exact loop summation order while still fusing multiply-adds.
-fn iterate_source(half: u32, patch: u32) -> String {
+pub(crate) fn iterate_source(half: u32, patch: u32) -> String {
     let sum = |term: &dyn Fn(u32) -> String| {
         let mut lines = String::new();
         lines.push_str(&format!("    var acc = w.k[0] * mem[{}];\n", term(0)));
@@ -2404,7 +2380,8 @@ mod tests {
     /// 25 fit in 250 ms.
     #[test]
     fn the_next_submission_is_sized_from_the_last_measured() {
-        use super::{cap_for, chunk, rate_of};
+        use super::chunk;
+        use crate::pace::{cap_for, rate_of};
         use std::time::Duration;
         let batch = 4.0e6;
         let rate = rate_of(Duration::from_millis(100), 10.0 * batch);
@@ -2433,7 +2410,8 @@ mod tests {
     /// last at most; no rate yet is the probe.
     #[test]
     fn a_submission_grows_to_twice_the_last_at_most() {
-        use super::{SUBMIT_BUDGET, cap_for, cap_of};
+        use super::SUBMIT_BUDGET;
+        use crate::pace::{cap_for, cap_of};
         let fast = 1e-12;
         let b = SUBMIT_BUDGET;
         assert_eq!(cap_of(None, Some(5.0), 7.0, b), 7.0);

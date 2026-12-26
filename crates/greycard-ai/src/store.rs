@@ -43,6 +43,9 @@ pub enum Error {
     /// its place.
     #[error("models folder {}: not found", .0.display())]
     NotFound(PathBuf),
+    /// The fetch was stopped by its caller ([`crate::whole::fetch`]).
+    #[error("stopped")]
+    Stopped,
 }
 
 pub type Result<T> = std::result::Result<T, Error>;
@@ -243,12 +246,26 @@ impl Store {
 
     /// Mark the folder as the one chosen for the models, for
     /// [`Store::found`] to know it again: written when it is chosen and
-    /// when a move into it lands.
+    /// when a move into it lands. A mark that is not a plain file (a link
+    /// carried in with a folder shared, synced, or unpacked) is refused,
+    /// never followed: what it points at is left alone.
     pub fn mark(&self) -> std::io::Result<()> {
-        std::fs::write(
-            self.root.join(MARK),
-            "greycard keeps its models in this folder.\n",
-        )
+        let path = self.root.join(MARK);
+        let mut open = std::fs::OpenOptions::new();
+        open.write(true);
+        match std::fs::symlink_metadata(&path) {
+            Ok(m) if m.is_file() => open.truncate(true),
+            Ok(_) => {
+                return Err(std::io::Error::other(format!(
+                    "{} is not a plain file",
+                    path.display()
+                )));
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => open.create_new(true),
+            Err(e) => return Err(e),
+        };
+        open.open(&path)?
+            .write_all(b"greycard keeps its models in this folder.\n")
     }
 
     /// Every fetch lock of the store's registry files held, waiting on
@@ -300,8 +317,10 @@ impl Store {
     }
 
     /// The [`RETIRED`] files removed from the user's store on a thread
-    /// of its own, since hashing one takes a while: for the editor and
-    /// the CLI to call once as they start, and never a test.
+    /// of its own, since hashing one takes a while, and its old parts
+    /// ([`Store::sweep_parts`], only where the folder is greycard's):
+    /// for the editor and the CLI to call once as they start, and never
+    /// a test.
     pub fn sweep_user_in_background() {
         let spawned = std::thread::Builder::new()
             .name("model store sweep".into())
@@ -377,20 +396,40 @@ impl Store {
     /// under way ([`Store::hold`]) is left, its lock held while it is
     /// removed. The lock files themselves stay: they are empty, and
     /// removing one could let two fetchers each lock a file of its name.
-    /// What was removed.
+    /// Only greycard's folders are looked in: a chosen folder must carry
+    /// the mark ([`Store::mark`]), the cache's is greycard's by its path,
+    /// and in either only the folders greycard makes are swept (each
+    /// model's, each runtime's, and each [`RETIRED`] model's), never
+    /// another program's beside them. What was removed.
     pub fn sweep_parts(&self, older_than: std::time::Duration) -> Vec<PathBuf> {
         let mut removed = Vec::new();
-        let Ok(dirs) = std::fs::read_dir(&self.root) else {
+        if self.chosen && !(self.root.is_absolute() && self.root.join(MARK).is_file()) {
+            log::warn!(
+                "model store: {} not swept: it has no {MARK}, so it may not be greycard's",
+                self.root.display()
+            );
             return removed;
-        };
+        }
+        let mut dirs: Vec<PathBuf> = crate::registry::MODELS
+            .iter()
+            .map(|m| self.dir(m))
+            .chain(
+                crate::registry::RUNTIMES
+                    .iter()
+                    .map(|r| self.runtime_dir(r)),
+            )
+            .chain(RETIRED.iter().map(|r| self.root.join(r.dir)))
+            .collect();
+        dirs.sort();
+        dirs.dedup();
         let now = std::time::SystemTime::now();
-        for dir in dirs.flatten() {
+        for dir in dirs {
             // Only a directory of the store's own: a link to one
             // elsewhere is not followed out of it.
-            if !dir.file_type().is_ok_and(|t| t.is_dir()) || dir.file_name() == LOCKS {
+            if !std::fs::symlink_metadata(&dir).is_ok_and(|m| m.is_dir()) {
                 continue;
             }
-            let Ok(entries) = std::fs::read_dir(dir.path()) else {
+            let Ok(entries) = std::fs::read_dir(&dir) else {
                 continue;
             };
             for entry in entries.flatten() {
@@ -891,17 +930,35 @@ const BACKOFF: std::time::Duration = if cfg!(test) {
 /// Redirects are not followed here but by [`get`], since ureq reads a
 /// redirect's body to its end, uncounted and unbounded.
 fn agent() -> &'static ureq::Agent {
-    static AGENT: std::sync::LazyLock<ureq::Agent> = std::sync::LazyLock::new(|| {
-        ureq::Agent::config_builder()
-            .timeout_connect(Some(std::time::Duration::from_secs(30)))
-            .timeout_per_read(Some(std::time::Duration::from_secs(60)))
-            .accept_encoding(ureq::config::AutoHeaderValue::None)
-            .max_redirects(0)
-            .max_redirects_will_error(false)
-            .build()
-            .into()
-    });
+    static AGENT: std::sync::LazyLock<ureq::Agent> =
+        std::sync::LazyLock::new(|| build_agent(std::time::Duration::from_secs(60)));
     &AGENT
+}
+
+/// [`agent`] for a fetch its caller may stop ([`fetch_stoppable`]):
+/// a read waits ten seconds at most, not a minute, so a stop is heard
+/// within that even while the host is silent. A read that times out is
+/// a stall like any other, retried from where the part ends. The models'
+/// fetches keep [`agent`].
+fn stoppable_agent() -> &'static ureq::Agent {
+    static AGENT: std::sync::LazyLock<ureq::Agent> =
+        std::sync::LazyLock::new(|| build_agent(std::time::Duration::from_secs(10)));
+    &AGENT
+}
+
+/// How long a stoppable fetch goes without looking at its stop, while
+/// it waits to try again.
+const STOP_SLICE: std::time::Duration = std::time::Duration::from_millis(200);
+
+fn build_agent(per_read: std::time::Duration) -> ureq::Agent {
+    ureq::Agent::config_builder()
+        .timeout_connect(Some(std::time::Duration::from_secs(30)))
+        .timeout_per_read(Some(per_read))
+        .accept_encoding(ureq::config::AutoHeaderValue::None)
+        .max_redirects(0)
+        .max_redirects_will_error(false)
+        .build()
+        .into()
 }
 
 /// What one fetch of one file may spend, across all its attempts,
@@ -934,6 +991,10 @@ struct Budget {
     max_requests: u64,
     max_bytes: u64,
     reread: u64,
+    /// Set by the caller to stop the fetch: looked at before each
+    /// request and after each read of a body, so a stop takes effect
+    /// within a read.
+    stop: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
 }
 
 impl Budget {
@@ -947,11 +1008,23 @@ impl Budget {
                 * (u64::from(TRIES) * (max_bytes / STEP + 1) + 1),
             max_bytes,
             reread: 0,
+            stop: None,
+        }
+    }
+
+    /// The fetch stopped by its caller.
+    fn stopped(&self) -> std::result::Result<(), Failed> {
+        match &self.stop {
+            Some(stop) if stop.load(std::sync::atomic::Ordering::Relaxed) => {
+                Err(Error::Stopped.into())
+            }
+            _ => Ok(()),
         }
     }
 
     /// Count a request about to be sent.
     fn request(&mut self, file: &File) -> std::result::Result<(), Failed> {
+        self.stopped()?;
         self.requests += 1;
         if self.requests > self.max_requests {
             return Err(http(
@@ -965,6 +1038,7 @@ impl Budget {
 
     /// Count `n` bytes of body received.
     fn body(&mut self, file: &File, n: u64) -> std::result::Result<(), Failed> {
+        self.stopped()?;
         self.bytes += n;
         if self.bytes > self.max_bytes {
             return Err(http(
@@ -995,6 +1069,19 @@ impl Budget {
 /// ([`Store::hold`]).
 fn fetch_to(file: &File, part: &Path, progress: &mut impl FnMut(Progress)) -> Result<()> {
     fetch_counted(file, part, progress).0
+}
+
+/// [`fetch_to`], stopped when `stop` is set: before its next request
+/// or after its next read, with [`Error::Stopped`] and the part kept.
+pub(crate) fn fetch_stoppable(
+    file: &File,
+    part: &Path,
+    progress: &mut impl FnMut(Progress),
+    stop: &std::sync::Arc<std::sync::atomic::AtomicBool>,
+) -> Result<()> {
+    let mut budget = Budget::new(file);
+    budget.stop = Some(stop.clone());
+    fetch_within(file, part, progress, &mut budget)
 }
 
 /// [`fetch_to`], answering what it spent as well.
@@ -1116,7 +1203,18 @@ fn fetch_within(
             failed.error,
             file.bytes
         );
-        std::thread::sleep(wait);
+        // In slices, so a stop is heard within one.
+        let until = std::time::Instant::now() + wait;
+        loop {
+            if let Err(stopped) = budget.stopped() {
+                return Err(stopped.error);
+            }
+            let left = until.saturating_duration_since(std::time::Instant::now());
+            if left.is_zero() {
+                break;
+            }
+            std::thread::sleep(left.min(STOP_SLICE));
+        }
     }
 }
 
@@ -1343,7 +1441,12 @@ fn get(
     let mut url = file.url.to_string();
     for hop in 0..=HOPS {
         budget.request(file)?;
-        let mut request = agent().get(&url);
+        let agent = if budget.stop.is_some() {
+            stoppable_agent()
+        } else {
+            agent()
+        };
+        let mut request = agent.get(&url);
         if kept > 0 {
             request = request.header("Range", format!("bytes={kept}-"));
         }
@@ -1710,6 +1813,51 @@ mod tests {
         assert!(may_make(&dir.join("elsewhere")));
         crate::runtime::record::write(&gone, &[]);
         assert!(!dir.join("drive").exists(), "no record made it");
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+
+    /// A mark that is a link (a folder shared, synced, or unpacked from
+    /// an archive) is refused, and the file it points at is left as it
+    /// was; a plain mark is written again.
+    #[cfg(unix)]
+    #[test]
+    fn a_mark_that_is_a_link_is_refused_and_its_target_left_alone() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join(format!("../../target/tmp/mark-link-{}", std::process::id()));
+        greycard_core::testing::remove_dir_retry(&dir);
+        let (models, plain) = (dir.join("models"), dir.join("plain"));
+        std::fs::create_dir_all(&models).unwrap();
+        std::fs::create_dir_all(&plain).unwrap();
+        let target = dir.join("target.txt");
+        std::fs::write(&target, "someone else's file\n").unwrap();
+        std::os::unix::fs::symlink(&target, models.join(MARK)).unwrap();
+
+        let err = Store::at(&models).mark().unwrap_err();
+        assert!(err.to_string().contains(MARK), "{err}");
+        assert_eq!(
+            std::fs::read_to_string(&target).unwrap(),
+            "someone else's file\n"
+        );
+        // A link to nothing is refused too, and nothing is made.
+        let (dangling, nothing) = (dir.join("dangling"), dir.join("nothing.txt"));
+        std::fs::create_dir_all(&dangling).unwrap();
+        std::os::unix::fs::symlink(&nothing, dangling.join(MARK)).unwrap();
+        assert!(Store::at(&dangling).mark().is_err());
+        assert!(!nothing.exists());
+
+        let store = Store::at(&plain);
+        store.mark().unwrap();
+        std::fs::write(plain.join(MARK), "a longer line, left from before\n").unwrap();
+        store.mark().unwrap();
+        assert!(
+            std::fs::symlink_metadata(plain.join(MARK))
+                .unwrap()
+                .is_file()
+        );
+        assert_eq!(
+            std::fs::read_to_string(plain.join(MARK)).unwrap(),
+            "greycard keeps its models in this folder.\n"
+        );
         greycard_core::testing::remove_dir_retry(&dir);
     }
 
@@ -2676,7 +2824,7 @@ mod tests {
     #[test]
     fn the_part_sweep_removes_only_old_parts() {
         let root = scratch("partsweep");
-        let dir = root.join("some-model");
+        let dir = root.join(crate::registry::SAM.dir());
         std::fs::create_dir_all(&dir).unwrap();
         let old = dir.join("a.onnx.0123456789ab.part");
         let fresh = dir.join("b.onnx.0123456789ab.part");
@@ -2697,7 +2845,7 @@ mod tests {
                 .unwrap();
         }
         #[cfg(unix)]
-        std::os::unix::fs::symlink(&outside, root.join("linked")).unwrap();
+        std::os::unix::fs::symlink(&outside, root.join(crate::registry::DEPTH.dir())).unwrap();
         let store = Store::at(&root);
         let holding = store.lock_file(&busy).unwrap();
         holding.lock().unwrap();
@@ -2716,7 +2864,7 @@ mod tests {
     #[test]
     fn the_part_sweep_takes_a_moves_leftovers() {
         let root = scratch("movesweep");
-        let dir = root.join("some-model");
+        let dir = root.join(crate::registry::SAM.dir());
         std::fs::create_dir_all(&dir).unwrap();
         let copy = dir.join("a.onnx.moving");
         let aside = dir.join("b.onnx.moving-old");
@@ -2740,6 +2888,37 @@ mod tests {
         assert_eq!(removed, vec![copy, aside, aside_1]);
         assert!(fresh.exists() && whole.exists());
         assert!(!root.join(LOCKS).exists(), "no lock taken for them");
+        greycard_core::testing::remove_dir_retry(&root);
+    }
+
+    /// A chosen folder without the mark is not swept at all, since the
+    /// user may keep anything there; marked, only the model folders are,
+    /// and a part in a folder of someone else's stays.
+    #[test]
+    fn the_part_sweep_leaves_a_folder_not_greycards() {
+        let root = scratch("unmarkedsweep");
+        let theirs = root.join("sub").join("x.part");
+        let ours = root
+            .join(crate::registry::SAM.dir())
+            .join("a.onnx.0123456789ab.part");
+        let long_ago = std::time::SystemTime::now() - PART_KEPT_FOR * 2;
+        for p in [&theirs, &ours] {
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, b"bytes").unwrap();
+            std::fs::File::options()
+                .write(true)
+                .open(p)
+                .unwrap()
+                .set_modified(long_ago)
+                .unwrap();
+        }
+        let store = Store::user_in(Some(root.clone())).unwrap();
+        assert!(store.sweep_parts(PART_KEPT_FOR).is_empty());
+        assert!(theirs.exists() && ours.exists());
+        assert!(!root.join(LOCKS).exists(), "nothing written to it");
+        store.mark().unwrap();
+        assert_eq!(store.sweep_parts(PART_KEPT_FOR), vec![ours.clone()]);
+        assert!(theirs.exists());
         greycard_core::testing::remove_dir_retry(&root);
     }
 

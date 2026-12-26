@@ -136,6 +136,15 @@ fn changes(b: &Edit, a: &Edit) -> Vec<String> {
     if b.bw != a.bw {
         out.push(black_and_white(b, a));
     }
+    if b.negative != a.negative {
+        let mut rest = b.negative.clone();
+        rest.enabled = a.negative.enabled;
+        out.push(if rest == a.negative {
+            switched("Negative", a.negative.enabled)
+        } else {
+            "Negative".to_string()
+        });
+    }
     if b.noise != a.noise {
         out.push(noise(b, a));
     }
@@ -172,7 +181,8 @@ fn changes(b: &Edit, a: &Edit) -> Vec<String> {
         let shape_same = x.midpoint == y.midpoint
             && x.feather == y.feather
             && x.roundness == y.roundness
-            && x.place == y.place;
+            && x.place == y.place
+            && x.center == y.center;
         out.push(
             if x.enabled != y.enabled && x.amount == y.amount && shape_same {
                 switched("Vignette", y.enabled)
@@ -190,8 +200,61 @@ fn changes(b: &Edit, a: &Edit) -> Vec<String> {
             "Grain".to_string()
         });
     }
+    let (x, y) = (&b.effects, &a.effects);
+    for (name, moved, was, now) in [
+        (
+            "Bloom",
+            x.bloom != y.bloom,
+            x.bloom.enabled,
+            y.bloom.enabled,
+        ),
+        (
+            "Halation",
+            x.halation != y.halation,
+            x.halation.enabled,
+            y.halation.enabled,
+        ),
+        (
+            "Diffusion",
+            x.diffusion != y.diffusion,
+            x.diffusion.enabled,
+            y.diffusion.enabled,
+        ),
+    ] {
+        if moved {
+            out.push(if was != now {
+                switched(name, now)
+            } else {
+                name.to_string()
+            });
+        }
+    }
+    if b.lens_blur != a.lens_blur {
+        out.push(if b.lens_blur.enabled != a.lens_blur.enabled {
+            switched("Lens blur", a.lens_blur.enabled)
+        } else {
+            "Lens blur".to_string()
+        });
+    }
+    if b.film != a.film {
+        out.push(if b.film.enabled != a.film.enabled {
+            switched("Film", a.film.enabled)
+        } else {
+            "Film".to_string()
+        });
+    }
     if b.demosaic != a.demosaic {
         out.push("Demosaic".to_string());
+    }
+    if b.hot_pixels != a.hot_pixels {
+        out.push(
+            match a.hot_pixels {
+                crate::HotPixels::Off => "Hot pixels off",
+                crate::HotPixels::Normal => "Hot pixels normal",
+                crate::HotPixels::Aggressive => "Hot pixels aggressive",
+            }
+            .to_string(),
+        );
     }
     if b.highlight_fill.is_some() != a.highlight_fill.is_some() {
         out.push(switched("Highlight fill", a.highlight_fill.is_some()));
@@ -206,11 +269,18 @@ fn changes(b: &Edit, a: &Edit) -> Vec<String> {
             crate::camera::ProfileChoice::Named(name) => format!("Camera profile {name}"),
         });
     }
+    if b.own_tone_curve != a.own_tone_curve {
+        out.push(switched("Profile tone curve", a.own_tone_curve));
+    }
     if b.look_lut != a.look_lut {
-        // The table when it changed, otherwise the strength, which is
-        // the only other thing in the section.
+        // The table when it changed, then the section's switch,
+        // otherwise the strength, the only other thing in the section.
         out.push(if b.look_lut.lut == a.look_lut.lut {
-            format!("Look strength {:.0}%", a.look_lut.strength * 100.0)
+            if b.look_lut.enabled != a.look_lut.enabled {
+                switched("Look", a.look_lut.enabled)
+            } else {
+                format!("Look strength {:.0}%", a.look_lut.strength * 100.0)
+            }
         } else {
             match &a.look_lut.lut {
                 crate::look::LutChoice::None => "Look none".to_string(),
@@ -278,9 +348,19 @@ fn noise(b: &Edit, a: &Edit) -> String {
             && (skip == "learned_chroma_strength"
                 || x.learned_chroma_strength == y.learned_chroma_strength)
     };
+    // The panel's mode row moves both denoisers in one step: from the
+    // profiled to a learned tier, or back.
+    let mode_moved = x.profiled != y.profiled
+        && x.learned != y.learned
+        && x.enabled == y.enabled
+        && x.strength == y.strength
+        && x.learned_strength == y.learned_strength
+        && x.learned_chroma_strength == y.learned_chroma_strength;
     if x.enabled != y.enabled && rest_same("enabled") {
         switched("Noise", y.enabled)
-    } else if x.profiled != y.profiled && rest_same("profiled") {
+    } else if mode_moved && y.learned.tier().is_some() {
+        format!("Learned denoise {}", y.learned.name())
+    } else if x.profiled != y.profiled && (mode_moved || rest_same("profiled")) {
         switched("Denoise", y.profiled)
     } else if x.strength != y.strength && rest_same("strength") {
         format!("Denoise {:.1}", y.strength)
@@ -353,6 +433,7 @@ fn geometry(b: &Edit, a: &Edit) -> String {
         || x.horizontal != y.horizontal
         || x.stretch != y.stretch
         || x.shear != y.shear
+        || x.strength != y.strength
     {
         moved.push("Perspective".to_string());
     }
@@ -889,6 +970,19 @@ mod tests {
         e.noise.learned_chroma_strength = 0.4;
         assert_eq!(describe(&base, &e, &[]), "Learned denoise chroma 40%");
         assert_eq!(describe(&e, &base, &[]), "Learned denoise chroma 100%");
+        // The mode row: profiled to a learned tier and back, one step.
+        let mut profiled = base.clone();
+        profiled.noise.profiled = true;
+        let mut learned = base.clone();
+        learned.noise.learned = crate::Learned::Balanced;
+        assert_eq!(
+            describe(&profiled, &learned, &[]),
+            "Learned denoise balanced"
+        );
+        assert_eq!(
+            describe(&learned, &profiled, &[]),
+            describe(&base, &profiled, &[])
+        );
         let mut e = base.clone();
         e.detail.texture = 0.5;
         assert_eq!(describe(&base, &e, &[]), "Texture +50");
@@ -941,6 +1035,30 @@ mod tests {
         let mut e = base.clone();
         e.grain.enabled = !e.grain.enabled;
         assert!(describe(&base, &e, &[]).starts_with("Grain o"));
+        let mut e = base.clone();
+        e.effects.halation.amount = 0.4;
+        assert_eq!(describe(&base, &e, &[]), "Halation");
+        let mut off = e.clone();
+        off.effects.halation.enabled = false;
+        assert_eq!(describe(&e, &off, &[]), "Halation off");
+        let mut off = e.clone();
+        off.effects.bloom.enabled = false;
+        assert_eq!(describe(&e, &off, &[]), "Bloom off");
+        let mut e = base.clone();
+        e.effects.diffusion.radius = 0.02;
+        assert_eq!(describe(&base, &e, &[]), "Diffusion");
+        let mut e = base.clone();
+        e.lens_blur.enabled = true;
+        assert_eq!(describe(&base, &e, &[]), "Lens blur on");
+        let mut moved = e.clone();
+        moved.lens_blur.focus = Some(0.4);
+        assert_eq!(describe(&e, &moved, &[]), "Lens blur");
+        let mut e = base.clone();
+        e.film.enabled = true;
+        assert_eq!(describe(&base, &e, &[]), "Film on");
+        let mut moved = e.clone();
+        moved.film.exposure = 0.5;
+        assert_eq!(describe(&e, &moved, &[]), "Film");
         let mut e = base.clone();
         e.output_sharpen.amount = 0.6;
         assert_eq!(describe(&base, &e, &[]), "Output sharpen 60%");
@@ -1239,6 +1357,7 @@ mod tests {
         let base = Edit::default();
         let mut chosen = base.clone();
         chosen.look_lut = LookLut {
+            enabled: true,
             lut: LutChoice::Named("Test Look".into()),
             strength: 1.0,
         };
@@ -1252,6 +1371,11 @@ mod tests {
         other.look_lut.lut = LutChoice::Named("Other".into());
         other.look_lut.strength = 0.9;
         assert_eq!(describe(&weaker, &other, &[]), "Look Other");
+        // The section switched, and back.
+        let mut off = chosen.clone();
+        off.look_lut.enabled = false;
+        assert_eq!(describe(&chosen, &off, &[]), "Look off");
+        assert_eq!(describe(&off, &chosen, &[]), "Look on");
         // And no change is no step.
         assert_ne!(describe(&chosen, &chosen.clone(), &[]), "Look none");
     }
@@ -1270,6 +1394,7 @@ mod tests {
                     shape: Shape::Linear {
                         from: [0.0, 0.0],
                         to: [1.0, 1.0],
+                        curvature: 0.0,
                     },
                     ..Default::default()
                 }],

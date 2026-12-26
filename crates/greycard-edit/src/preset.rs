@@ -26,7 +26,12 @@ pub enum Section {
     /// The display curve, per channel or AgX: one switch for the whole
     /// rendering, shown under Light in the panel.
     DisplayCurve,
+    /// The film simulation, in the display curve's place.
+    Film,
     WhiteBalance,
+    /// The film negative's conversion into a positive, after the
+    /// lens and before the tone tools.
+    Negative,
     Noise,
     /// The Detail section: Texture, Clarity, Structure, and Dehaze.
     Detail,
@@ -45,6 +50,13 @@ pub enum Section {
     Lens,
     Vignette,
     Grain,
+    /// The effects, each a section of its own: a lens's glow, a film's
+    /// halation, and a mist filter's diffusion.
+    Bloom,
+    Halation,
+    Diffusion,
+    /// The lens blur, but its Focus, which is the frame's own.
+    LensBlur,
     /// The demosaic and the learned highlight fill: the raw's own
     /// reconstruction, both in camera space before the look.
     Demosaic,
@@ -63,9 +75,11 @@ impl Section {
     /// In the panel's order.
     pub const ALL: &[Section] = &[
         Section::Look,
+        Section::Negative,
         Section::WhiteBalance,
         Section::Light,
         Section::DisplayCurve,
+        Section::Film,
         Section::Color,
         Section::Curves,
         Section::Mixer,
@@ -79,6 +93,10 @@ impl Section {
         Section::OutputSharpen,
         Section::Vignette,
         Section::Grain,
+        Section::Bloom,
+        Section::Halation,
+        Section::Diffusion,
+        Section::LensBlur,
         Section::Demosaic,
         Section::Camera,
         Section::Crop,
@@ -90,7 +108,9 @@ impl Section {
         match self {
             Section::Light => "light",
             Section::DisplayCurve => "display-curve",
+            Section::Film => "film",
             Section::WhiteBalance => "white-balance",
+            Section::Negative => "negative",
             Section::Noise => "noise",
             Section::Detail => "detail",
             Section::OutputSharpen => "output-sharpen",
@@ -105,6 +125,10 @@ impl Section {
             Section::Lens => "lens",
             Section::Vignette => "vignette",
             Section::Grain => "grain",
+            Section::Bloom => "bloom",
+            Section::Halation => "halation",
+            Section::Diffusion => "diffusion",
+            Section::LensBlur => "lens-blur",
             Section::Demosaic => "demosaic",
             Section::Camera => "camera",
             Section::Crop => "crop",
@@ -117,7 +141,9 @@ impl Section {
         match self {
             Section::Light => "Light",
             Section::DisplayCurve => "Display curve",
+            Section::Film => "Film",
             Section::WhiteBalance => "White balance",
+            Section::Negative => "Negative",
             Section::Noise => "Noise",
             Section::Detail => "Detail",
             Section::OutputSharpen => "Output sharpen",
@@ -132,6 +158,10 @@ impl Section {
             Section::Lens => "Lens",
             Section::Vignette => "Vignette",
             Section::Grain => "Grain",
+            Section::Bloom => "Bloom",
+            Section::Halation => "Halation",
+            Section::Diffusion => "Diffusion",
+            Section::LensBlur => "Lens blur",
             Section::Demosaic => "Demosaic",
             Section::Camera => "Camera profile",
             Section::Crop => "Crop",
@@ -145,11 +175,14 @@ impl Section {
 
     /// Whether a preset saved without a say carries it: the look and
     /// the finish, not what is one picture's own (its white, its lens,
-    /// its demosaic, its crop) nor its masks.
+    /// its demosaic, its crop) nor its masks. The Negative section is
+    /// one picture's own too: the film base is one roll's, not a look
+    /// to carry from picture to picture.
     pub fn by_default(self) -> bool {
         !matches!(
             self,
             Section::WhiteBalance
+                | Section::Negative
                 | Section::Lens
                 | Section::Demosaic
                 | Section::Camera
@@ -189,7 +222,16 @@ impl Section {
             // laid on.
             Section::Light => onto.light = from.light,
             Section::DisplayCurve => onto.display_curve = from.display_curve,
+            // Whole: the stocks with the base recorded for them, so a
+            // frame laid on prints as the one it came from.
+            Section::Film => onto.film = from.film.clone(),
             Section::WhiteBalance => onto.white_balance = from.white_balance.clone(),
+            // The whole conversion: base, base source, film type,
+            // exposure, balance, and the black and white points.
+            // Copying a base from a Portra roll onto an HP5 roll is
+            // the user's choice at sync time, and the sync sheet
+            // shows the section name so it can be unticked.
+            Section::Negative => onto.negative = from.negative.clone(),
             // The profiled denoiser only: `learned` and
             // `learned_strength` are the file's own, defaulted from
             // its ISO (`Noise::blend_for_iso`), not a look to carry
@@ -212,8 +254,15 @@ impl Section {
             Section::Lens => onto.lens = from.lens.clone(),
             Section::Vignette => onto.vignette = from.vignette,
             Section::Grain => onto.grain = from.grain,
+            Section::Bloom => onto.effects.bloom = from.effects.bloom,
+            Section::Halation => onto.effects.halation = from.effects.halation,
+            Section::Diffusion => onto.effects.diffusion = from.effects.diffusion,
+            // The Focus goes back to Auto on the frame laid on: where
+            // one picture's subject stands is not the next one's.
+            Section::LensBlur => onto.lens_blur = from.lens_blur.carried(),
             Section::Demosaic => {
                 onto.demosaic = from.demosaic;
+                onto.hot_pixels = from.hot_pixels;
                 onto.highlight_fill = from.highlight_fill.clone();
             }
             // A DCP lands with its look table (`Camera::take`).
@@ -254,7 +303,9 @@ impl Section {
                 a == b
             }
             Section::DisplayCurve => a.display_curve == b.display_curve,
+            Section::Film => a.film == b.film,
             Section::WhiteBalance => a.white_balance == b.white_balance,
+            Section::Negative => a.negative == b.negative,
             // As `copy`: the learned tier and its blend are not part
             // of what a preset carries or compares.
             Section::Noise => {
@@ -275,7 +326,16 @@ impl Section {
             Section::Lens => a.lens == b.lens,
             Section::Vignette => a.vignette == b.vignette,
             Section::Grain => a.grain == b.grain,
-            Section::Demosaic => a.demosaic == b.demosaic && a.highlight_fill == b.highlight_fill,
+            Section::Bloom => a.effects.bloom == b.effects.bloom,
+            Section::Halation => a.effects.halation == b.effects.halation,
+            Section::Diffusion => a.effects.diffusion == b.effects.diffusion,
+            // As `copy` lays it, the Focus each frame's own.
+            Section::LensBlur => a.lens_blur.carried() == b.lens_blur.carried(),
+            Section::Demosaic => {
+                a.demosaic == b.demosaic
+                    && a.hot_pixels == b.hot_pixels
+                    && a.highlight_fill == b.highlight_fill
+            }
             // As `copy` would lay it (`Camera::take`).
             Section::Camera => b.camera.has(&a.camera),
             Section::Crop => a.geometry.same_crop(&b.geometry),
@@ -292,6 +352,13 @@ impl Section {
 /// off is there, and shows, once the section is on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Part {
+    /// The film base and how it was got, alone: what Use this base
+    /// for the roll carries.
+    NegativeBase,
+    NegativeKind,
+    NegativeExposure,
+    NegativeBalance,
+    NegativePoints,
     LightExposure,
     LightContrast,
     LightHighlights,
@@ -348,6 +415,7 @@ pub enum Part {
     VignetteMidpoint,
     VignetteFeather,
     VignetteRoundness,
+    VignetteCenter,
     GrainAmount,
     GrainSize,
     GrainRoughness,
@@ -370,6 +438,11 @@ impl Part {
     /// Every part, in the panel's order: by section as
     /// [`Section::ALL`] has them, then down the section.
     pub const ALL: &[Part] = &[
+        Part::NegativeBase,
+        Part::NegativeKind,
+        Part::NegativeExposure,
+        Part::NegativeBalance,
+        Part::NegativePoints,
         Part::LightExposure,
         Part::LightContrast,
         Part::LightHighlights,
@@ -415,6 +488,7 @@ impl Part {
         Part::VignetteMidpoint,
         Part::VignetteFeather,
         Part::VignetteRoundness,
+        Part::VignetteCenter,
         Part::GrainAmount,
         Part::GrainSize,
         Part::GrainRoughness,
@@ -425,6 +499,9 @@ impl Part {
     pub fn section(self) -> Section {
         use Part::*;
         match self {
+            NegativeBase | NegativeKind | NegativeExposure | NegativeBalance | NegativePoints => {
+                Section::Negative
+            }
             LightExposure | LightContrast | LightHighlights | LightMidtones | LightShadows
             | LightWhites | LightBlacks => Section::Light,
             ColorVibrance | ColorSaturation => Section::Color,
@@ -444,9 +521,8 @@ impl Part {
             | LensScale
             | LensDefringe => Section::Lens,
             DetailTexture | DetailClarity | DetailStructure | DetailDehaze => Section::Detail,
-            VignetteAmount | VignetteMidpoint | VignetteFeather | VignetteRoundness => {
-                Section::Vignette
-            }
+            VignetteAmount | VignetteMidpoint | VignetteFeather | VignetteRoundness
+            | VignetteCenter => Section::Vignette,
             GrainAmount | GrainSize | GrainRoughness | GrainKind => Section::Grain,
         }
     }
@@ -455,6 +531,11 @@ impl Part {
     pub fn name(self) -> &'static str {
         use Part::*;
         match self {
+            NegativeBase => "negative.base",
+            NegativeKind => "negative.kind",
+            NegativeExposure => "negative.exposure",
+            NegativeBalance => "negative.balance",
+            NegativePoints => "negative.points",
             LightExposure => "light.exposure",
             LightContrast => "light.contrast",
             LightHighlights => "light.highlights",
@@ -500,6 +581,7 @@ impl Part {
             VignetteMidpoint => "vignette.midpoint",
             VignetteFeather => "vignette.feather",
             VignetteRoundness => "vignette.roundness",
+            VignetteCenter => "vignette.center",
             GrainAmount => "grain.amount",
             GrainSize => "grain.size",
             GrainRoughness => "grain.roughness",
@@ -511,6 +593,11 @@ impl Part {
     pub fn title(self) -> &'static str {
         use Part::*;
         match self {
+            NegativeBase => "Film base",
+            NegativeKind => "Film type",
+            NegativeExposure => "Exposure",
+            NegativeBalance => "Balance",
+            NegativePoints => "Black and white points",
             LightExposure => "Exposure",
             LightContrast => "Contrast",
             LightHighlights => "Highlights",
@@ -556,6 +643,7 @@ impl Part {
             VignetteMidpoint => "Midpoint",
             VignetteFeather => "Feather",
             VignetteRoundness => "Roundness",
+            VignetteCenter => "Center",
             GrainAmount => "Amount",
             GrainSize => "Size",
             GrainRoughness => "Roughness",
@@ -594,6 +682,19 @@ impl Part {
             return;
         }
         match self {
+            NegativeBase => {
+                o.negative.base = f.negative.base;
+                o.negative.base_source = f.negative.base_source;
+            }
+            NegativeKind => o.negative.film_type = f.negative.film_type,
+            NegativeExposure => o.negative.exposure = f.negative.exposure,
+            NegativeBalance => o.negative.balance = f.negative.balance,
+            NegativePoints => {
+                o.negative.black = f.negative.black;
+                o.negative.white = f.negative.white;
+                o.negative.auto_black_white = f.negative.auto_black_white;
+                o.negative.black_white_linked = f.negative.black_white_linked;
+            }
             // The zero the exposure was set against goes with it: none
             // from a preset, the source frame's from a paste or a sync
             // (`Preset::between_frames`).
@@ -630,10 +731,15 @@ impl Part {
             LensVignetting => o.lens.vignetting = f.lens.vignetting,
             LensChromaticAberration => {
                 o.lens.chromatic_aberration = f.lens.chromatic_aberration;
+                // A source with its switch off and no mode asks for no
+                // automatic correction: it starts none that was off.
+                let kept = o.lens.ca_mode.filter(|_| !f.lens.chromatic_aberration);
+                o.lens.ca_mode = f.lens.ca_mode.or(kept);
             }
             LensManualChromaticAberration => {
                 o.lens.ca_red = f.lens.ca_red;
                 o.lens.ca_blue = f.lens.ca_blue;
+                o.lens.ca_mode = f.lens.ca_mode.or(o.lens.ca_mode);
             }
             LensDistortion => o.lens.manual = f.lens.manual,
             LensScale => {
@@ -665,6 +771,7 @@ impl Part {
             VignetteMidpoint => o.vignette.midpoint = f.vignette.midpoint,
             VignetteFeather => o.vignette.feather = f.vignette.feather,
             VignetteRoundness => o.vignette.roundness = f.vignette.roundness,
+            VignetteCenter => o.vignette.center = f.vignette.center,
             GrainAmount => o.grain.amount = f.grain.amount,
             GrainSize => o.grain.size = f.grain.size,
             GrainRoughness => o.grain.roughness = f.grain.roughness,
@@ -717,6 +824,46 @@ fn known_parts<'de, D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Ve
         }
     }
     Ok(parts)
+}
+
+/// A preset from the day the effects were one section, `effects`, and
+/// each effect one of its parts, `effects.bloom`, read as the sections
+/// each is now: the whole the three, a part its effect. Within version
+/// 10: it never shipped.
+fn effects_split(obj: &mut serde_json::Map<String, serde_json::Value>) {
+    use serde_json::Value;
+    let mut whole: Vec<&str> = Vec::new();
+    if let Some(Value::Array(sections)) = obj.get_mut("sections") {
+        if sections.iter().any(|s| s == "effects") {
+            whole.extend(["bloom", "halation", "diffusion"]);
+        }
+        sections.retain(|s| s != "effects");
+    }
+    if let Some(Value::Array(parts)) = obj.get_mut("parts") {
+        for (part, section) in [
+            ("effects.bloom", "bloom"),
+            ("effects.halation", "halation"),
+            ("effects.diffusion", "diffusion"),
+        ] {
+            if parts.iter().any(|p| p == part) {
+                whole.push(section);
+            }
+        }
+        parts.retain(|p| !p.as_str().is_some_and(|p| p.starts_with("effects.")));
+    }
+    if whole.is_empty() {
+        return;
+    }
+    let sections = obj
+        .entry("sections")
+        .or_insert_with(|| Value::Array(Vec::new()));
+    if let Value::Array(sections) = sections {
+        for name in whole {
+            if !sections.iter().any(|s| s == name) {
+                sections.push(name.into());
+            }
+        }
+    }
 }
 
 /// A preset's sections as its file has them: those a file may carry.
@@ -1095,6 +1242,7 @@ impl Preset {
         let Some(obj) = value.as_object_mut() else {
             return Err(refused("a preset is an object"));
         };
+        effects_split(obj);
         let version = obj.get("version").cloned();
         if let Some(mut edit) = obj.remove("edit") {
             // The edit's own version is the file's.
@@ -1961,6 +2109,40 @@ mod tests {
         assert!(onto.lens.chosen.is_from_file());
     }
 
+    /// The aberration's mode goes with either half of it, and neither
+    /// half from an edit with no mode starts an automatic correction
+    /// that was off, unless its switch asks for one.
+    #[test]
+    fn a_lens_mode_travels_with_its_parts() {
+        use crate::LensMode;
+        let in_mode = |mode| {
+            let mut e = Edit::default();
+            e.lens.ca_mode = mode;
+            e
+        };
+        let mut onto = Edit::default();
+        Part::LensChromaticAberration.copy(&in_mode(Some(LensMode::Manual)), &mut onto);
+        assert!(!onto.lens.measures_ca());
+        let mut unswitched = Edit::default();
+        unswitched.lens.chromatic_aberration = false;
+        Part::LensChromaticAberration.copy(&unswitched, &mut onto);
+        assert!(!onto.lens.measures_ca(), "still by hand");
+        Part::LensChromaticAberration.copy(&Edit::default(), &mut onto);
+        assert!(onto.lens.measures_ca(), "asked for");
+        let mut amounts = Edit::default();
+        amounts.lens.ca_red = 0.002;
+        for (had, measures) in [
+            (None, true),
+            (Some(LensMode::Auto), true),
+            (Some(LensMode::Manual), false),
+        ] {
+            let mut onto = in_mode(had);
+            Part::LensManualChromaticAberration.copy(&amounts, &mut onto);
+            assert!(onto.lens.manual_ca().is_some(), "{had:?}");
+            assert_eq!(onto.lens.measures_ca(), measures, "{had:?}");
+        }
+    }
+
     /// Every shipped preset reads, says what it carries, and changes
     /// the picture the way its name claims. They are checked here
     /// rather than trusted because they are hand-written JSON: a
@@ -1980,7 +2162,7 @@ mod tests {
         // it off on purpose, so it turns a mono picture back.
         for preset in SHIPPED.map(|(_, t)| Preset::from_json(t).unwrap()) {
             // What a section left out of the file reads as.
-            let bare = Edit::default().with_iterations_left_out();
+            let bare = Edit::default().with_left_out();
             for s in Section::ALL {
                 let changed = !s.same(&preset.edit, &bare);
                 if *s == Section::BlackWhite && !changed {
@@ -2071,6 +2253,7 @@ mod tests {
         std::fs::write(&path, &mine).unwrap();
         store.seed();
         assert_eq!(std::fs::read_to_string(&path).unwrap(), mine);
+        greycard_core::testing::remove_dir_retry(&d);
     }
 
     /// Every shipped preset is seeded once, into a new store and into
@@ -2651,11 +2834,24 @@ mod tests {
         from.vignette.midpoint = 0.3;
         from.vignette.feather = 0.2;
         from.vignette.roundness = 0.6;
+        from.vignette.center = [0.2, 0.7];
         from.vignette.place = crate::vignette::Place::Display;
         from.grain.amount = 0.4;
         from.grain.size = 40.0;
         from.grain.roughness = 0.9;
         from.grain.kind = crate::grain::Kind::Tabular;
+        from.effects.bloom.amount = 0.3;
+        from.effects.halation.hue = 10.0;
+        from.effects.diffusion.radius = 0.9;
+        from.negative.base = [0.62, 0.47, 0.32];
+        from.negative.base_source = crate::BaseSource::Sampled;
+        from.negative.film_type = crate::NegativeKind::BlackWhiteNegative;
+        from.negative.exposure = 1.0;
+        from.negative.balance = [0.5, 0.0, -0.5];
+        from.negative.black = [0.1; 3];
+        from.negative.white = [1.8; 3];
+        from.negative.auto_black_white = false;
+        from.negative.black_white_linked = false;
         let plain = Edit::default();
         // The vignette's amount takes where it acts with it.
         let mut laid = plain.clone();
@@ -2686,7 +2882,8 @@ mod tests {
             s.copy(&from, &mut whole);
             assert_eq!(laid, whole, "{s:?}'s parts are not the section");
         }
-        // The sections without parts are the ones that are one choice.
+        // The sections without parts are the ones that are one choice:
+        // an effect goes whole, as it did when it was a part.
         let none: Vec<Section> = Section::ALL
             .iter()
             .copied()
@@ -2698,16 +2895,139 @@ mod tests {
                 Section::Look,
                 Section::WhiteBalance,
                 Section::DisplayCurve,
+                Section::Film,
                 Section::Tint,
                 Section::Noise,
                 Section::Sharpen,
                 Section::OutputSharpen,
+                Section::Bloom,
+                Section::Halation,
+                Section::Diffusion,
+                Section::LensBlur,
                 Section::Demosaic,
                 Section::Camera,
                 Section::Crop,
                 Section::Adjustments,
             ]
         );
+    }
+
+    /// A preset of the effects' sections, each its own, round trips
+    /// through its file and lays only the sections it carries, each
+    /// with its switch.
+    #[test]
+    fn a_preset_carries_each_effect_as_its_own_section() {
+        let mut from = Edit::default();
+        from.light.exposure = 1.0;
+        from.effects.bloom.amount = 0.4;
+        from.effects.halation.amount = 0.2;
+        from.effects.halation.hue = 15.0;
+        from.effects.halation.enabled = false;
+        from.effects.diffusion.radius = 0.8;
+        let mut onto = Edit::default();
+        onto.effects.diffusion.amount = 0.3;
+        let all = [Section::Bloom, Section::Halation, Section::Diffusion];
+        let whole = Preset::from_edit("Glow", &from, &all);
+        let back = Preset::from_json(&whole.to_json()).unwrap();
+        assert_eq!(back, whole);
+        let laid = back.applied(&onto);
+        assert_eq!(laid.effects, from.effects);
+        assert_eq!(laid.light, onto.light);
+        assert!(back.is_applied(&laid));
+
+        let one = Preset::from_edit("Red", &from, &[Section::Halation]);
+        let json = one.to_json();
+        assert!(json.contains("\"halation\""), "{json}");
+        let laid = Preset::from_json(&json).unwrap().applied(&onto);
+        assert_eq!(laid.effects.halation, from.effects.halation);
+        assert!(!laid.effects.halation.enabled, "its switch goes with it");
+        assert_eq!(laid.effects.diffusion, onto.effects.diffusion);
+        assert_eq!(laid.effects.bloom, onto.effects.bloom);
+    }
+
+    /// A preset saved while the effects were one section, `effects`,
+    /// carries the three; one of its parts, `effects.halation`, carries
+    /// that effect's section.
+    #[test]
+    fn a_preset_of_the_one_effects_section_reads_as_the_three() {
+        let old = r#"{"version": 10, "name": "Glow", "sections": ["light", "effects"],
+            "edit": {"effects": {"enabled": false, "bloom": {"amount": 0.4}}}}"#;
+        let p = Preset::from_json(old).unwrap();
+        assert_eq!(
+            p.sections,
+            [
+                Section::Light,
+                Section::Bloom,
+                Section::Halation,
+                Section::Diffusion
+            ]
+        );
+        assert!(p.parts.is_empty());
+        assert_eq!(p.edit.effects.bloom.amount, 0.4);
+        assert!(!p.edit.effects.bloom.enabled && !p.edit.effects.diffusion.enabled);
+        let old = r#"{"version": 10, "name": "Red", "sections": [],
+            "parts": ["effects.halation", "light.exposure"],
+            "edit": {"effects": {"halation": {"amount": 0.2}}}}"#;
+        let p = Preset::from_json(old).unwrap();
+        assert_eq!(p.sections, [Section::Halation]);
+        assert_eq!(p.parts, [Part::LightExposure]);
+        assert_eq!(p.edit.effects.halation.amount, 0.2);
+    }
+
+    /// A preset of the LENS BLUR section round trips through its file
+    /// and lays everything but the Focus, which goes back to Auto on the
+    /// frame laid on; the frame's own Focus moved after does not make the
+    /// preset any less applied.
+    #[test]
+    fn a_preset_carries_the_lens_blur_but_its_focus() {
+        let mut from = Edit::default();
+        from.lens_blur.enabled = true;
+        from.lens_blur.amount = 0.8;
+        from.lens_blur.focus = Some(0.6);
+        from.lens_blur.range = 0.25;
+        from.lens_blur.boost = 0.5;
+        let whole = Preset::from_edit("Shallow", &from, &[Section::LensBlur]);
+        let back = Preset::from_json(&whole.to_json()).unwrap();
+        assert_eq!(back, whole);
+        let mut onto = Edit::default();
+        onto.lens_blur.focus = Some(0.2);
+        let mut laid = back.applied(&onto);
+        assert_eq!(laid.lens_blur.focus, None, "Auto");
+        assert_eq!(laid.lens_blur, from.lens_blur.carried());
+        assert!(back.is_applied(&laid));
+        laid.lens_blur.focus = Some(0.9);
+        assert!(back.is_applied(&laid));
+        laid.lens_blur.boost = 0.1;
+        assert!(!back.is_applied(&laid));
+    }
+
+    /// A preset of the FILM section round trips through its file and
+    /// lays the film whole, its stocks and recorded base with it.
+    #[test]
+    fn a_preset_carries_the_film_whole() {
+        let mut from = Edit::default();
+        from.light.exposure = 1.0;
+        from.film.enabled = true;
+        from.film.negative = "kodak_gold_200".into();
+        from.film.paper = "kodak_portra_endura".into();
+        from.film.base = Some(-0.3);
+        from.film.exposure = 0.5;
+        from.film.grain = false;
+        from.film.filter = crate::LensFilter::Yellow;
+        let whole = Preset::from_edit("Gold", &from, &[Section::Film]);
+        let back = Preset::from_json(&whole.to_json()).unwrap();
+        assert_eq!(back, whole);
+        let onto = Edit::default();
+        let mut laid = back.applied(&onto);
+        assert_eq!(laid.film, from.film);
+        assert_eq!(laid.light, onto.light);
+        assert!(back.is_applied(&laid));
+        laid.film.exposure = 0.0;
+        assert!(!back.is_applied(&laid));
+        laid.film = from.film.clone();
+        laid.film.filter = crate::LensFilter::None;
+        assert!(!back.is_applied(&laid), "the filter is the preset's");
+        assert!(Section::Film.by_default());
     }
 
     #[test]
@@ -3003,7 +3323,7 @@ mod tests {
             );
         }
         let on: Vec<_> = Section::ALL.iter().filter(|s| s.by_default()).collect();
-        assert_eq!(on.len(), 15);
+        assert_eq!(on.len(), 20);
         // A film preset is a look and a strength, so the look comes
         // across by default as the rest of the look does.
         assert!(on.contains(&&Section::Look));

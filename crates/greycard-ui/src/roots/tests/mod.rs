@@ -48,6 +48,11 @@ thread_local! {
     /// run in place, while this is set.
     pub(super) static HOLD_CHECKS: RefCell<bool> = const { RefCell::new(false) };
     pub(super) static CHECKS_SENT: RefCell<Vec<(PathBuf, Check)>> = const { RefCell::new(Vec::new()) };
+    /// Looks of the test's own for a list's read's folders, with their
+    /// wait and budget, in place of the looks in place
+    /// (`checks::paths_answer`): the real batching, on mounts the test
+    /// makes up.
+    pub(crate) static PATH_CHECKS: RefCell<Option<(&'static Checks, Duration, Duration)>> = const { RefCell::new(None) };
     /// No thread can be had for a watcher's build while this is set.
     pub(super) static NO_BUILD_THREAD: RefCell<bool> = const { RefCell::new(false) };
 }
@@ -113,7 +118,7 @@ fn seen_now(st: &State, db: Option<&Path>) -> OnScreen {
             let path = st.path_at(c)?.clone();
             let id = st.views.index_ids.get(st.file_at(c)?).copied().flatten();
             let lib = db.and_then(|db| greycard_library::Library::open_read_only(db).ok());
-            Some(OnScreen::look(path, id, lib.as_ref()))
+            Some(super::look::on_screen_of(path, id, lib.as_ref()))
         })
         .unwrap_or_default()
 }
@@ -141,17 +146,8 @@ fn merge_read(
 
 /// A folder of this test's own, canonical, as the index keys
 /// folders (macOS's temporary directory is behind a link).
-fn scratch(what: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!(
-        "greycard-ui-roots-{what}-{}-{}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
-    std::fs::create_dir_all(&dir).unwrap();
-    dunce::canonicalize(&dir).unwrap()
+fn scratch(what: &str) -> crate::testing::Scratch {
+    crate::testing::scratch_dir(&format!("ui-roots-{what}"))
 }
 
 fn frames(dir: &Path, names: &[&str]) -> Vec<PathBuf> {
@@ -171,7 +167,7 @@ fn frames(dir: &Path, names: &[&str]) -> Vec<PathBuf> {
 fn three_under_a_root(
     what: &str,
 ) -> (
-    PathBuf,
+    crate::testing::Scratch,
     greycard_library::Library,
     App,
     Rc<Shared>,
@@ -241,7 +237,7 @@ fn open_three(state: &Rc<Shared>, app: &App, worker: &Rc<Worker>, dir: &Path) {
 fn rated_under_a_root(
     what: &str,
 ) -> (
-    PathBuf,
+    crate::testing::Scratch,
     Vec<PathBuf>,
     greycard_library::Library,
     App,
@@ -288,13 +284,13 @@ fn rated_under_a_root(
 /// and the all-roots view of it landed: what the review's repros
 /// start from.
 struct Shoot {
-    dir: PathBuf,
     d: PathBuf,
     e: PathBuf,
     writer: greycard_library::Library,
     app: App,
     state: Rc<Shared>,
     worker: Rc<Worker>,
+    dir: crate::testing::Scratch,
 }
 
 impl Shoot {
